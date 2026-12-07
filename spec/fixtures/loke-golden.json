@@ -1,0 +1,88 @@
+{
+  "protocol": "samsung-loke-v3",
+  "handshake": {
+    "requestHex": "4f44494e",
+    "expectedResponseHex": "4c4f4b45"
+  },
+  "controlPackets": {
+    "packetSize": 1024,
+    "beginSessionPrefixHex": "6400000000000000",
+    "pitDumpRequestPrefixHex": "6500000001000000",
+    "pitPart0RequestPrefixHex": "650000000200000000000000",
+    "pitPart3RequestPrefixHex": "650000000200000003000000",
+    "pitEndTransferPrefixHex": "6500000003000000",
+    "endSessionNoRebootPrefixHex": "6700000000000000",
+    "endSessionRebootPrefixHex": "6700000001000000"
+  },
+  "responses": {
+    "beginSessionLokeV3Hex": "6400000000000300",
+    "pitDumpSize292Hex": "6500000024010000",
+    "pitEndOkHex": "6500000000000000",
+    "endSessionOkHex": "6700000000000000"
+  },
+  "pitSample": {
+    "magicHex": "76983412",
+    "headerSize": 28,
+    "entrySize": 132,
+    "expectedEntries": [
+      {
+        "binaryType": 0,
+        "deviceType": 8,
+        "identifier": 1,
+        "attributes": 5,
+        "updateAttributes": 1,
+        "blockSizeOrOffset": 1024,
+        "blockCount": 16384,
+        "partitionName": "BOOT",
+        "flashFilename": "boot.img",
+        "fotaFilename": ""
+      },
+      {
+        "binaryType": 0,
+        "deviceType": 8,
+        "identifier": 2,
+        "attributes": 5,
+        "updateAttributes": 1,
+        "blockSizeOrOffset": 17408,
+        "blockCount": 20480,
+        "partitionName": "RECOVERY",
+        "flashFilename": "recovery.img",
+        "fotaFilename": ""
+      }
+    ]
+  },
+  "antiRollbackCases": [
+    {
+      "name": "same-bit-allowed",
+      "deviceBuild": "G975FXXSGHWC1",
+      "firmwareBuild": "G975FXXSGHWC2",
+      "expectedSafe": true,
+      "expectedDeviceBit": 16,
+      "expectedFirmwareBit": 16
+    },
+    {
+      "name": "upgrade-bit-allowed",
+      "deviceBuild": "G975FXXSFHVA1",
+      "firmwareBuild": "G975FXXSGHWC1",
+      "expectedSafe": true,
+      "expectedDeviceBit": 15,
+      "expectedFirmwareBit": 16
+    },
+    {
+      "name": "downgrade-bit-blocked",
+      "deviceBuild": "G975FXXSGHWC1",
+      "firmwareBuild": "G975FXXSFHVA1",
+      "expectedSafe": false,
+      "expectedDeviceBit": 16,
+      "expectedFirmwareBit": 15
+    },
+    {
+      "name": "model-mismatch-blocked",
+      "deviceBuild": "G975FXXSGHWC1",
+      "firmwareBuild": "G975U1UESGHWC1",
+      "expectedSafe": false,
+      "expectedDeviceBit": 16,
+      "expectedFirmwareBit": 16
+    }
+  ]
+}

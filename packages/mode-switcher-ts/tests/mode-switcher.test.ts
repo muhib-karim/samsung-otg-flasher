@@ -1,0 +1,142 @@
+import { describe, it, expect } from "vitest";
+import {
+  SAMSUNG_VID,
+  classifySamsungUsbDevice,
+  encodeAdbMessage,
+  decodeAdbMessage,
+  ADB_CMD_CNXN,
+  ADB_CMD_AUTH,
+  ADB_CMD_OPEN,
+  ADB_CMD_OKAY,
+  AdbRebootClient,
+  buildAtCommand,
+  parseAtResponse,
+  probeSamsungAtModem,
+  type UsbDescriptorLike,
+} from "../src/index.js";
+import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
+
+describe("Samsung USB descriptor classifier", () => {
+  it("classifies ADB, Download Mode, CDC-ACM, and unknown devices", () => {
+    const adbDev: UsbDescriptorLike = {
+      vendorId: SAMSUNG_VID,
+      productId: 0x6860,
+      interfaces: [{ interfaceNumber: 2, interfaceClass: 0xff, interfaceSubclass: 0x42, interfaceProtocol: 0x01 }],
+    };
+    expect(classifySamsungUsbDevice(adbDev)).toEqual({
+      kind: "adb",
+      vid: SAMSUNG_VID,
+      pid: 0x6860,
+      interfaceNumber: 2,
+    });
+
+    const dlDev: UsbDescriptorLike = {
+      vendorId: SAMSUNG_VID,
+      productId: 0x685d,
+      interfaces: [
+        { interfaceNumber: 0, interfaceClass: 0x02, interfaceSubclass: 0x02, interfaceProtocol: 0x01 },
+        { interfaceNumber: 1, interfaceClass: 0x0a, interfaceSubclass: 0x00, interfaceProtocol: 0x00 },
+      ],
+    };
+    expect(classifySamsungUsbDevice(dlDev)).toEqual({
+      kind: "download_mode",
+      vid: SAMSUNG_VID,
+      pid: 0x685d,
+      interfaceNumber: 1,
+    });
+
+    const cdcDev: UsbDescriptorLike = {
+      vendorId: SAMSUNG_VID,
+      productId: 0x6860,
+      interfaces: [{ interfaceNumber: 1, interfaceClass: 0x02, interfaceSubclass: 0x02, interfaceProtocol: 0x01 }],
+    };
+    expect(classifySamsungUsbDevice(cdcDev)).toEqual({
+      kind: "cdc_acm",
+      vid: SAMSUNG_VID,
+      pid: 0x6860,
+      interfaceNumber: 1,
+    });
+
+    expect(classifySamsungUsbDevice({ vendorId: 0x18d1, productId: 0x4ee7, interfaces: [] }).kind).toBe("unknown");
+  });
+});
+
+describe("ADB-over-USB packet codec & reboot flow", () => {
+  it("encodes and decodes 24-byte ADB headers with checksum and magic", () => {
+    const payload = new TextEncoder().encode("reboot:download\0");
+    const msg = encodeAdbMessage(ADB_CMD_OPEN, 1, 0, payload);
+    expect(msg.header.byteLength).toBe(24);
+    const decoded = decodeAdbMessage(msg.header, msg.payload);
+    expect(decoded.command).toBe(ADB_CMD_OPEN);
+    expect(decoded.arg0).toBe(1);
+    expect(decoded.dataLength).toBe(payload.byteLength);
+    expect(new TextDecoder().decode(decoded.payload)).toBe("reboot:download\0");
+  });
+
+  it("handles AUTH callback and sends OPEN('reboot:download\\0') cleanly", async () => {
+    const authToken = new Uint8Array(20).fill(0xaa);
+    const authFrame = encodeAdbMessage(ADB_CMD_AUTH, 1, 0, authToken);
+    const cnxnFrame = encodeAdbMessage(ADB_CMD_CNXN, 0x01000001, 262144, new TextEncoder().encode("device::SM-G975F\0"));
+    const okayFrame = encodeAdbMessage(ADB_CMD_OKAY, 99, 1, new Uint8Array(0));
+
+    const inQueue: Uint8Array[] = [
+      authFrame.header,
+      authFrame.payload,
+      cnxnFrame.header,
+      cnxnFrame.payload,
+      okayFrame.header,
+    ];
+    const sentPayloads: string[] = [];
+
+    const transport: UsbBulkTransport = {
+      async bulkOut(data) {
+        if (data.byteLength !== 24) {
+          sentPayloads.push(new TextDecoder().decode(data));
+        }
+        return data.byteLength;
+      },
+      async bulkIn() {
+        const next = inQueue.shift();
+        if (!next) throw new Error("Empty inQueue");
+        return next;
+      },
+    };
+
+    const events: string[] = [];
+    const client = new AdbRebootClient(transport, {
+      signToken: async () => new Uint8Array(256).fill(0x11),
+      getPublicKeyBytes: async () => new TextEncoder().encode("AAAA_TEST_PUBKEY samsung-otg-flasher\0"),
+      onStatus: (s) => events.push(s),
+    });
+
+    const result = await client.reboot("download");
+    expect(result.status).toBe("REBOOT_SENT");
+    expect(result.deviceBanner).toContain("SM-G975F");
+    expect(events).toContain("AWAITING_ADB_RSA_CONFIRMATION");
+    expect(sentPayloads.some((p) => p.startsWith("reboot:download"))).toBe(true);
+  });
+});
+
+describe("Samsung CDC-ACM AT probe fallback", () => {
+  it("formats AT commands and parses DEVCONINFO + CME ERROR cleanly", async () => {
+    expect(new TextDecoder().decode(buildAtCommand("AT+FUS?"))).toBe("AT+FUS?\r\n");
+    expect(parseAtResponse("\r\n+CME ERROR: 4\r\n").kind).toBe("AT_COMMAND_REJECTED_CME_ERROR");
+    const info = parseAtResponse("\r\n+DEVCONINFO: MN(SM-G975F);VER(G975FXXSGHWC1)\r\nOK\r\n");
+    expect(info.kind).toBe("OK");
+    expect(info.fields?.MN).toBe("SM-G975F");
+    expect(info.fields?.VER).toBe("G975FXXSGHWC1");
+
+    const responses = [
+      new TextEncoder().encode("\r\nOK\r\n"),
+      new TextEncoder().encode("\r\n+DEVCONINFO: MN(SM-G975F);VER(G975FXXSGHWC1)\r\nOK\r\n"),
+      new TextEncoder().encode("\r\n+CME ERROR: 3\r\n"),
+    ];
+    const transport: UsbBulkTransport = {
+      async bulkOut(d) { return d.byteLength; },
+      async bulkIn() { return responses.shift()!; },
+    };
+    const res = await probeSamsungAtModem(transport, true);
+    expect(res.model).toBe("SM-G975F");
+    expect(res.rebootStatus).toBe("AT_COMMAND_REJECTED_CME_ERROR");
+  });
+});

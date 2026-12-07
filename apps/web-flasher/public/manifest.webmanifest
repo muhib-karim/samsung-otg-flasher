@@ -1,0 +1,9 @@
+{
+  "name": "Samsung OTG Flasher",
+  "short_name": "OTG Flasher",
+  "description": "WebUSB Samsung Download Mode (Odin/Loke v3) diagnostic, mode switcher, and PIT safety inspector",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f8",
+  "theme_color": "#0f1c2e"
+}

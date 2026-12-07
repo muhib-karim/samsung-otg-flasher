@@ -1,0 +1,58 @@
+name: CI — Protocol V&V, WebUSB Build & Android APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web-and-protocol-ts:
+    name: TypeScript Protocol, Mode-Switcher & WebUSB PWA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm install --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-flasher-dist
+          path: apps/web-flasher/dist
+
+  android-kotlin-and-apk:
+    name: Kotlin Protocol Tests & Android OTG APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Run Kotlin unit tests & assemble debug APK
+        working-directory: android
+        run: gradle :loke-protocol:test :mode-switcher:test :app:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Prepare APK & SHA-256 checksum
+        working-directory: android/app/build/outputs/apk/debug
+        run: |
+          cp app-debug.apk samsung-otg-flasher-v0.1.0-debug.apk
+          sha256sum samsung-otg-flasher-v0.1.0-debug.apk > samsung-otg-flasher-v0.1.0-debug.apk.sha256
+          cat samsung-otg-flasher-v0.1.0-debug.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samsung-otg-flasher-apk
+          path: |
+            android/app/build/outputs/apk/debug/samsung-otg-flasher-v0.1.0-debug.apk
+            android/app/build/outputs/apk/debug/samsung-otg-flasher-v0.1.0-debug.apk.sha256
