@@ -11,7 +11,7 @@
   "scripts": {
     "build": "npm --workspace=packages/loke-protocol-ts run build && npm --workspace=packages/mode-switcher-ts run build && npm --workspace=apps/web-flasher run build",
     "test": "npm --workspace=packages/loke-protocol-ts run test && npm --workspace=packages/mode-switcher-ts run test && npm --workspace=apps/web-flasher run test",
-    "typecheck": "npm --workspace=packages/loke-protocol-ts run typecheck && npm --workspace=packages/mode-switcher-ts run typecheck && npm --workspace=apps/web-flasher run typecheck"
+    "typecheck": "npm --workspace=packages/loke-protocol-ts run build && npm --workspace=packages/mode-switcher-ts run build && npm --workspace=apps/web-flasher run typecheck"
   },
   "devDependencies": {
     "typescript": "^5.7.2",

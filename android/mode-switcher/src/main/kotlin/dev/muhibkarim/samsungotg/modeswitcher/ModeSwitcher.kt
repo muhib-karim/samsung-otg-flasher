@@ -124,13 +124,13 @@ class AdbRebootClient(
         send(AdbWire.CMD_CNXN, AdbWire.VERSION, AdbWire.MAXDATA, "host::features=stat_v2\u0000".toByteArray(Charsets.US_ASCII))
         var signed = false
         var banner = ""
-        repeat(6) {
+        for (step in 0 until 6) {
             val frame = recv()
             when {
                 frame.command == AdbWire.CMD_CNXN -> {
                     banner = String(frame.payload, Charsets.US_ASCII).trimEnd('\u0000')
                     onStatus("CONNECTED")
-                    return@repeat
+                    break
                 }
                 frame.command == AdbWire.CMD_AUTH && frame.arg0 == AdbWire.AUTH_TOKEN -> {
                     onStatus("AWAITING_ADB_RSA_CONFIRMATION")
