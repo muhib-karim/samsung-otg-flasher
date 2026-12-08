@@ -1,59 +1,50 @@
-# Samsung OTG Flasher (`samsung-otg-flasher`)
+# Samsung OTG Flasher (`v0.2.0`)
 
-Open-source **phone-to-phone Android USB OTG** & **cross-platform WebUSB** workstation for Samsung Galaxy Download Mode (Odin/Loke v3): automated boot-mode switching, read-only `ODIN → LOKE` handshake, PIT partition table inspection, and pre-flash anti-rollback verification.
+Open-source **phone-to-phone Android USB OTG** + **WebUSB PWA** guided OS flasher and diagnostic workstation for Samsung Galaxy devices (built and verified around Galaxy S10+ `SM-G975F` / `beyond2lte`).
 
-> **V1 Safety Status: Strictly Read-Only**  
-> V1 intentionally omits partition write (`0x66`) commands so the USB-C OTG transport, mode switcher, and PIT parser can be hardware-verified with **zero brick risk**. Controlled partition flashing is gated to V2 after hardware-in-the-loop (HIL) validation.
+[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Why Both Native Android + WebUSB?
-- **WebUSB PWA** (`apps/web-flasher` → live on GitHub Pages): Zero-install diagnostic workstation in Chrome (Android & Desktop), complete with a **Galaxy S10+ (`SM-G975F`) Demo Mode** that runs the real binary protocol codec in-browser with no cable required.
-- **Native Kotlin Android OTG App** (`android/app` → `.apk` built automatically via GitHub Actions): Uses Android's `UsbManager.claimInterface(iface, force=true)` to cleanly detach kernel CDC drivers on Samsung Download Mode (`VID 0x04E8`) and wraps active sessions in a `connectedDevice` **Foreground Service + WakeLock**.
+## What It Does (`v0.2.0`)
 
-## Architecture
+1. **Connect & Auto-Inspect (USB-C OTG / ADB):**
+   - Persisted AOSP **524-byte `RSAPublicKey`** + PKCS#1 v1.5 SHA-1 DigestInfo ADB authentication (zero repeat RSA prompts after first "Always allow").
+   - Unrooted ADB Device Inspector reads `ro.product.device` (`beyond2lte`), `ro.boot.em.model` (`SM-G975F`), `ro.boot.bootloader`, `ro.build.version.release`, CSC, battery %, lock state, accounts, and Device Owner status.
+   - Detects **Samsung (`0x04E8`)** (ADB, Download Mode `0x685D/0x68C3/0x6601`, Stock CDC-ACM Data `0x0A` for `AT+SUDDLMOD=0,0\r`) AND **Google Recovery (`0x18D1:0x4EE7`)**!
+2. **Live Internet OS Catalog & SHA-256 Downloader:**
+   - Queries official upstream APIs live for the connected phone:
+     - **LineageOS v2 API** (Tier 1 — e.g., LineageOS 23.2 / Android 16, SHA-256 on both `recovery.img` and signed OTA `.zip`)
+     - **/e/OS v2 API** (Tier 1 — sorted Android 15 first ahead of Android 13, SHA-256 on both recovery + OTA)
+     - **crDroid OTA JSON** (Tier 2 — APK Advanced)
+     - **Official Samsung Stock FOTA XML** (`User-Agent: Kies2.0_FUS`, exact model lock, `HOME_CSC` bootloop guard when reverting from Custom OS)
+   - Resumable streaming host downloader with free-space check and mandatory SHA-256 verification before touching USB.
+3. **Zero-Brick 9-Gate Safety Checklist:**
+   - Enforces codename/model identity lock, Stock Android 12 firmware baseline, dual battery >= 50% (covers `bota0/1/2` first-reboot firmware updates), host storage headroom, SHA-256 integrity, anti-rollback, and explicit visual Download Mode checkpoints (`KG STATUS: CHECKING`, `OEM LOCK: OFF (U)`, `FRP LOCK: OFF`, Knox `0x1` consent) since unrooted ADB cannot read SELinux-protected KG/FRP partitions.
+4. **Hardened Hybrid Flash Pipeline (`RECOVERY`-only Loke `0x66` + USB OTG `adb sideload`):**
+   - Loke v3/v4 controlled writer strictly allowlisted to `RECOVERY` (67.6 MB, `--no-reboot`); critical bootloader/identity partitions (`SBOOT`, `CM`, `PARAM`, `EFS`, `PIT`, `BOTA0/1/2`) are hard-blocked.
+   - Implements Exynos S10 `"Gadget Serial"` trailing 0-byte control ZLP, `<=16 KiB` Linux `usbfs`-safe Android bulkOut loops, true UFS `4096 B` / MMC `512 B` PIT capacity overflow guards, `30 MiB` slice staging / `128 KiB` slice alignment / `120 s` commit timeout, optional `DVIF` with FIFO drain, and dry-run simulation.
+   - Full AOSP `sideload-host:<size>:65536` random-access streaming engine with truthful `"DONEDONE"` / `"FAILFAIL"` handling (always prompts visual `"Install completed with status 0"` check before reboot).
 
-```text
-spec/fixtures/loke-golden.json  (shared byte-level protocol & anti-rollback fixtures)
-       │
-       ├── packages/loke-protocol-ts   ◀──▶  android/loke-protocol   (Odin/Loke v3 + PIT 0x12349876 + Anti-Rollback)
-       ├── packages/mode-switcher-ts   ◀──▶  android/mode-switcher   (USB ADB reboot:* + Samsung CDC-ACM AT probe)
-       │
-       ├── apps/web-flasher            (Vite + React + WebUSB PWA → GitHub Pages)
-       └── android/app                 (Kotlin + Jetpack Compose + UsbManager OTG → GitHub Releases APK)
-```
+## Honest Samsung Hardware Boundaries
+- **Bootloader Unlock (once per device for Custom OS):** Requires physical `Vol Down + Bixby` + USB → long-press `Vol Up` (wipes all user data and permanently fuses Knox `0x1`).
+- **Recovery Handoff:** Immediately after `RECOVERY` flashes (`--no-reboot`), hold `Vol Down + Power` (8–10s) → immediately switch to `Vol Up + Bixby + Power` while keeping an active USB host connected.
+- **USB-C Cable Note:** Exynos 9820 Download Mode (`sboot`) requires host `power_role=source` + `data_role=host` (`Charge connected device = ON`); if a direct e-marked C-to-C cable drops out in Download Mode, a **USB-C OTG adapter + USB-A-to-C cable** makes host enumeration 100% deterministic.
 
-## V1 Capabilities
-1. **Automated Mode Switcher**:
-   - **Primary (USB ADB over OTG)**: One-tap `reboot download`, `reboot recovery`, `reboot bootloader`, or normal `reboot` (RSA-2048 handshake with explicit target confirmation status).
-   - **Fallback (Samsung CDC-ACM AT Probe)**: `AT`, `AT+DEVCONINFO`, and `AT+FUS?` probe with clean `+CME ERROR` handling.
-2. **Samsung Download Mode (`ODIN/LOKE v3`) Read-Only Engine**:
-   - `ODIN` → `LOKE` handshake, Session setup (`0x64`), 500-byte chunked PIT dump (`0x65`), clean session close / reboot out (`0x67`).
-   - Binary PIT parser (`0x12349876`, 28-byte header + 132-byte partition entries) with raw `.pit` & JSON export.
-3. **Pre-Flash Safety & Anti-Rollback Validator**:
-   - Parses Samsung bootloader binary revision bit (e.g., `G975FXXSGHWC1` → bit `G` / `16`), blocks bootloader downgrades and model mismatches, and inspects local `.tar`/`.tar.md5` USTAR headers against the device's PIT table.
-4. **Hardware Security Boundary (Honest Note)**:
-   - First-time bootloader unlock on Samsung intentionally requires a physical button confirmation on the target phone (OEM Unlock + holding Volume Up on Download Mode warning). Everything before and after unlocking is automated over USB-C.
+## Monorepo Layout
+- `packages/loke-protocol-ts` & `android/loke-protocol`: Odin/Loke v3/v4 wire protocol, UFS/MMC PIT codec, anti-rollback & controlled `RECOVERY`-only `0x66` writer.
+- `packages/mode-switcher-ts` & `android/mode-switcher`: Dual-VID (`0x04E8` + `0x18D1`) classifier, AOSP 524-byte ADB RSA auth, ADB Device Inspector, `AT+SUDDLMOD=0,0`, and `sideload-host` engine.
+- `packages/os-catalog-ts` & `android/os-catalog`: Live LineageOS / `/e/OS` / crDroid / Samsung FOTA catalog parsers & 9-gate Pre-Flight Safety Engine.
+- `android/app`: Native Kotlin + Jetpack Compose USB OTG APK (signed APK published on GitHub Releases).
+- `apps/web-flasher`: React + Vite WebUSB PWA (with S10+ Demo Mode & online catalog).
 
-## Quick Start (Local Development)
-
+## Build & Test
 ```bash
-# Install workspace dependencies
 npm install
-
-# Run TypeScript typecheck, unit/fixture tests, and WebUSB production build
+npm run build
 npm run typecheck
 npm run test
-npm run build
-
-# Run Kotlin JVM tests & assemble Android debug APK (requires JDK 17 + Android SDK)
-cd android
-gradle :loke-protocol:test :mode-switcher:test :app:testDebugUnitTest :app:assembleDebug
 ```
-
-## Specifications & Planning Docs
-- [Capability Map](spec/capability-map.md)
-- [loke-protocol Spec](spec/SPEC-loke-protocol.md) · [mode-switcher Spec](spec/SPEC-mode-switcher.md)
-- [web-flasher Spec](spec/SPEC-web-flasher.md) · [android-app Spec](spec/SPEC-android-app.md) · [ci-release Spec](spec/SPEC-ci-release.md)
-- [Implementation Plan](tasks/plan.md)
-
-## License
-MIT © 2026 Muhib Karim
+Android (Gradle 8.10.2 / JDK 17 — automated on GitHub Actions):
+```bash
+cd android
+gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleDebug
+```

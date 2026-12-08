@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import {
   LokeReadOnlyClient,
   inspectTarHeader,
+  pitPartitionCapacityBytes,
   validateAntiRollback,
   type AntiRollbackReport,
   type PitDumpResult,
@@ -9,10 +10,16 @@ import {
 } from "@samsung-otg-flasher/loke-protocol";
 import {
   AdbRebootClient,
-  probeSamsungAtModem,
+  AdbSideloadClient,
+  buildAtRebootDownloadCommand,
   type RebootTarget,
   type SamsungUsbMode,
 } from "@samsung-otg-flasher/mode-switcher";
+import {
+  parseEosV2,
+  parseLineageV2,
+  type OsCatalogEntry,
+} from "@samsung-otg-flasher/os-catalog";
 import {
   connectSamsungWebUsbDevice,
   isWebUsbSupported,
@@ -57,8 +64,12 @@ export function App(): React.ReactElement {
   const [firmwareBuild, setFirmwareBuild] = useState("G975FXXSGHWC2");
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarFilename, setTarFilename] = useState<string | null>(null);
+  const [catalogCodename, setCatalogCodename] = useState("beyond2lte");
+  const [catalogEntries, setCatalogEntries] = useState<OsCatalogEntry[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [sideloadStatus, setSideloadStatus] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([
-    `[${nowStamp()}] Ready. V1 Read-Only safety mode active (no partition writes enabled).`,
+    `[${nowStamp()}] Ready. v0.2 Zero-Brick safety engine active (Samsung 0x04E8 + Google Recovery 0x18D1).`,
   ]);
 
   const log = (msg: string) => {
@@ -160,10 +171,9 @@ export function App(): React.ReactElement {
         await conn.session.close();
         setConn({ kind: "none" });
       } else if (conn.session.mode.kind === "cdc_acm") {
-        log("Probing Samsung CDC-ACM AT modem fallback...");
-        const res = await probeSamsungAtModem(conn.session.transport, target === "download");
-        log(`AT probe: alive=${res.alive} model=${res.model ?? "?"} ver=${res.firmwareVersion ?? "?"} reboot=${res.rebootStatus}`);
-        if (res.firmwareVersion) setDeviceBuild(res.firmwareVersion);
+        log("Sending Samsung Stock CDC-ACM AT+SUDDLMOD=0,0\\r reboot command...");
+        await conn.session.transport.bulkOut(buildAtRebootDownloadCommand(), 2000);
+        log("AT+SUDDLMOD=0,0 delivered. Re-connect USB once device enters Download Mode.");
       } else {
         log("Device is already in Download Mode. Use 'Handshake & Dump PIT' or 'Exit Download Mode'.");
       }
@@ -211,6 +221,59 @@ export function App(): React.ReactElement {
     }
   };
 
+  const handleFetchOnlineCatalog = async () => {
+    const code = catalogCodename.trim().toLowerCase();
+    if (!code) return;
+    setCatalogLoading(true);
+    log(`Querying live LineageOS v2 & /e/OS v2 catalogs for '${code}'...`);
+    const found: OsCatalogEntry[] = [];
+    try {
+      const linRes = await fetch(`https://download.lineageos.org/api/v2/devices/${encodeURIComponent(code)}/builds`);
+      if (linRes.ok) found.push(...parseLineageV2(code, await linRes.text()));
+    } catch (e) {
+      log(`LineageOS fetch note: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    try {
+      const eosRes = await fetch(`https://images.ecloud.global/api/v2/devices/${encodeURIComponent(code)}/downloads`);
+      if (eosRes.ok) found.push(...parseEosV2(code, await eosRes.text()));
+    } catch (e) {
+      log(`/e/OS fetch note: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    setCatalogEntries(found);
+    setCatalogLoading(false);
+    log(`Online catalog loaded: ${found.length} CORS-compatible OS build(s) found for '${code}'.`);
+  };
+
+  const handleSideloadZip = async (evt: React.ChangeEvent<HTMLInputElement>) => {
+    const file = evt.target.files?.[0];
+    if (!file || conn.kind !== "usb") return;
+    setBusy(true);
+    setSideloadStatus(`Connecting to Recovery ADB for ${file.name}...`);
+    try {
+      const client = new AdbSideloadClient(conn.session.transport, {
+        signToken: signAdbToken,
+        getPublicKeyBytes: getAdbPublicKeyBytes,
+        onStatus: (s) => log(`Sideload: ${s}`),
+      });
+      const res = await client.sideload(
+        file.size,
+        async (offset, len) => new Uint8Array(await file.slice(offset, offset + len).arrayBuffer()),
+        (blocks, highest, total) => {
+          const pct = Math.floor((highest * 100) / total);
+          setSideloadStatus(`Streaming ${file.name}: ~${pct}% (${blocks} blocks served)`);
+        },
+      );
+      setSideloadStatus(res.message);
+      log(`Sideload finished (${res.outcome}): ${res.message}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSideloadStatus(`Sideload error: ${msg}`);
+      log(`Sideload error: ${msg}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleTarInspect = async (evt: React.ChangeEvent<HTMLInputElement>) => {
     const file = evt.target.files?.[0];
     if (!file) return;
@@ -242,7 +305,7 @@ export function App(): React.ReactElement {
           <div className="brand">
             <div className="brand-mark">OTG</div>
             <h1>Samsung OTG Flasher</h1>
-            <span className="badge badge-readonly">V1 Read-Only</span>
+            <span className="badge badge-readonly">v0.2 Guided Flasher</span>
             <span className="badge badge-mode">{activeModeLabel()}</span>
           </div>
           <div className="actions-row">
@@ -362,6 +425,84 @@ export function App(): React.ReactElement {
 
         <section className="panel">
           <div className="panel-head">
+            <h2>Live Internet OS Catalog &amp; Recovery Sideload</h2>
+            <span className="muted">LineageOS v2 · /e/OS v2 (A15-first) · For full phone-to-phone OTG + Samsung FUS use Android APK</span>
+          </div>
+          <div className="input-row">
+            <div className="field">
+              <label htmlFor="cat-codename">Device Codename (e.g. beyond2lte)</label>
+              <input
+                id="cat-codename"
+                value={catalogCodename}
+                onChange={(e) => setCatalogCodename(e.target.value)}
+                spellCheck={false}
+              />
+            </div>
+            <div className="field" style={{ justifyContent: "flex-end" }}>
+              <button className="primary" onClick={handleFetchOnlineCatalog} disabled={catalogLoading}>
+                {catalogLoading ? "Querying APIs..." : "Fetch Compatible OSes"}
+              </button>
+            </div>
+            <div className="field">
+              <label htmlFor="sideload-zip">USB OTG ADB Sideload (0x18D1 Recovery)</label>
+              <label className="file-label" htmlFor="sideload-zip">
+                {conn.kind === "usb" && (conn.session.mode.kind === "recovery_adb" || conn.session.mode.kind === "adb")
+                  ? "Choose signed OS .zip to sideload"
+                  : "Connect Recovery (0x18D1) first"}
+              </label>
+              <input
+                id="sideload-zip"
+                type="file"
+                accept=".zip"
+                style={{ display: "none" }}
+                disabled={busy || conn.kind !== "usb"}
+                onChange={handleSideloadZip}
+              />
+            </div>
+          </div>
+          {sideloadStatus && <div className="status-box status-ok">{sideloadStatus}</div>}
+          {catalogEntries.length > 0 && (
+            <div className="table-wrap" style={{ marginTop: 10 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>OS</th>
+                    <th>Android</th>
+                    <th>Date</th>
+                    <th>Recovery</th>
+                    <th>OS Zip</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {catalogEntries.map((os) => (
+                    <tr key={os.id}>
+                      <td><strong>{os.title}</strong></td>
+                      <td className="mono">Android {os.androidVersion}</td>
+                      <td className="mono">{os.releaseDate}</td>
+                      <td>
+                        {os.recoveryArtifact ? (
+                          <a href={os.recoveryArtifact.url} target="_blank" rel="noreferrer">
+                            {os.recoveryArtifact.filename} ({Math.round(os.recoveryArtifact.sizeBytes / 1048576)} MB)
+                          </a>
+                        ) : "—"}
+                      </td>
+                      <td>
+                        {os.otaZipArtifact ? (
+                          <a href={os.otaZipArtifact.url} target="_blank" rel="noreferrer">
+                            {os.otaZipArtifact.filename} ({Math.round(os.otaZipArtifact.sizeBytes / 1048576)} MB)
+                          </a>
+                        ) : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-head">
             <h2>3. Pre-Flash Safety &amp; Anti-Rollback Verifier</h2>
             <span className="muted">100% client-side — files never leave your device</span>
           </div>
@@ -453,23 +594,27 @@ export function App(): React.ReactElement {
                     <th>Partition</th>
                     <th>Flash File</th>
                     <th>Type</th>
-                    <th>Offset / BlkSize</th>
-                    <th>Block Count</th>
+                    <th>Start LBA</th>
+                    <th>Capacity (UFS/MMC)</th>
                     <th>Flags</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredPitEntries.map((e) => (
+                  {filteredPitEntries.map((e) => {
+                    const capBytes = pitPartitionCapacityBytes(e);
+                    const capLabel = capBytes > 0 ? `${(capBytes / (1024 * 1024)).toFixed(1)} MiB (${e.blockCount.toLocaleString()} blks)` : `${e.blockCount.toLocaleString()} blks`;
+                    return (
                     <tr key={`${e.identifier}-${e.partitionName}`}>
                       <td className="mono">{e.identifier}</td>
                       <td className="mono"><strong>{e.partitionName}</strong></td>
                       <td className="mono">{e.flashFilename || "—"}</td>
                       <td className="mono">{e.binaryType === 0 ? "AP" : "CP"} / dev:{e.deviceType}</td>
                       <td className="mono">{e.blockSizeOrOffset.toLocaleString()}</td>
-                      <td className="mono">{e.blockCount.toLocaleString()}</td>
+                      <td className="mono">{capLabel}</td>
                       <td className="mono">0x{e.attributes.toString(16)}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

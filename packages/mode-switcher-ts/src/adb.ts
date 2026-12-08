@@ -13,6 +13,7 @@ export const ADB_CMD_AUTH = 0x48545541; // "AUTH"
 export const ADB_CMD_OPEN = 0x4e45504f; // "OPEN"
 export const ADB_CMD_OKAY = 0x59414b4f; // "OKAY"
 export const ADB_CMD_CLSE = 0x45534c43; // "CLSE"
+export const ADB_CMD_WRTE = 0x45545257; // "WRTE"
 
 export const ADB_AUTH_TOKEN = 1;
 export const ADB_AUTH_SIGNATURE = 2;
@@ -107,7 +108,7 @@ export class AdbRebootClient {
     private readonly transport: UsbBulkTransport,
     private readonly options: AdbClientOptions,
   ) {
-    this.timeoutMs = options.timeoutMs ?? 15000;
+    this.timeoutMs = options.timeoutMs ?? 45000;
   }
 
   private async send(command: number, arg0: number, arg1: number, payload: Uint8Array): Promise<void> {

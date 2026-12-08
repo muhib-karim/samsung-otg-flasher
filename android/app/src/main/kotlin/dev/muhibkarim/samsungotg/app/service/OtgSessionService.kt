@@ -37,10 +37,10 @@ class OtgSessionService : Service() {
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
+        releaseWakeLock()
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SamsungOtgFlasher::OtgSession").apply {
-            acquire(10 * 60 * 1000L) // 10-minute safety cap
+            acquire(60 * 60 * 1000L) // Renewed per phase; released cleanly in onDestroy()
         }
     }
 
@@ -60,7 +60,7 @@ class OtgSessionService : Service() {
     private fun buildNotification(text: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_otg_launcher)
-            .setContentTitle("Samsung OTG Flasher (V1 Read-Only)")
+            .setContentTitle("Samsung OTG Flasher")
             .setContentText(text)
             .setOngoing(true)
             .build()

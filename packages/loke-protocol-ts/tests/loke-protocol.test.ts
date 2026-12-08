@@ -13,10 +13,16 @@ import {
   decodeResponse,
   buildSyntheticPit,
   parsePit,
+  pitPartitionCapacityBytes,
   parseSamsungBuild,
   validateAntiRollback,
+  validateAndroid12FirmwareBaseline,
+  validateStockRestorePackage,
   inspectTarHeader,
+  alignSliceSize,
+  encodeTotalBytes,
   LokeReadOnlyClient,
+  LokeControlledWriter,
   LokeProtocolError,
   type UsbBulkTransport,
 } from "../src/index.js";
@@ -223,5 +229,44 @@ describe("Samsung anti-rollback & tar header safety validator", () => {
     expect(report.entries).toHaveLength(1);
     expect(report.entries[0]?.name).toBe("recovery.img");
     expect(report.entries[0]?.matchedPartition).toBe("RECOVERY");
+  });
+
+  it("computes true UFS 4096B PIT capacity, normalizes SM-, enforces A12 baseline, and blocks HOME_CSC & SBOOT", async () => {
+    const pit = parsePit(buildSyntheticPit(golden.pitSample.expectedEntries));
+    expect(pitPartitionCapacityBytes(pit.entries[1]!)).toBe(20480 * 4096);
+    expect(alignSliceSize(50_000)).toBe(0x20000);
+    expect(encodeTotalBytes(5_368_709_120n).byteLength).toBe(1024);
+
+    expect(validateAntiRollback("SM-G975FXXSGHWC1", "G975FXXSGHWC2").safe).toBe(true);
+    expect(validateAndroid12FirmwareBaseline("12", "G975FXXSGHWC1", "beyond2lte").meetsBaseline).toBe(true);
+    expect(validateAndroid12FirmwareBaseline("11", "G975FXXS9EUB1", "beyond2lte").meetsBaseline).toBe(false);
+    expect(
+      validateStockRestorePackage(["BL_G975F.tar.md5", "HOME_CSC_OXM.tar.md5"], true).safe,
+    ).toBe(false);
+
+    const transport: UsbBulkTransport = {
+      async bulkOut(d) { return d.byteLength; },
+      async bulkIn() { return new Uint8Array(8); },
+    };
+    const writer = new LokeControlledWriter(transport);
+    const sess = { protocolVersion: 3, rawResult: 0x00038000, lz4Supported: true };
+    await expect(
+      writer.flashAllowedPartition({
+        session: sess,
+        pit,
+        partitionName: "SBOOT",
+        imageBytes: new Uint8Array(1024),
+      }),
+    ).rejects.toThrow(/hard-brick protection/);
+
+    const dryRes = await writer.flashAllowedPartition({
+      session: sess,
+      pit,
+      partitionName: "RECOVERY",
+      imageBytes: new Uint8Array(4096),
+      dryRun: true,
+    });
+    expect(dryRes.dryRun).toBe(true);
+    expect(dryRes.partitionName).toBe("RECOVERY");
   });
 });

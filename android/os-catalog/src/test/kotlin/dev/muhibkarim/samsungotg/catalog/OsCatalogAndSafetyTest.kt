@@ -1,0 +1,153 @@
+package dev.muhibkarim.samsungotg.catalog
+
+import dev.muhibkarim.samsungotg.modeswitcher.InspectedDeviceProfile
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+
+class OsCatalogAndSafetyTest {
+
+    @Test
+    fun `parses LineageOS v2, sorts eOS Android 15 ahead of Android 13, parses crDroid and Samsung FOTA`() {
+        val lineageJson = """
+            [
+              {
+                "version": "23.2",
+                "date": "2026-12-05",
+                "type": "nightly",
+                "files": [
+                  {"filename": "lineage-23.2-20261205-nightly-beyond2lte-signed.zip", "size": 1174840699, "sha256": "1e638946", "url": "https://mirrorbits.lineageos.org/full/beyond2lte/20261205/lineage.zip"},
+                  {"filename": "recovery.img", "size": 67633152, "sha256": "0480749e", "url": "https://mirrorbits.lineageos.org/full/beyond2lte/20261205/recovery.img"}
+                ]
+              }
+            ]
+        """.trimIndent()
+        val lin = OsCatalogParsers.parseLineageV2("beyond2lte", lineageJson)
+        assertEquals(1, lin.size)
+        assertEquals(16, lin[0].androidVersion)
+        assertEquals(OsTier.TIER_1_VERIFIED, lin[0].tier)
+        assertEquals("recovery.img", lin[0].recoveryArtifact?.filename)
+
+        // Regression test: /e/OS builds[0] is Android 13 with a NEWER timestamp than builds[1] (Android 15)!
+        val eosJson = """
+            {
+              "device": "beyond2lte",
+              "builds": [
+                {
+                  "version": "4.5.1",
+                  "android_version": 13,
+                  "type": "community",
+                  "date": "2026-11-20",
+                  "datetime": 1795168572,
+                  "files": [
+                    {"ftype": "OTA", "filename": "e-4.5.1-t.zip", "url": "https://images.ecloud.global/a13.zip", "size": 1451567153, "sha256": "aaa"},
+                    {"ftype": "recovery", "filename": "recovery-e-4.5.1-t.img", "url": "https://images.ecloud.global/a13.img", "size": 67633152, "sha256": "bbb"}
+                  ]
+                },
+                {
+                  "version": "4.5.1",
+                  "android_version": 15,
+                  "type": "community",
+                  "date": "2026-11-18",
+                  "datetime": 1795035447,
+                  "files": [
+                    {"ftype": "OTA", "filename": "e-4.5.1-a15.zip", "url": "https://images.ecloud.global/a15.zip", "size": 1550000000, "sha256": "ccc"},
+                    {"ftype": "recovery", "filename": "recovery-e-4.5.1-a15.img", "url": "https://images.ecloud.global/a15.img", "size": 67633152, "sha256": "ddd"}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val eos = OsCatalogParsers.parseEosV2("beyond2lte", eosJson)
+        assertEquals(2, eos.size)
+        assertEquals(15, eos[0].androidVersion, "Android 15 must ALWAYS sort ahead of Android 13!")
+        assertEquals(13, eos[1].androidVersion)
+
+        val fotaXml = """
+            <?xml version="1.0" encoding="UTF-8" ?>
+            <versioninfo><firmware><model>SM-G975F</model><cc>XSA</cc>
+            <version><latest o='12'>G975FXXSGHWC1/G975FOXMGHWA3/G975FXXSGHWB3</latest></version>
+            </firmware></versioninfo>
+        """.trimIndent()
+        val stock = OsCatalogParsers.parseSamsungFotaXml("SM-G975F", "XSA", fotaXml)
+        assertNotNull(stock)
+        assertEquals(OsTier.STOCK_RECOVERY_ANCHOR, stock!!.tier)
+        assertEquals("G975F", stock.modelFilter)
+        assertEquals(16, stock.requiredHostStorageGb)
+    }
+
+    @Test
+    fun `9-gate safety engine blocks unsafe conditions and unlocks only when all gates pass`() {
+        val sampleOs = OsCatalogEntry(
+            id = "lineage-beyond2lte-23.2",
+            provider = "LineageOS",
+            title = "LineageOS 23.2",
+            version = "23.2",
+            androidVersion = 16,
+            releaseDate = "2026-12-05",
+            codename = "beyond2lte",
+            tier = OsTier.TIER_1_VERIFIED,
+            summary = "Test",
+            recoveryArtifact = OsArtifact(ArtifactRole.RECOVERY_IMAGE, "recovery.img", "https://ex/rec.img", 67_000_000L, "abc"),
+            otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, "lineage.zip", "https://ex/os.zip", 1_170_000_000L, "def"),
+        )
+
+        val unsafeDevice = InspectedDeviceProfile(
+            codename = "beyond2lte",
+            model = "SM-G975F",
+            bootloaderVersion = "G975FXXS9EUB1",
+            androidRelease = "11", // Fails A12 baseline!
+            salesCode = "XSA",
+            flashLocked = true, // Locked!
+            knoxWarrantyBit = 0,
+            batteryPercent = 35, // < 50%!
+            detectedAccountsCount = 2, // FRP risk!
+            hasDeviceOwner = false,
+            isCustomOs = false,
+            deviceBanner = "device::beyond2lte",
+        )
+        val blocked = PreFlightSafetyEngine.evaluate(
+            PreFlightContext(unsafeDevice, sampleOs, hostBatteryPercent = 80, hostFreeStorageGb = 20.0, recoveryVerifiedSha256 = false, otaZipVerifiedSha256 = false),
+        )
+        assertFalse(blocked.canFlashRecovery)
+        assertFalse(blocked.canStartSideload)
+        assertTrue(blocked.blockingReasons.any { it.contains("Android 12") })
+        assertTrue(blocked.blockingReasons.any { it.contains("LOCKED") })
+        assertTrue(blocked.blockingReasons.any { it.contains("account") })
+        assertTrue(blocked.blockingReasons.any { it.contains("35%") })
+
+        val readyDevice = unsafeDevice.copy(
+            bootloaderVersion = "G975FXXSGHWC1",
+            androidRelease = "12",
+            flashLocked = false,
+            batteryPercent = 84,
+            detectedAccountsCount = 0,
+        )
+        // Still blocked until visual KG/OEM/FRP & Knox consent are confirmed!
+        val awaitingVisual = PreFlightSafetyEngine.evaluate(
+            PreFlightContext(readyDevice, sampleOs, hostBatteryPercent = 78, hostFreeStorageGb = 40.0, recoveryVerifiedSha256 = true, otaZipVerifiedSha256 = true),
+        )
+        assertFalse(awaitingVisual.canFlashRecovery)
+        assertTrue(awaitingVisual.gates.any { it.status == GateStatus.REQUIRES_VISUAL })
+
+        // All gates green once visual checks + Knox consent confirmed!
+        val green = PreFlightSafetyEngine.evaluate(
+            PreFlightContext(
+                readyDevice,
+                sampleOs,
+                hostBatteryPercent = 78,
+                hostFreeStorageGb = 40.0,
+                recoveryVerifiedSha256 = true,
+                otaZipVerifiedSha256 = true,
+                visual = VisualConfirmations(
+                    confirmedKgChecking = true,
+                    confirmedOemLockOff = true,
+                    confirmedFrpLockOff = true,
+                    confirmedKnoxAndWipeConsent = true,
+                ),
+            ),
+        )
+        assertTrue(green.canFlashRecovery)
+        assertTrue(green.canStartSideload)
+        assertTrue(green.blockingReasons.isEmpty())
+    }
+}

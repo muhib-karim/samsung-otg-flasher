@@ -12,8 +12,8 @@ android {
         applicationId = "dev.muhibkarim.samsungotg.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-readonly"
+        versionCode = 3
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -44,6 +44,7 @@ android {
 dependencies {
     implementation(project(":loke-protocol"))
     implementation(project(":mode-switcher"))
+    implementation(project(":os-catalog"))
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")

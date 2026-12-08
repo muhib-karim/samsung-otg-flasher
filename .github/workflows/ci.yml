@@ -43,16 +43,16 @@ jobs:
           gradle-version: "8.10.2"
       - name: Run Kotlin unit tests & assemble debug APK
         working-directory: android
-        run: gradle :loke-protocol:test :mode-switcher:test :app:testDebugUnitTest :app:assembleDebug --stacktrace
+        run: gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - name: Prepare APK & SHA-256 checksum
         working-directory: android/app/build/outputs/apk/debug
         run: |
-          cp app-debug.apk samsung-otg-flasher-v0.1.0-debug.apk
-          sha256sum samsung-otg-flasher-v0.1.0-debug.apk > samsung-otg-flasher-v0.1.0-debug.apk.sha256
-          cat samsung-otg-flasher-v0.1.0-debug.apk.sha256
+          cp app-debug.apk samsung-otg-flasher-v0.2.0-debug.apk
+          sha256sum samsung-otg-flasher-v0.2.0-debug.apk > samsung-otg-flasher-v0.2.0-debug.apk.sha256
+          cat samsung-otg-flasher-v0.2.0-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: samsung-otg-flasher-apk
           path: |
-            android/app/build/outputs/apk/debug/samsung-otg-flasher-v0.1.0-debug.apk
-            android/app/build/outputs/apk/debug/samsung-otg-flasher-v0.1.0-debug.apk.sha256
+            android/app/build/outputs/apk/debug/samsung-otg-flasher-v0.2.0-debug.apk
+            android/app/build/outputs/apk/debug/samsung-otg-flasher-v0.2.0-debug.apk.sha256

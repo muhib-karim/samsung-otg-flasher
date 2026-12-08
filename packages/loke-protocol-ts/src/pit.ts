@@ -6,6 +6,16 @@ export const PIT_ENTRY_SIZE = 132;
 export const PIT_STRING_LEN = 32;
 const MAX_PIT_ENTRIES = 1024;
 
+export function pitSectorSizeBytes(deviceType: number): number {
+  if (deviceType === 8) return 4096; // UFS
+  if (deviceType === 2) return 512; // MMC
+  return 0;
+}
+
+export function pitPartitionCapacityBytes(entry: PitEntry): number {
+  return entry.blockCount * pitSectorSizeBytes(entry.deviceType);
+}
+
 function readCString(bytes: Uint8Array, offset: number, maxLen: number): string {
   let end = offset;
   const limit = Math.min(bytes.byteLength, offset + maxLen);

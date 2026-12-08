@@ -8,9 +8,15 @@ export interface ParsedAtResponse {
   fields?: Record<string, string>;
 }
 
+export const AT_REBOOT_DOWNLOAD_CMD = "AT+SUDDLMOD=0,0\r";
+
 export function buildAtCommand(command: string): Uint8Array {
   const trimmed = command.replace(/[\r\n]+$/g, "");
   return new TextEncoder().encode(`${trimmed}\r\n`);
+}
+
+export function buildAtRebootDownloadCommand(): Uint8Array {
+  return new TextEncoder().encode(AT_REBOOT_DOWNLOAD_CMD);
 }
 
 export function parseAtResponse(raw: string): ParsedAtResponse {

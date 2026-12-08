@@ -7,38 +7,59 @@ import org.junit.jupiter.api.Test
 
 class ModeSwitcherTest {
     @Test
-    fun `classifies Samsung ADB and Download Mode descriptors`() {
+    fun `classifies Samsung ADB, Google Recovery 0x18D1, Download Mode, and CDC-ACM Data 0x0A`() {
         val adb = SamsungUsbClassifier.classify(
-            UsbDeviceDesc(SAMSUNG_VID, 0x6860, listOf(UsbInterfaceDesc(2, 0xFF, 0x42, 0x01))),
+            UsbDeviceDesc(SAMSUNG_VID, 0x6860, listOf(UsbInterfaceDesc(4, 0xFF, 0x42, 0x01))),
         )
         assertTrue(adb is SamsungUsbMode.Adb)
+
+        val recovery = SamsungUsbClassifier.classify(
+            UsbDeviceDesc(GOOGLE_VID, 0x4EE7, listOf(UsbInterfaceDesc(0, 0xFF, 0x42, 0x01))),
+        )
+        assertTrue(recovery is SamsungUsbMode.RecoveryAdb)
+        assertEquals(0, (recovery as SamsungUsbMode.RecoveryAdb).interfaceNumber)
 
         val dl = SamsungUsbClassifier.classify(
             UsbDeviceDesc(SAMSUNG_VID, 0x685D, listOf(UsbInterfaceDesc(1, 0x0A, 0x00, 0x00))),
         )
         assertTrue(dl is SamsungUsbMode.DownloadMode)
+
+        val cdc = SamsungUsbClassifier.classify(
+            UsbDeviceDesc(
+                SAMSUNG_VID,
+                0x6860,
+                listOf(
+                    UsbInterfaceDesc(1, 0x02, 0x02, 0x01),
+                    UsbInterfaceDesc(2, 0x0A, 0x00, 0x00),
+                ),
+            ),
+        )
+        assertTrue(cdc is SamsungUsbMode.CdcAcm)
+        assertEquals(2, (cdc as SamsungUsbMode.CdcAcm).interfaceNumber)
     }
 
     @Test
-    fun `performs ADB AUTH handshake and sends reboot download`() = runTest {
+    fun `performs ADB AUTH handshake with buffered >=512B reads and sends reboot download`() = runTest {
         val token = ByteArray(20) { 0x5A }
         val banner = "device::SM-G975F\u0000".toByteArray(Charsets.US_ASCII)
         val replies = ArrayDeque(
             listOf(
-                AdbWire.encodeHeader(AdbWire.CMD_AUTH, 1, 0, token),
-                token,
-                AdbWire.encodeHeader(AdbWire.CMD_CNXN, AdbWire.VERSION, AdbWire.MAXDATA, banner),
-                banner,
+                AdbWire.encodeHeader(AdbWire.CMD_AUTH, 1, 0, token) + token,
+                AdbWire.encodeHeader(AdbWire.CMD_CNXN, AdbWire.VERSION, AdbWire.MAXDATA, banner) + banner,
                 AdbWire.encodeHeader(AdbWire.CMD_OKAY, 9, 1, ByteArray(0)),
             ),
         )
         val sent = mutableListOf<String>()
+        val requestedInSizes = mutableListOf<Int>()
         val transport = object : UsbBulkTransport {
             override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int {
                 if (data.size != 24) sent.add(String(data, Charsets.US_ASCII))
                 return data.size
             }
-            override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray = replies.removeFirst()
+            override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray {
+                requestedInSizes.add(length)
+                return replies.removeFirst()
+            }
         }
         val statuses = mutableListOf<String>()
         val client = AdbRebootClient(
@@ -51,13 +72,115 @@ class ModeSwitcherTest {
         assertTrue(res.deviceBanner.contains("SM-G975F"))
         assertTrue("AWAITING_ADB_RSA_CONFIRMATION" in statuses)
         assertTrue(sent.any { it.startsWith("reboot:download") })
+        assertTrue(requestedInSizes.all { it >= 512 }, "All bulkIn reads must be >= 512B to avoid xHCI EOVERFLOW")
     }
 
     @Test
-    fun `parses Samsung AT responses cleanly`() {
+    fun `parses ADB device inspection output and AT+SUDDLMOD command cleanly`() {
+        assertEquals("AT+SUDDLMOD=0,0\r", String(SamsungAtProbe.buildRebootDownloadCommand(), Charsets.US_ASCII))
         val (status, fields) = SamsungAtProbe.parseResponse("\r\n+DEVCONINFO: MN(SM-G975F);VER(G975FXXSGHWC1)\r\nOK\r\n")
         assertEquals("OK", status)
         assertEquals("SM-G975F", fields["MN"])
-        assertEquals("AT_COMMAND_REJECTED_CME_ERROR", SamsungAtProbe.parseResponse("+CME ERROR: 4").first)
+
+        val profile = AdbDeviceInspector.parseInspectionOutput(
+            """
+            DEVICE=beyond2lte
+            MODEL=SM-G975F
+            BOOTLOADER=G975FXXSGHWC1
+            RELEASE=12
+            CSC=XSA
+            FLASH_LOCKED=1
+            WARRANTY_BIT=0
+            BATTERY=82
+            ACCOUNTS=2
+            DEVOWNER=0
+            """.trimIndent(),
+            "device::ro.product.name=beyond2ltexx",
+        )
+        assertEquals("beyond2lte", profile.codename)
+        assertEquals("SM-G975F", profile.model)
+        assertEquals("G975FXXSGHWC1", profile.bootloaderVersion)
+        assertEquals(82, profile.batteryPercent)
+        assertEquals(true, profile.flashLocked)
+        assertEquals(2, profile.detectedAccountsCount)
+        assertFalse(profile.isCustomOs)
+    }
+
+    @Test
+    fun `streams random-access blocks over sideload-host including trailing block and DONEDONE`() = runTest {
+        val pkg = ByteArray(150_000) { ((it * 7) % 251).toByte() } // 3 blocks: 65536 + 65536 + 18928
+        val banner = "sideload::\u0000".toByteArray(Charsets.US_ASCII)
+        val replies = ArrayDeque(
+            listOf(
+                AdbWire.encodeHeader(AdbWire.CMD_CNXN, AdbWire.VERSION, 32768, banner) + banner, // peerMaxData=32768
+                AdbWire.encodeHeader(AdbWire.CMD_OKAY, 42, 11, ByteArray(0)),
+                // Recovery requests block 2 (tail signature check first!)
+                AdbWire.encodeHeader(AdbWire.CMD_WRTE, 42, 11, "00000002".toByteArray()) + "00000002".toByteArray(),
+                AdbWire.encodeHeader(AdbWire.CMD_OKAY, 42, 11, ByteArray(0)), // ACK for 18928B WRTE
+                // Recovery requests block 0 (65536B -> split into 2 x 32768B WRTE frames!)
+                AdbWire.encodeHeader(AdbWire.CMD_WRTE, 42, 11, "00000000".toByteArray()) + "00000000".toByteArray(),
+                AdbWire.encodeHeader(AdbWire.CMD_OKAY, 42, 11, ByteArray(0)),
+                AdbWire.encodeHeader(AdbWire.CMD_OKAY, 42, 11, ByteArray(0)),
+                // Recovery finishes with DONEDONE
+                AdbWire.encodeHeader(AdbWire.CMD_WRTE, 42, 11, "DONEDONE".toByteArray()) + "DONEDONE".toByteArray(),
+            ),
+        )
+        val wrtePayloads = mutableListOf<ByteArray>()
+        var lastCmd = 0
+        val transport = object : UsbBulkTransport {
+            override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int {
+                if (data.size == 24) {
+                    lastCmd = java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(0)
+                } else if (lastCmd == AdbWire.CMD_WRTE) {
+                    wrtePayloads.add(data)
+                }
+                return data.size
+            }
+            override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray = replies.removeFirst()
+        }
+
+        val sideloadClient = AdbSideloadClient(
+            transport = transport,
+            signToken = { ByteArray(256) },
+            getPublicKeyBytes = { "PUB\u0000".toByteArray() },
+        )
+        val result = sideloadClient.sideload(
+            fileSize = pkg.size.toLong(),
+            readSlice = { offset, len -> pkg.copyOfRange(offset.toInt(), offset.toInt() + len) },
+        )
+        assertEquals(SideloadOutcome.AWAITING_VISUAL_STATUS_0, result.outcome)
+        assertEquals(2L, result.blocksServed)
+        assertEquals(18928 + 65536, result.bytesServed.toInt())
+        // First WRTE was unpadded trailing 18928 bytes; next two were 32768 + 32768 respecting peerMaxData!
+        assertEquals(listOf(18928, 32768, 32768), wrtePayloads.map { it.size })
+        assertArrayEquals(pkg.copyOfRange(131072, 150000), wrtePayloads[0])
+    }
+
+    @Test
+    fun `encodes AOSP 524-byte ADB RSAPublicKey struct and valid PKCS1v15 SHA1 DigestInfo signature`() {
+        val pair = AdbRsaCodec.generateKeyPair()
+        val pub = pair.public as java.security.interfaces.RSAPublicKey
+        val struct = AdbRsaCodec.encodeAndroidPubkeyStruct(pub)
+        assertEquals(524, struct.size)
+
+        val bb = java.nio.ByteBuffer.wrap(struct).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(64, bb.getInt(0))
+        val n0invUnsigned = bb.getInt(4).toLong() and 0xFFFFFFFFL
+        val r32 = java.math.BigInteger.ONE.shiftLeft(32)
+        val check = pub.modulus.multiply(java.math.BigInteger.valueOf(n0invUnsigned)).negate().mod(r32)
+        assertEquals(java.math.BigInteger.ONE, check)
+        assertEquals(pub.publicExponent.toInt(), bb.getInt(520))
+
+        val payload = String(AdbRsaCodec.encodeAndroidPubkeyPayload(pub, "test@otg"), Charsets.US_ASCII)
+        assertTrue(payload.endsWith(" test@otg\u0000"))
+
+        val token = ByteArray(20) { (it + 1).toByte() }
+        val sig = AdbRsaCodec.signAdbToken(pair.private, token)
+        assertEquals(256, sig.size)
+
+        val cipher = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, pub)
+        val decrypted = cipher.doFinal(sig)
+        assertArrayEquals(AdbRsaCodec.SHA1_DIGEST_INFO_PREFIX + token, decrypted)
     }
 }

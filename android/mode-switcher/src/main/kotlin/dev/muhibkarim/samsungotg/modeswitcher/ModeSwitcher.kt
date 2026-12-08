@@ -3,8 +3,11 @@ package dev.muhibkarim.samsungotg.modeswitcher
 import dev.muhibkarim.samsungotg.loke.UsbBulkTransport
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.max
+import kotlin.math.min
 
 const val SAMSUNG_VID = 0x04E8
+const val GOOGLE_VID = 0x18D1
 val SAMSUNG_DOWNLOAD_PIDS = setOf(0x685D, 0x68C3, 0x6601)
 
 data class UsbInterfaceDesc(
@@ -18,12 +21,15 @@ data class UsbDeviceDesc(
     val vendorId: Int,
     val productId: Int,
     val interfaces: List<UsbInterfaceDesc>,
+    val productName: String? = null,
 )
 
 sealed interface SamsungUsbMode {
     val vid: Int
     val pid: Int
     data class Adb(override val vid: Int, override val pid: Int, val interfaceNumber: Int) : SamsungUsbMode
+    /** Custom Recovery (LineageOS / /e/OS / crDroid) exposes Google VID 0x18D1, PID 0x4EE7 with ADB/Sideload. */
+    data class RecoveryAdb(override val vid: Int, override val pid: Int, val interfaceNumber: Int) : SamsungUsbMode
     data class DownloadMode(override val vid: Int, override val pid: Int, val interfaceNumber: Int) : SamsungUsbMode
     data class CdcAcm(override val vid: Int, override val pid: Int, val interfaceNumber: Int) : SamsungUsbMode
     data class Unknown(override val vid: Int, override val pid: Int) : SamsungUsbMode
@@ -38,17 +44,31 @@ enum class RebootTarget(val streamName: String) {
 
 object SamsungUsbClassifier {
     fun classify(desc: UsbDeviceDesc): SamsungUsbMode {
-        if (desc.vendorId != SAMSUNG_VID) return SamsungUsbMode.Unknown(desc.vendorId, desc.productId)
         val adb = desc.interfaces.firstOrNull {
             it.interfaceClass == 0xFF && it.interfaceSubclass == 0x42 && it.interfaceProtocol == 0x01
         }
+        if (desc.vendorId == GOOGLE_VID) {
+            if (adb != null) return SamsungUsbMode.RecoveryAdb(desc.vendorId, desc.productId, adb.interfaceNumber)
+            return SamsungUsbMode.Unknown(desc.vendorId, desc.productId)
+        }
+        if (desc.vendorId != SAMSUNG_VID) return SamsungUsbMode.Unknown(desc.vendorId, desc.productId)
+
         if (adb != null) return SamsungUsbMode.Adb(desc.vendorId, desc.productId, adb.interfaceNumber)
         if (desc.productId in SAMSUNG_DOWNLOAD_PIDS) {
             val dataIf = desc.interfaces.firstOrNull { it.interfaceClass == 0x0A }
             return SamsungUsbMode.DownloadMode(desc.vendorId, desc.productId, dataIf?.interfaceNumber ?: 1)
         }
-        val cdc = desc.interfaces.firstOrNull { it.interfaceClass == 0x02 && it.interfaceSubclass == 0x02 }
-        if (cdc != null) return SamsungUsbMode.CdcAcm(desc.vendorId, desc.productId, cdc.interfaceNumber)
+        // Samsung Stock CDC-ACM AT commands travel over Class 0x0A (CDC Data bulk endpoints), NOT 0x02/0x02 Control!
+        val hasCdcControl = desc.interfaces.any { it.interfaceClass == 0x02 && it.interfaceSubclass == 0x02 }
+        if (hasCdcControl) {
+            val cdcData = desc.interfaces.firstOrNull { it.interfaceClass == 0x0A }
+            val fallbackCtrl = desc.interfaces.first { it.interfaceClass == 0x02 && it.interfaceSubclass == 0x02 }
+            return SamsungUsbMode.CdcAcm(
+                desc.vendorId,
+                desc.productId,
+                (cdcData ?: fallbackCtrl).interfaceNumber,
+            )
+        }
         return SamsungUsbMode.Unknown(desc.vendorId, desc.productId)
     }
 }
@@ -59,6 +79,7 @@ object AdbWire {
     const val CMD_OPEN = 0x4E45504F
     const val CMD_OKAY = 0x59414B4F
     const val CMD_CLSE = 0x45534C43
+    const val CMD_WRTE = 0x45545257
     const val AUTH_TOKEN = 1
     const val AUTH_SIGNATURE = 2
     const val AUTH_RSAPUBLICKEY = 3
@@ -98,62 +119,123 @@ object AdbWire {
     }
 }
 
-data class AdbRebootResult(val target: RebootTarget, val deviceBanner: String)
+/**
+ * Buffered USB reader that always requests >= 512 bytes from the underlying USB transport
+ * to prevent Linux xHCI -EOVERFLOW on High-Speed endpoints while serving exact-length reads.
+ */
+class BufferedUsbReader(private val transport: UsbBulkTransport) {
+    private var buffer = ByteArray(0)
+    private var offset = 0
 
-class AdbRebootClient(
-    private val transport: UsbBulkTransport,
+    suspend fun readExact(length: Int, timeoutMs: Int): ByteArray {
+        if (length == 0) return ByteArray(0)
+        val out = ByteArray(length)
+        var filled = 0
+        while (filled < length) {
+            val available = buffer.size - offset
+            if (available > 0) {
+                val take = min(available, length - filled)
+                System.arraycopy(buffer, offset, out, filled, take)
+                offset += take
+                filled += take
+            } else {
+                val requestLen = max(512, length - filled)
+                val chunk = transport.bulkIn(requestLen, timeoutMs)
+                if (chunk.isEmpty()) continue
+                buffer = chunk
+                offset = 0
+            }
+        }
+        return out
+    }
+}
+
+data class AdbSession(
+    val deviceBanner: String,
+    val peerMaxData: Int,
+)
+
+open class AdbTransportSession(
+    protected val transport: UsbBulkTransport,
     private val signToken: suspend (ByteArray) -> ByteArray,
     private val getPublicKeyBytes: suspend () -> ByteArray,
-    private val onStatus: (String) -> Unit = {},
-    private val timeoutMs: Int = 15000,
+    protected val onStatus: (String) -> Unit = {},
+    protected val timeoutMs: Int = 45000,
 ) {
-    private suspend fun send(cmd: Int, arg0: Int, arg1: Int, payload: ByteArray) {
-        transport.bulkOut(AdbWire.encodeHeader(cmd, arg0, arg1, payload), timeoutMs)
-        if (payload.isNotEmpty()) transport.bulkOut(payload, timeoutMs)
+    private val reader = BufferedUsbReader(transport)
+
+    suspend fun sendFrame(cmd: Int, arg0: Int, arg1: Int, payload: ByteArray, opTimeoutMs: Int = timeoutMs) {
+        transport.bulkOut(AdbWire.encodeHeader(cmd, arg0, arg1, payload), opTimeoutMs)
+        if (payload.isNotEmpty()) transport.bulkOut(payload, opTimeoutMs)
     }
 
-    private suspend fun recv(): AdbWire.Frame {
-        val hdr = transport.bulkIn(AdbWire.HEADER_SIZE, timeoutMs)
+    suspend fun recvFrame(opTimeoutMs: Int = timeoutMs): AdbWire.Frame {
+        val hdr = reader.readExact(AdbWire.HEADER_SIZE, opTimeoutMs)
         val (cmd, args, len) = AdbWire.decodeHeader(hdr)
-        val payload = if (len > 0) transport.bulkIn(len, timeoutMs) else ByteArray(0)
+        val payload = if (len > 0) reader.readExact(len, opTimeoutMs) else ByteArray(0)
         return AdbWire.Frame(cmd, args.first, args.second, payload)
     }
 
-    suspend fun reboot(target: RebootTarget): AdbRebootResult {
+    suspend fun connect(): AdbSession {
         onStatus("CONNECTING")
-        send(AdbWire.CMD_CNXN, AdbWire.VERSION, AdbWire.MAXDATA, "host::features=stat_v2\u0000".toByteArray(Charsets.US_ASCII))
+        sendFrame(
+            AdbWire.CMD_CNXN,
+            AdbWire.VERSION,
+            AdbWire.MAXDATA,
+            "host::features=stat_v2,shell_v2\u0000".toByteArray(Charsets.US_ASCII),
+        )
         var signed = false
-        var banner = ""
         for (step in 0 until 6) {
-            val frame = recv()
+            val frame = recvFrame()
             when {
                 frame.command == AdbWire.CMD_CNXN -> {
-                    banner = String(frame.payload, Charsets.US_ASCII).trimEnd('\u0000')
+                    val banner = String(frame.payload, Charsets.US_ASCII).trimEnd('\u0000')
+                    val peerMax = if (frame.arg1 in 4096..AdbWire.MAXDATA) frame.arg1 else 4096
                     onStatus("CONNECTED")
-                    break
+                    return AdbSession(banner, peerMax)
                 }
                 frame.command == AdbWire.CMD_AUTH && frame.arg0 == AdbWire.AUTH_TOKEN -> {
                     onStatus("AWAITING_ADB_RSA_CONFIRMATION")
                     if (!signed) {
                         signed = true
-                        send(AdbWire.CMD_AUTH, AdbWire.AUTH_SIGNATURE, 0, signToken(frame.payload))
+                        sendFrame(AdbWire.CMD_AUTH, AdbWire.AUTH_SIGNATURE, 0, signToken(frame.payload))
                     } else {
-                        send(AdbWire.CMD_AUTH, AdbWire.AUTH_RSAPUBLICKEY, 0, getPublicKeyBytes())
+                        sendFrame(AdbWire.CMD_AUTH, AdbWire.AUTH_RSAPUBLICKEY, 0, getPublicKeyBytes())
                     }
                 }
                 else -> error("Unexpected ADB command 0x${frame.command.toString(16)}")
             }
         }
-        require(banner.isNotEmpty()) { "ADB handshake did not return CNXN" }
-        send(AdbWire.CMD_OPEN, 1, 0, target.streamName.toByteArray(Charsets.US_ASCII))
-        runCatching { recv() } // Device may drop USB immediately while rebooting
+        error("ADB handshake did not return CNXN")
+    }
+}
+
+data class AdbRebootResult(val target: RebootTarget, val deviceBanner: String)
+
+class AdbRebootClient(
+    transport: UsbBulkTransport,
+    signToken: suspend (ByteArray) -> ByteArray,
+    getPublicKeyBytes: suspend () -> ByteArray,
+    onStatus: (String) -> Unit = {},
+    timeoutMs: Int = 45000,
+) : AdbTransportSession(transport, signToken, getPublicKeyBytes, onStatus, timeoutMs) {
+
+    suspend fun reboot(target: RebootTarget): AdbRebootResult {
+        val session = connect()
+        sendFrame(AdbWire.CMD_OPEN, 1, 0, target.streamName.toByteArray(Charsets.US_ASCII))
+        runCatching { recvFrame(3000) } // Device may drop USB immediately while rebooting
         onStatus("REBOOT_SENT")
-        return AdbRebootResult(target, banner)
+        return AdbRebootResult(target, session.deviceBanner)
     }
 }
 
 object SamsungAtProbe {
+    /** Official Samsung Stock One UI CDC-ACM AT command to enter Download Mode (verified in samloader-rs). */
+    const val REBOOT_DOWNLOAD_CMD = "AT+SUDDLMOD=0,0\r"
+
     fun buildCommand(cmd: String): ByteArray = "${cmd.trimEnd('\r', '\n')}\r\n".toByteArray(Charsets.US_ASCII)
+
+    fun buildRebootDownloadCommand(): ByteArray = REBOOT_DOWNLOAD_CMD.toByteArray(Charsets.US_ASCII)
 
     fun parseResponse(raw: String): Pair<String, Map<String, String>> {
         if (raw.contains("+CME ERROR", ignoreCase = true)) return "AT_COMMAND_REJECTED_CME_ERROR" to emptyMap()

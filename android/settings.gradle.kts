@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "samsung-otg-flasher"
-include(":loke-protocol", ":mode-switcher", ":app")
+include(":loke-protocol", ":mode-switcher", ":os-catalog", ":app")

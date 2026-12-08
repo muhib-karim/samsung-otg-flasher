@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   SAMSUNG_VID,
+  GOOGLE_VID,
   classifySamsungUsbDevice,
   encodeAdbMessage,
   decodeAdbMessage,
@@ -8,8 +9,12 @@ import {
   ADB_CMD_AUTH,
   ADB_CMD_OPEN,
   ADB_CMD_OKAY,
+  ADB_CMD_WRTE,
   AdbRebootClient,
+  AdbSideloadClient,
+  parseDeviceInspectionOutput,
   buildAtCommand,
+  buildAtRebootDownloadCommand,
   parseAtResponse,
   probeSamsungAtModem,
   type UsbDescriptorLike,
@@ -138,5 +143,58 @@ describe("Samsung CDC-ACM AT probe fallback", () => {
     const res = await probeSamsungAtModem(transport, true);
     expect(res.model).toBe("SM-G975F");
     expect(res.rebootStatus).toBe("AT_COMMAND_REJECTED_CME_ERROR");
+  });
+
+  it("classifies Google 0x18D1 recovery, selects CDC Data 0x0A, parses inspection, and streams sideload-host", async () => {
+    expect(new TextDecoder().decode(buildAtRebootDownloadCommand())).toBe("AT+SUDDLMOD=0,0\r");
+    expect(
+      classifySamsungUsbDevice({
+        vendorId: GOOGLE_VID,
+        productId: 0x4ee7,
+        interfaces: [{ interfaceNumber: 0, interfaceClass: 0xff, interfaceSubclass: 0x42, interfaceProtocol: 0x01 }],
+      }).kind,
+    ).toBe("recovery_adb");
+    expect(
+      classifySamsungUsbDevice({
+        vendorId: SAMSUNG_VID,
+        productId: 0x6860,
+        interfaces: [
+          { interfaceNumber: 1, interfaceClass: 0x02, interfaceSubclass: 0x02, interfaceProtocol: 0x01 },
+          { interfaceNumber: 2, interfaceClass: 0x0a, interfaceSubclass: 0x00, interfaceProtocol: 0x00 },
+        ],
+      }),
+    ).toEqual({ kind: "cdc_acm", vid: SAMSUNG_VID, pid: 0x6860, interfaceNumber: 2 });
+
+    const prof = parseDeviceInspectionOutput("DEVICE=beyond2lte\nMODEL=SM-G975F\nBOOTLOADER=G975FXXSGHWC1\nRELEASE=12\nBATTERY=80\n", "device::");
+    expect(prof.codename).toBe("beyond2lte");
+    expect(prof.batteryPercent).toBe(80);
+
+    const pkg = new Uint8Array(70_000).fill(0x55);
+    const enc = new TextEncoder();
+    const cnxn = encodeAdbMessage(ADB_CMD_CNXN, 0x01000001, 32768, enc.encode("sideload::\0"));
+    const openOk = encodeAdbMessage(ADB_CMD_OKAY, 42, 11, new Uint8Array(0));
+    const req1 = encodeAdbMessage(ADB_CMD_WRTE, 42, 11, enc.encode("00000001"));
+    const done = encodeAdbMessage(ADB_CMD_WRTE, 42, 11, enc.encode("DONEDONE"));
+    const q: Uint8Array[] = [
+      cnxn.header, cnxn.payload,
+      openOk.header,
+      req1.header, req1.payload,
+      openOk.header,
+      done.header, done.payload,
+    ];
+    const sideload = new AdbSideloadClient(
+      {
+        async bulkOut(d) { return d.byteLength; },
+        async bulkIn() { return q.shift()!; },
+      },
+      {
+        signToken: async () => new Uint8Array(256),
+        getPublicKeyBytes: async () => enc.encode("PUB\0"),
+      },
+    );
+    const out = await sideload.sideload(pkg.byteLength, async (o, l) => pkg.subarray(o, o + l));
+    expect(out.outcome).toBe("AWAITING_VISUAL_STATUS_0");
+    expect(out.blocksServed).toBe(1);
+    expect(out.bytesServed).toBe(70_000 - 65536);
   });
 });

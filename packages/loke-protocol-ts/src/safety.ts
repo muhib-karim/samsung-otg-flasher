@@ -1,8 +1,10 @@
 import {
   LokeProtocolError,
   type AntiRollbackReport,
+  type FirmwareBaselineReport,
   type PitData,
   type SamsungBuildInfo,
+  type StockPackageSafetyReport,
   type TarHeaderEntry,
   type TarInspectionReport,
 } from "./types.js";
@@ -18,8 +20,12 @@ export function decodeBase36Bit(ch: string): number {
   return val;
 }
 
+export function normalizeModelCode(model: string): string {
+  return model.trim().toUpperCase().replace(/^SM-/, "").split("/")[0] ?? "";
+}
+
 export function parseSamsungBuild(buildString: string): SamsungBuildInfo {
-  const cleaned = buildString.trim().toUpperCase();
+  const cleaned = buildString.trim().toUpperCase().replace(/^SM-/, "");
   const match = BUILD_PATTERN.exec(cleaned);
   if (match) {
     const modelPrefix = match[1]!;
@@ -70,6 +76,46 @@ export function validateAntiRollback(deviceBuild: string, firmwareBuild: string)
     device,
     firmware,
   };
+}
+
+export function validateAndroid12FirmwareBaseline(
+  androidRelease: string,
+  bootloaderVersion: string,
+  deviceCodename: string,
+): FirmwareBaselineReport {
+  const reasons: string[] = [];
+  const major = Number.parseInt(androidRelease.trim().split(".")[0] ?? "", 10);
+  let blParsed: SamsungBuildInfo | null = null;
+  try {
+    blParsed = parseSamsungBuild(bootloaderVersion);
+  } catch {
+    blParsed = null;
+  }
+
+  if (Number.isFinite(major) && major < 12) {
+    reasons.push(`Device is on Android ${major} — Exynos 9820 custom ROMs strictly require Stock Android 12 firmware first.`);
+  }
+  if (deviceCodename.toLowerCase() === "beyond2lte" && blParsed && blParsed.binaryRevision < 14) {
+    reasons.push(`Bootloader '${bootloaderVersion}' (bit ${blParsed.binaryRevisionChar}) is older than Stock Android 12 baseline.`);
+  }
+  if (!Number.isFinite(major) && !blParsed) {
+    reasons.push(`Unable to verify Android 12 firmware baseline (release='${androidRelease}', bl='${bootloaderVersion}').`);
+  }
+  return { meetsBaseline: reasons.length === 0, reasons };
+}
+
+export function validateStockRestorePackage(
+  filenames: string[],
+  revertingFromCustomOs: boolean,
+): StockPackageSafetyReport {
+  const reasons: string[] = [];
+  const upper = filenames.map((f) => f.toUpperCase());
+  const hasHomeCsc = upper.some((f) => f.includes("HOME_CSC"));
+  const hasFullCsc = upper.some((f) => f.startsWith("CSC_") || (f.includes("CSC_") && !f.includes("HOME_CSC")));
+  if (revertingFromCustomOs && hasHomeCsc && !hasFullCsc) {
+    reasons.push("HOME_CSC is blocked when reverting from Custom OS (causes omr/metadata bootloop). Use full CSC_*.");
+  }
+  return { safe: reasons.length === 0, reasons };
 }
 
 function readAscii(buf: Uint8Array, start: number, len: number): string {

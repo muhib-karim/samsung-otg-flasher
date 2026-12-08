@@ -1,6 +1,6 @@
 {
   "name": "@samsung-otg-flasher/web-flasher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,7 @@
   "dependencies": {
     "@samsung-otg-flasher/loke-protocol": "0.1.0",
     "@samsung-otg-flasher/mode-switcher": "0.1.0",
+    "@samsung-otg-flasher/os-catalog": "0.2.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

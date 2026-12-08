@@ -1,17 +1,17 @@
 {
   "name": "samsung-otg-flasher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Open-source phone-to-phone Android OTG & WebUSB Samsung Download Mode (Odin/Loke) diagnostic, mode-switcher, and PIT safety inspector",
+  "description": "Open-source phone-to-phone Android OTG & WebUSB Samsung Download Mode (Odin/Loke v3/v4) + ADB Sideload Internet OS Flasher",
   "license": "MIT",
   "workspaces": [
     "packages/*",
     "apps/*"
   ],
   "scripts": {
-    "build": "npm --workspace=packages/loke-protocol-ts run build && npm --workspace=packages/mode-switcher-ts run build && npm --workspace=apps/web-flasher run build",
-    "test": "npm --workspace=packages/loke-protocol-ts run test && npm --workspace=packages/mode-switcher-ts run test && npm --workspace=apps/web-flasher run test",
-    "typecheck": "npm --workspace=packages/loke-protocol-ts run build && npm --workspace=packages/mode-switcher-ts run build && npm --workspace=apps/web-flasher run typecheck"
+    "build": "npm --workspace=packages/loke-protocol-ts run build && npm --workspace=packages/mode-switcher-ts run build && npm --workspace=packages/os-catalog-ts run build && npm --workspace=apps/web-flasher run build",
+    "test": "npm --workspace=packages/loke-protocol-ts run test && npm --workspace=packages/mode-switcher-ts run test && npm --workspace=packages/os-catalog-ts run test && npm --workspace=apps/web-flasher run test",
+    "typecheck": "npm --workspace=packages/loke-protocol-ts run build && npm --workspace=packages/mode-switcher-ts run build && npm --workspace=packages/os-catalog-ts run build && npm --workspace=apps/web-flasher run typecheck"
   },
   "devDependencies": {
     "typescript": "^5.7.2",

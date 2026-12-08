@@ -1,5 +1,6 @@
 package dev.muhibkarim.samsungotg.app.usb
 
+import android.content.Context
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
@@ -8,39 +9,71 @@ import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.util.Base64
 import dev.muhibkarim.samsungotg.loke.UsbBulkTransport
+import dev.muhibkarim.samsungotg.modeswitcher.AdbRsaCodec
+import dev.muhibkarim.samsungotg.modeswitcher.GOOGLE_VID
+import dev.muhibkarim.samsungotg.modeswitcher.SAMSUNG_DOWNLOAD_PIDS
+import dev.muhibkarim.samsungotg.modeswitcher.SAMSUNG_VID
 import dev.muhibkarim.samsungotg.modeswitcher.SamsungUsbClassifier
 import dev.muhibkarim.samsungotg.modeswitcher.SamsungUsbMode
 import dev.muhibkarim.samsungotg.modeswitcher.UsbDeviceDesc
 import dev.muhibkarim.samsungotg.modeswitcher.UsbInterfaceDesc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.security.KeyFactory
 import java.security.KeyPair
-import java.security.KeyPairGenerator
-import java.security.Signature
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
+import kotlin.math.min
 
+/**
+ * Hardened Android UsbManager bulk transport:
+ *  - Loops bulkOut in <= 16 KiB Linux usbfs-safe slices (prevents -EINVAL / silent truncation on 1 MiB Loke chunks)
+ *  - Supports 0-byte ZLP after 1024-byte control commands on Exynos S10 ("Gadget Serial") Download Mode
+ *  - Never submits < 512-byte bulkIn requests unless explicitly sized by endpoint maxPacketSize
+ */
 class AndroidUsbBulkTransport(
     private val connection: UsbDeviceConnection,
     private val usbInterface: UsbInterface,
     private val inEndpoint: UsbEndpoint,
     private val outEndpoint: UsbEndpoint,
+    override val requiresControlZlp: Boolean = false,
 ) : UsbBulkTransport {
 
     override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int = withContext(Dispatchers.IO) {
-        val written = connection.bulkTransfer(outEndpoint, data, data.size, timeoutMs)
-        require(written >= 0) { "Android USB bulkOut failed ($written)" }
-        written
+        if (data.isEmpty()) return@withContext 0
+        var offset = 0
+        while (offset < data.size) {
+            val chunkLen = min(MAX_USBFS_CHUNK, data.size - offset)
+            val written = connection.bulkTransfer(outEndpoint, data, offset, chunkLen, timeoutMs)
+            require(written > 0) { "Android USB bulkOut failed at offset=$offset/${data.size} (ret=$written)" }
+            offset += written
+        }
+        offset
+    }
+
+    override suspend fun sendZlp(timeoutMs: Int) {
+        withContext(Dispatchers.IO) {
+            // Best-effort 0-byte ZLP required by Exynos S10 ("Gadget Serial") after 1024B control packets
+            connection.bulkTransfer(outEndpoint, ByteArray(0), 0, timeoutMs)
+        }
     }
 
     override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray = withContext(Dispatchers.IO) {
-        val buf = ByteArray(length)
-        val read = connection.bulkTransfer(inEndpoint, buf, length, timeoutMs)
-        require(read >= 0) { "Android USB bulkIn failed ($read)" }
+        val safeLen = maxOf(length, inEndpoint.maxPacketSize, 512)
+        val buf = ByteArray(safeLen)
+        val read = connection.bulkTransfer(inEndpoint, buf, safeLen, timeoutMs)
+        require(read >= 0) { "Android USB bulkIn failed (ret=$read, requested=$safeLen)" }
         buf.copyOf(read)
     }
 
     fun close() {
         runCatching { connection.releaseInterface(usbInterface) }
         runCatching { connection.close() }
+    }
+
+    companion object {
+        const val MAX_USBFS_CHUNK = 16384 // 16 KiB safe upper bound for Linux USBDEVFS_BULK
     }
 }
 
@@ -51,6 +84,8 @@ data class OpenedAndroidUsb(
 )
 
 object AndroidUsbHelper {
+    val SUPPORTED_VIDS = setOf(SAMSUNG_VID, GOOGLE_VID)
+
     fun describe(device: UsbDevice): UsbDeviceDesc {
         val ifaces = (0 until device.interfaceCount).map { idx ->
             val iface = device.getInterface(idx)
@@ -61,7 +96,7 @@ object AndroidUsbHelper {
                 interfaceProtocol = iface.interfaceProtocol,
             )
         }
-        return UsbDeviceDesc(device.vendorId, device.productId, ifaces)
+        return UsbDeviceDesc(device.vendorId, device.productId, ifaces, device.productName)
     }
 
     fun classify(device: UsbDevice): SamsungUsbMode = SamsungUsbClassifier.classify(describe(device))
@@ -70,9 +105,10 @@ object AndroidUsbHelper {
         val mode = classify(device)
         val targetIfId = when (mode) {
             is SamsungUsbMode.Adb -> mode.interfaceNumber
+            is SamsungUsbMode.RecoveryAdb -> mode.interfaceNumber
             is SamsungUsbMode.DownloadMode -> mode.interfaceNumber
             is SamsungUsbMode.CdcAcm -> mode.interfaceNumber
-            is SamsungUsbMode.Unknown -> error("Unsupported USB device VID=0x${device.vendorId.toString(16)}")
+            is SamsungUsbMode.Unknown -> error("Unsupported USB device VID=0x${device.vendorId.toString(16)} PID=0x${device.productId.toString(16)}")
         }
 
         val usbInterface = (0 until device.interfaceCount)
@@ -95,33 +131,72 @@ object AndroidUsbHelper {
         val conn = usbManager.openDevice(device)
             ?: error("UsbManager.openDevice returned null (missing USB permission)")
 
-        // force = true detaches Android's kernel CDC driver on Samsung Download Mode interfaces
+        // force = true detaches Android's kernel CDC driver on Samsung Download Mode / CDC Data interfaces
         val claimed = conn.claimInterface(usbInterface, true)
         if (!claimed) {
             conn.close()
             error("claimInterface($targetIfId, force=true) failed")
         }
 
-        return OpenedAndroidUsb(device, mode, AndroidUsbBulkTransport(conn, usbInterface, inEp, outEp))
+        val isGadgetSerial = mode is SamsungUsbMode.DownloadMode && (
+            device.productName?.contains("Gadget Serial", ignoreCase = true) == true ||
+                device.productId in SAMSUNG_DOWNLOAD_PIDS
+            )
+
+        return OpenedAndroidUsb(
+            device,
+            mode,
+            AndroidUsbBulkTransport(conn, usbInterface, inEp, outEp, requiresControlZlp = isGadgetSerial),
+        )
     }
 }
 
 object AdbRsaSigner {
-    private val keyPair: KeyPair by lazy {
-        val gen = KeyPairGenerator.getInstance("RSA")
-        gen.initialize(2048)
-        gen.generateKeyPair()
+    private const val PREFS_NAME = "samsung_otg_adb_rsa_v2"
+    private const val KEY_PRIV = "pkcs8_priv_b64"
+    private const val KEY_PUB = "x509_pub_b64"
+
+    @Volatile
+    private var cachedPair: KeyPair? = null
+
+    private fun getOrCreateKeyPair(context: Context): KeyPair {
+        cachedPair?.let { return it }
+        synchronized(this) {
+            cachedPair?.let { return it }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val privB64 = prefs.getString(KEY_PRIV, null)
+            val pubB64 = prefs.getString(KEY_PUB, null)
+            if (privB64 != null && pubB64 != null) {
+                runCatching {
+                    val kf = KeyFactory.getInstance("RSA")
+                    val priv = kf.generatePrivate(PKCS8EncodedKeySpec(Base64.decode(privB64, Base64.DEFAULT)))
+                    val pub = kf.generatePublic(X509EncodedKeySpec(Base64.decode(pubB64, Base64.DEFAULT)))
+                    KeyPair(pub, priv)
+                }.getOrNull()?.let { loaded ->
+                    cachedPair = loaded
+                    return loaded
+                }
+            }
+            val fresh = AdbRsaCodec.generateKeyPair()
+            prefs.edit()
+                .putString(KEY_PRIV, Base64.encodeToString(fresh.private.encoded, Base64.NO_WRAP))
+                .putString(KEY_PUB, Base64.encodeToString(fresh.public.encoded, Base64.NO_WRAP))
+                .apply()
+            cachedPair = fresh
+            return fresh
+        }
     }
 
-    fun signToken(token: ByteArray): ByteArray {
-        val sig = Signature.getInstance("NONEwithRSA")
-        sig.initSign(keyPair.private)
-        sig.update(token)
-        return sig.sign()
+    fun signToken(context: Context, token: ByteArray): ByteArray {
+        val pair = getOrCreateKeyPair(context)
+        return AdbRsaCodec.signAdbToken(pair.private, token)
     }
 
-    fun publicKeyBytes(): ByteArray {
-        val b64 = Base64.encodeToString(keyPair.public.encoded, Base64.NO_WRAP)
-        return "$b64 samsung-otg-flasher@android\u0000".toByteArray(Charsets.US_ASCII)
+    fun publicKeyBytes(context: Context): ByteArray {
+        val pair = getOrCreateKeyPair(context)
+        return AdbRsaCodec.encodeAndroidPubkeyPayload(
+            pair.public as RSAPublicKey,
+            "samsung-otg-flasher@android",
+        )
     }
 }

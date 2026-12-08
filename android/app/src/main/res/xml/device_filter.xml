@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Samsung Electronics Co., Ltd. (VID 0x04E8 = 1256) -->
+    <!-- Samsung Electronics Co., Ltd. (VID 0x04E8 = 1256: ADB, Download Mode, CDC-ACM) -->
     <usb-device vendor-id="1256" />
+    <!-- Google Inc. (VID 0x18D1 = 6353: LineageOS / /e/OS / crDroid Custom Recovery ADB Sideload) -->
+    <usb-device vendor-id="6353" />
 </resources>

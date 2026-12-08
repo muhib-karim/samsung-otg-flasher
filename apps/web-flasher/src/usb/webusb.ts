@@ -1,5 +1,7 @@
 import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
 import {
+  GOOGLE_VID,
+  SAMSUNG_DOWNLOAD_MODE_PIDS,
   SAMSUNG_VID,
   classifySamsungUsbDevice,
   type SamsungUsbMode,
@@ -20,6 +22,7 @@ export class WebUsbBulkTransport implements UsbBulkTransport {
     private readonly device: USBDevice,
     private readonly inEndpoint: number,
     private readonly outEndpoint: number,
+    public readonly requiresControlZlp = false,
   ) {}
 
   async bulkOut(data: Uint8Array, _timeoutMs: number): Promise<number> {
@@ -32,8 +35,17 @@ export class WebUsbBulkTransport implements UsbBulkTransport {
     return res.bytesWritten;
   }
 
+  async sendZlp(_timeoutMs: number): Promise<void> {
+    try {
+      await this.device.transferOut(this.outEndpoint, new Uint8Array(0));
+    } catch {
+      // Best-effort trailing ZLP for Exynos S10 ("Gadget Serial") control commands
+    }
+  }
+
   async bulkIn(length: number, _timeoutMs: number): Promise<Uint8Array> {
-    const res = await this.device.transferIn(this.inEndpoint, length);
+    const safeLen = Math.max(length, 512);
+    const res = await this.device.transferIn(this.inEndpoint, safeLen);
     if (res.status !== "ok" || !res.data) {
       throw new Error(`WebUSB bulkIn failed: ${res.status}`);
     }
@@ -55,6 +67,7 @@ export function extractUsbDescriptor(device: USBDevice): UsbDescriptorLike {
     vendorId: device.vendorId,
     productId: device.productId,
     interfaces,
+    productName: device.productName ?? undefined,
   };
 }
 
@@ -70,7 +83,7 @@ export async function connectSamsungWebUsbDevice(
       throw new Error("WebUSB is not available in this browser. Use Chromium/Chrome on Android or Desktop, or launch Demo Mode.");
     }
     device = await navigator.usb.requestDevice({
-      filters: [{ vendorId: SAMSUNG_VID }],
+      filters: [{ vendorId: SAMSUNG_VID }, { vendorId: GOOGLE_VID }],
     });
   }
 
@@ -100,13 +113,23 @@ export async function connectSamsungWebUsbDevice(
     throw new Error(`Could not locate bulk IN/OUT endpoints on USB interface ${mode.interfaceNumber}`);
   }
 
-  const transport = new WebUsbBulkTransport(device, inEp.endpointNumber, outEp.endpointNumber);
+  const isGadgetSerial =
+    mode.kind === "download_mode" &&
+    ((device.productName ?? "").toLowerCase().includes("gadget serial") ||
+      SAMSUNG_DOWNLOAD_MODE_PIDS.has(device.productId));
+
+  const transport = new WebUsbBulkTransport(
+    device,
+    inEp.endpointNumber,
+    outEp.endpointNumber,
+    isGadgetSerial,
+  );
 
   return {
     device,
     mode,
     transport,
-    productName: device.productName || "Samsung Galaxy (USB)",
+    productName: device.productName || "Samsung / Android USB",
     serialNumber: device.serialNumber || "Unknown",
     close: async () => {
       try {
