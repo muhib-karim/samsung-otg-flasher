@@ -39,7 +39,7 @@ class ModeSwitcherTest {
     }
 
     @Test
-    fun `performs ADB AUTH handshake with buffered >=512B reads and sends reboot download`() = runTest {
+    fun `performs ADB AUTH handshake with buffered at least 512B reads and sends reboot download`() = runTest {
         val token = ByteArray(20) { 0x5A }
         val banner = "device::SM-G975F\u0000".toByteArray(Charsets.US_ASCII)
         val replies = ArrayDeque(
