@@ -41,11 +41,30 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
-      - name: Run Kotlin unit tests & assemble debug APK
+      - name: Prepare release signing keystore (Secret primary, ephemeral CI fallback for forks/PRs)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/release-keystore.p12
+            echo "Using persistent GitHub Secret release keystore."
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 secret not set — generating ephemeral CI Release cert (set ANDROID_KEYSTORE_B64 for consistent in-place APK upgrades)."
+            keytool -genkeypair -v -storetype PKCS12 -keystore /tmp/release-keystore.p12 \
+              -alias samsung-otg-release -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass samsung-otg-ci-temp -keypass samsung-otg-ci-temp \
+              -dname "CN=Samsung OTG Flasher, OU=Open Source, O=muhib-karim, C=AU"
+          fi
+          echo "ANDROID_KEYSTORE_PATH=/tmp/release-keystore.p12" >> "$GITHUB_ENV"
+      - name: Run Kotlin unit tests & assemble signed Release APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set +e
-          gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleDebug --stacktrace 2>&1 | tee /tmp/gradle-ci.log
+          gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleRelease --stacktrace 2>&1 | tee /tmp/gradle-ci.log
           EC=${PIPESTATUS[0]}
           if [ "$EC" -ne 0 ]; then
             grep -E "(^e: |FAILURE:|FAILED|AssertionFailedError|Exception:|What went wrong)" /tmp/gradle-ci.log | head -n 30 | while IFS= read -r line; do
@@ -53,15 +72,16 @@ jobs:
             done
           fi
           exit "$EC"
-      - name: Prepare APK & SHA-256 checksum
-        working-directory: android/app/build/outputs/apk/debug
+      - name: Verify APK signature & compute SHA-256 checksum
+        working-directory: android/app/build/outputs/apk/release
         run: |
-          cp app-debug.apk samsung-otg-flasher-v0.2.0-debug.apk
-          sha256sum samsung-otg-flasher-v0.2.0-debug.apk > samsung-otg-flasher-v0.2.0-debug.apk.sha256
-          cat samsung-otg-flasher-v0.2.0-debug.apk.sha256
+          cp app-release.apk samsung-otg-flasher-v0.2.1-release.apk
+          keytool -printcert -jarfile samsung-otg-flasher-v0.2.1-release.apk | head -n 15
+          sha256sum samsung-otg-flasher-v0.2.1-release.apk > samsung-otg-flasher-v0.2.1-release.apk.sha256
+          cat samsung-otg-flasher-v0.2.1-release.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: samsung-otg-flasher-apk
           path: |
-            android/app/build/outputs/apk/debug/samsung-otg-flasher-v0.2.0-debug.apk
-            android/app/build/outputs/apk/debug/samsung-otg-flasher-v0.2.0-debug.apk.sha256
+            android/app/build/outputs/apk/release/samsung-otg-flasher-v0.2.1-release.apk
+            android/app/build/outputs/apk/release/samsung-otg-flasher-v0.2.1-release.apk.sha256

@@ -21,23 +21,43 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.10.2"
-      - name: Test & Assemble APK
+      - name: Prepare release signing keystore (Secret primary, ephemeral fallback)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/release-keystore.p12
+            echo "Using persistent GitHub Secret release keystore."
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 secret not set — generating ephemeral Release cert. Configure ANDROID_KEYSTORE_B64 in repo Secrets for consistent in-place upgrades!"
+            keytool -genkeypair -v -storetype PKCS12 -keystore /tmp/release-keystore.p12 \
+              -alias samsung-otg-release -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass samsung-otg-ci-temp -keypass samsung-otg-ci-temp \
+              -dname "CN=Samsung OTG Flasher, OU=Open Source, O=muhib-karim, C=AU"
+          fi
+          echo "ANDROID_KEYSTORE_PATH=/tmp/release-keystore.p12" >> "$GITHUB_ENV"
+      - name: Test & Assemble Signed Release APK
         working-directory: android
-        run: gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleDebug
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleRelease
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.2.0"; fi
-          OUT="android/app/build/outputs/apk/debug"
-          cp "$OUT/app-debug.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
+          if [[ "$TAG" != v* ]]; then TAG="v0.2.1"; fi
+          OUT="android/app/build/outputs/apk/release"
+          cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
+          keytool -printcert -jarfile "$OUT/samsung-otg-flasher-${TAG}.apk" | head -n 15
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
           gh release create "$TAG" \
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
             --title "Samsung OTG Flasher ${TAG}" \
-            --notes "v0.2.0 Zero-Brick Guided Phone-to-Phone Internet OS Flasher: AOSP 524-byte ADB RSA + Device Inspector, live LineageOS/eOS/crDroid/Samsung FOTA catalogs, resumable SHA-256 downloader, 9-gate Zero-Brick safety checklist, hardened Loke v3/v4 RECOVERY-only 0x66 writer (Gadget Serial ZLP + 16KiB usbfs + UFS 4096B PIT bounds), and Google 0x18D1 USB OTG adb sideload streaming." \
+            --notes "Properly signed non-debuggable Release APK (consistent upgradeable certificate, HTTPS-only manifest, zero-brick 9-gate safety engine, live LineageOS/eOS/crDroid/Samsung FOTA catalogs, hardened Loke 0x66 RECOVERY writer & Google 0x18D1 USB OTG adb sideload)." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

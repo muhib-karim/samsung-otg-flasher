@@ -12,14 +12,32 @@ android {
         applicationId = "dev.muhibkarim.samsungotg.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            val envPath = System.getenv("ANDROID_KEYSTORE_PATH").takeUnless { it.isNullOrBlank() }
+            if (envPath != null) {
+                storeFile = file(envPath)
+                storeType = System.getenv("ANDROID_KEYSTORE_TYPE").takeUnless { it.isNullOrBlank() } ?: "PKCS12"
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD").takeUnless { it.isNullOrBlank() } ?: "samsung-otg-ci-temp"
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS").takeUnless { it.isNullOrBlank() } ?: "samsung-otg-release"
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD").takeUnless { it.isNullOrBlank() } ?: "samsung-otg-ci-temp"
+            }
+        }
     }
 
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = false
+            isShrinkResources = false
+            if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

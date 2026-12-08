@@ -46,5 +46,10 @@ npm run test
 Android (Gradle 8.10.2 / JDK 17 — automated on GitHub Actions):
 ```bash
 cd android
-gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleDebug
+gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleRelease
 ```
+
+### APK Signing & Seamless In-Place Updates
+- Releases from `v0.2.1+` are built as non-debuggable (`debuggable=false`, `usesCleartextTraffic=false`) signed Release APKs (`:app:assembleRelease`) with **zero keys committed to Git**.
+- Configure repository secrets (`ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) under **Settings → Secrets and variables → Actions** so every release shares your permanent private signing certificate and updates seamlessly in-place.
+- Forks and pull requests without secrets automatically fall back to an ephemeral `CN=Samsung OTG Flasher` CI certificate so builds stay green.
