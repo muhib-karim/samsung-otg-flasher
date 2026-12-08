@@ -89,7 +89,7 @@ data class UiState(
     val pipelineMessage: String? = null,
     val transferBanner: ActiveTransferBanner? = null,
     val sideloadStatusBanner: String? = null,
-    val logs: List<String> = listOf("Ready (v0.2.2). Connect phone via USB-C OTG to auto-detect device & live OS catalog."),
+    val logs: List<String> = listOf("Ready (v0.2.3). Connect phone via USB-C OTG to auto-detect device & live OS catalog."),
 ) {
     val selectedOs: OsCatalogEntry?
         get() = catalogEntries.firstOrNull { it.id == selectedOsId }
@@ -1345,7 +1345,7 @@ private fun OtgFlasherWorkstation(
                     Column(Modifier.weight(1f)) {
                         Text("Samsung OTG Flasher", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F1C2E))
                         Text(
-                            "v0.2.2 · ${state.modeLabel} · Host ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)}GB free",
+                            "v0.2.3 · ${state.modeLabel} · Host ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)}GB free",
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             color = Color(0xFF0B5FFF),
