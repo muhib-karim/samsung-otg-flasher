@@ -89,7 +89,7 @@ data class UiState(
     val pipelineMessage: String? = null,
     val transferBanner: ActiveTransferBanner? = null,
     val sideloadStatusBanner: String? = null,
-    val logs: List<String> = listOf("Ready (v0.2.3). Connect phone via USB-C OTG to auto-detect device & live OS catalog."),
+    val logs: List<String> = listOf("Ready (v0.2.4). Live USB OTG auto-detect active — connect phone to inspect & load OS catalog."),
 ) {
     val selectedOs: OsCatalogEntry?
         get() = catalogEntries.firstOrNull { it.id == selectedOsId }
@@ -225,7 +225,9 @@ class MainActivity : ComponentActivity() {
     private val catalogClient = OsCatalogClient()
     private var activeDevice: UsbDevice? = null
     private var autoInspectedDeviceName: String? = null
+    private var permissionRequestedFor: String? = null
     private var watchJob: Job? = null
+    private var idleScanJob: Job? = null
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -233,6 +235,7 @@ class MainActivity : ComponentActivity() {
                 ACTION_USB_PERMISSION -> {
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     val dev = extractUsbDevice(intent)
+                    permissionRequestedFor = null
                     if (granted && dev != null) {
                         activeDevice = dev
                         updateDeviceState(dev)
@@ -242,13 +245,17 @@ class MainActivity : ComponentActivity() {
                         appendLog("USB permission denied by user.")
                     }
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanUsbDevices(autoTrigger = true)
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                    permissionRequestedFor = null
+                    scanUsbDevices(autoTrigger = true, manual = false)
+                }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     activeDevice = null
                     autoInspectedDeviceName = null
+                    permissionRequestedFor = null
                     uiState.update {
                         it.copy(
-                            deviceSummary = "USB device detached — waiting for re-attach...",
+                            deviceSummary = "USB device detached — live auto-detect waiting for re-attach...",
                             modeLabel = "DISCONNECTED",
                             demoMode = false,
                         )
@@ -270,14 +277,15 @@ class MainActivity : ComponentActivity() {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
-        ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // RECEIVER_EXPORTED is required on Android 14-16 (targetSdk 35) so SystemUI's USB permission callback reaches onReceive()
+        ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
 
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF0B5FFF))) {
                 val state by uiState.collectAsState()
                 OtgFlasherWorkstation(
                     state = state,
-                    onScanUsb = { scanUsbDevices(autoTrigger = true) },
+                    onScanUsb = { scanUsbDevices(autoTrigger = true, manual = true) },
                     onStartDemo = { startDemo() },
                     onOneTapAutoCheck = { runOneTapAutoCheck() },
                     onOneTapDownloadAndFlash = { runOneTapDownloadAndFlash() },
@@ -295,14 +303,61 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        scanUsbDevices(autoTrigger = true)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        permissionRequestedFor = null
+        appendLog("USB attach intent received -> scanning...")
+        scanUsbDevices(autoTrigger = true, manual = false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        scanUsbDevices(autoTrigger = true, manual = false)
+        startIdleUsbPolling()
+    }
+
+    override fun onPause() {
+        idleScanJob?.cancel()
+        super.onPause()
     }
 
     override fun onDestroy() {
+        idleScanJob?.cancel()
         watchJob?.cancel()
         runCatching { unregisterReceiver(usbReceiver) }
         OtgSessionService.stop(this)
         super.onDestroy()
+    }
+
+    private fun startIdleUsbPolling() {
+        idleScanJob?.cancel()
+        idleScanJob = lifecycleScope.launch {
+            while (true) {
+                delay(1500)
+                if (uiState.value.demoMode || uiState.value.busy) continue
+                val match = usbManager.deviceList.values.firstOrNull { it.vendorId in AndroidUsbHelper.SUPPORTED_VIDS }
+                if (match != null) {
+                    val prev = activeDevice
+                    val newlyAttached = prev == null || prev.deviceName != match.deviceName || uiState.value.modeLabel == "DISCONNECTED"
+                    val permissionJustGranted = usbManager.hasPermission(match) && permissionRequestedFor == match.deviceName
+                    if (newlyAttached || permissionJustGranted) {
+                        if (permissionJustGranted) {
+                            permissionRequestedFor = null
+                            appendLog("USB permission verified for ${match.productName ?: match.deviceName}.")
+                        }
+                        scanUsbDevices(autoTrigger = true, manual = false)
+                    }
+                } else if (activeDevice != null) {
+                    activeDevice = null
+                    autoInspectedDeviceName = null
+                    permissionRequestedFor = null
+                    scanUsbDevices(autoTrigger = false, manual = false)
+                }
+            }
+        }
     }
 
     private fun refreshHostTelemetry() {
@@ -330,34 +385,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun scanUsbDevices(autoTrigger: Boolean) {
+    private fun scanUsbDevices(autoTrigger: Boolean, manual: Boolean = false) {
         refreshHostTelemetry()
-        val dev = usbManager.deviceList.values.firstOrNull { it.vendorId in AndroidUsbHelper.SUPPORTED_VIDS }
+        if (manual) {
+            permissionRequestedFor = null
+            autoInspectedDeviceName = null
+        }
+        val allDevices = usbManager.deviceList.values.toList()
+        val dev = allDevices.firstOrNull { it.vendorId in AndroidUsbHelper.SUPPORTED_VIDS }
         if (dev == null) {
             activeDevice = null
+            val summary = if (allDevices.isEmpty()) {
+                "0 USB host devices seen by Android. Pull down notifications -> tap USB -> flip 'USB controlled by' to 'Connected device' (Charge connected device ON) or replug cable."
+            } else {
+                val listed = allDevices.joinToString {
+                    "${it.productName ?: "USB"}(0x${it.vendorId.toString(16)}:0x${it.productId.toString(16)})"
+                }
+                "USB attached, but unsupported VID: $listed"
+            }
+            val changed = uiState.value.deviceSummary != summary || uiState.value.modeLabel != "DISCONNECTED"
             uiState.update {
                 it.copy(
                     demoMode = false,
-                    deviceSummary = "No Samsung (0x04E8) or Recovery (0x18D1) USB OTG device attached",
+                    deviceSummary = summary,
                     modeLabel = "DISCONNECTED",
                 )
             }
-            appendLog("USB scan: no supported OTG device attached.")
+            if (manual || changed) {
+                appendLog("USB scan: ${allDevices.size} host device(s) visible — $summary")
+            }
             return
         }
         activeDevice = dev
         updateDeviceState(dev)
         if (!usbManager.hasPermission(dev)) {
-            val pi = PendingIntent.getBroadcast(
-                this,
-                0,
-                Intent(ACTION_USB_PERMISSION).setPackage(packageName),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-            )
-            usbManager.requestPermission(dev, pi)
-            appendLog("Requested USB permission for VID=0x${dev.vendorId.toString(16)} PID=0x${dev.productId.toString(16)}")
-        } else if (autoTrigger) {
-            onUsbAuthorized(dev)
+            if (manual || permissionRequestedFor != dev.deviceName) {
+                permissionRequestedFor = dev.deviceName
+                val pi = PendingIntent.getBroadcast(
+                    this,
+                    0,
+                    Intent(ACTION_USB_PERMISSION).setPackage(packageName),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                usbManager.requestPermission(dev, pi)
+                uiState.update {
+                    it.copy(pipelineMessage = "Approve the Android USB permission popup to auto-inspect & load compatible OSes.")
+                }
+                appendLog("Requested USB permission for VID=0x${dev.vendorId.toString(16)} PID=0x${dev.productId.toString(16)}")
+            }
+        } else {
+            permissionRequestedFor = null
+            if (autoTrigger) onUsbAuthorized(dev)
         }
     }
 
@@ -366,8 +444,8 @@ class MainActivity : ComponentActivity() {
         val stage = uiState.value.pipelineStage
         when (mode) {
             is SamsungUsbMode.Adb -> {
-                if (!uiState.value.busy && autoInspectedDeviceName != dev.deviceName) {
-                    autoInspectedDeviceName = dev.deviceName
+                val alreadyLoaded = autoInspectedDeviceName == dev.deviceName && uiState.value.inspectedDevice != null
+                if (!uiState.value.busy && !alreadyLoaded) {
                     appendLog("Auto-detected ADB device -> inspecting phone & loading online OSes automatically...")
                     inspectDeviceAndLoadCatalog()
                 }
@@ -381,6 +459,10 @@ class MainActivity : ComponentActivity() {
                     watchJob?.cancel()
                     uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Download Mode detected! Flashing RECOVERY automatically...") }
                     runControlledRecoveryFlash(dryRun = false, chainSideloadWatch = true)
+                } else if (!uiState.value.busy && uiState.value.pitData == null && autoInspectedDeviceName != dev.deviceName) {
+                    autoInspectedDeviceName = dev.deviceName
+                    appendLog("Auto-detected Download Mode -> running read-only DVIF + LOKE + PIT & loading compatible OSes...")
+                    runLokePitDump(rebootAfter = false)
                 }
             }
             is SamsungUsbMode.RecoveryAdb -> {
@@ -390,7 +472,16 @@ class MainActivity : ComponentActivity() {
                     runOtgSideload()
                 }
             }
-            else -> Unit
+            is SamsungUsbMode.CdcAcm -> {
+                uiState.update {
+                    it.copy(pipelineMessage = "Samsung phone detected (CDC-ACM, USB Debugging OFF). Tap '1-Tap Auto Check' to enter Download Mode via zero-popup Stock AT, or enable USB Debugging for full inspect.")
+                }
+            }
+            is SamsungUsbMode.Unknown -> {
+                uiState.update {
+                    it.copy(pipelineMessage = "USB device connected (VID 0x${dev.vendorId.toString(16)} PID 0x${dev.productId.toString(16)}, ${dev.interfaceCount} ifaces) — enable USB Debugging or boot Download Mode.")
+                }
+            }
         }
     }
 
@@ -751,7 +842,8 @@ class MainActivity : ComponentActivity() {
                         timeoutMs = 45000,
                     )
                     val profile = inspector.inspect()
-                    uiState.update { it.copy(inspectedDevice = profile) }
+                    autoInspectedDeviceName = dev.deviceName
+                    uiState.update { it.copy(inspectedDevice = profile, pipelineMessage = "Detected ${profile.model} (${profile.codename}) — live OS catalog ready!") }
                     appendLog("Inspected ${profile.model} (${profile.codename}) | A${profile.androidRelease} | BL ${profile.bootloaderVersion} | Batt ${profile.batteryPercent}% | Locked=${profile.flashLocked} | Accounts=${profile.detectedAccountsCount}")
                     fetchLiveCatalog(profile)
                 } finally {
@@ -759,7 +851,9 @@ class MainActivity : ComponentActivity() {
                     OtgSessionService.stop(this@MainActivity)
                 }
             } catch (e: Exception) {
+                autoInspectedDeviceName = null
                 appendLog("Inspect error: ${e.message}")
+                uiState.update { it.copy(pipelineMessage = "Inspect paused (${e.message}) — unlock target phone & approve USB debugging, or tap '1-Tap Auto Check' to use Stock AT fallback.") }
             } finally {
                 uiState.update { it.copy(busy = false) }
             }
@@ -1345,7 +1439,7 @@ private fun OtgFlasherWorkstation(
                     Column(Modifier.weight(1f)) {
                         Text("Samsung OTG Flasher", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F1C2E))
                         Text(
-                            "v0.2.3 · ${state.modeLabel} · Host ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)}GB free",
+                            "v0.2.4 · ${state.modeLabel} · Host ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)}GB free",
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             color = Color(0xFF0B5FFF),
