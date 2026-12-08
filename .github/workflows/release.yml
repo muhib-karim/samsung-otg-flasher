@@ -48,7 +48,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.2.1"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.2.2"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           keytool -printcert -jarfile "$OUT/samsung-otg-flasher-${TAG}.apk" | head -n 15
@@ -57,7 +57,7 @@ jobs:
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
             --title "Samsung OTG Flasher ${TAG}" \
-            --notes "Properly signed non-debuggable Release APK (consistent upgradeable certificate, HTTPS-only manifest, zero-brick 9-gate safety engine, live LineageOS/eOS/crDroid/Samsung FOTA catalogs, hardened Loke 0x66 RECOVERY writer & Google 0x18D1 USB OTG adb sideload)." \
+            --notes "v0.2.2 Signed Release APK: auto-detects connected phone & loads live compatible OSes on attach, 1-Tap Auto Check & 1-Tap Download/Flash with live MB/s speed & ETA, zero-popup Stock AT+SUDDLMOD=0,0 Download Mode fallback, hardened ADB 512B ZLP & stale-FIFO drain, non-fatal background service, and 9-gate zero-brick safety engine." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

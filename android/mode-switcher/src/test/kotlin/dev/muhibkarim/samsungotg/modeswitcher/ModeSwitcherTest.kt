@@ -76,6 +76,23 @@ class ModeSwitcherTest {
     }
 
     @Test
+    fun `ignores stale CLSE frames during ADB connect handshake`() = runTest {
+        val banner = "device::SM-G975F\u0000".toByteArray(Charsets.US_ASCII)
+        val replies = ArrayDeque(
+            listOf(
+                AdbWire.encodeHeader(AdbWire.CMD_CLSE, 5, 1, ByteArray(0)),
+                AdbWire.encodeHeader(AdbWire.CMD_CNXN, AdbWire.VERSION, AdbWire.MAXDATA, banner) + banner,
+            ),
+        )
+        val transport = object : UsbBulkTransport {
+            override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int = data.size
+            override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray = replies.removeFirst()
+        }
+        val sess = AdbTransportSession(transport, { ByteArray(256) }, { "PUB\u0000".toByteArray() }).connect()
+        assertEquals("device::SM-G975F", sess.deviceBanner)
+    }
+
+    @Test
     fun `parses ADB device inspection output and AT+SUDDLMOD command cleanly`() {
         assertEquals("AT+SUDDLMOD=0,0\r", String(SamsungAtProbe.buildRebootDownloadCommand(), Charsets.US_ASCII))
         val (status, fields) = SamsungAtProbe.parseResponse("\r\n+DEVCONINFO: MN(SM-G975F);VER(G975FXXSGHWC1)\r\nOK\r\n")

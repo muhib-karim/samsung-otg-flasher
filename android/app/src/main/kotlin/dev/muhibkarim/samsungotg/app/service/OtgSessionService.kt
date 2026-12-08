@@ -19,15 +19,17 @@ class OtgSessionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureChannel()
-        val statusText = intent?.getStringExtra(EXTRA_STATUS) ?: "USB OTG read-only session active"
-        val notification = buildNotification(statusText)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } else {
-            startForeground(NOTIF_ID, notification)
+        runCatching {
+            ensureChannel()
+            val statusText = intent?.getStringExtra(EXTRA_STATUS) ?: "USB OTG session active"
+            val notification = buildNotification(statusText)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+            acquireWakeLock()
         }
-        acquireWakeLock()
         return START_NOT_STICKY
     }
 
@@ -71,12 +73,16 @@ class OtgSessionService : Service() {
         const val EXTRA_STATUS = "status"
 
         fun start(context: Context, status: String) {
-            val intent = Intent(context, OtgSessionService::class.java).putExtra(EXTRA_STATUS, status)
-            context.startForegroundService(intent)
+            runCatching {
+                val intent = Intent(context, OtgSessionService::class.java).putExtra(EXTRA_STATUS, status)
+                context.startForegroundService(intent)
+            }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, OtgSessionService::class.java))
+            runCatching {
+                context.stopService(Intent(context, OtgSessionService::class.java))
+            }
         }
     }
 }

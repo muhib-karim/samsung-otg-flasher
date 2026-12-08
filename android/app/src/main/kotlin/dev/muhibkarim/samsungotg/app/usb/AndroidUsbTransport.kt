@@ -149,6 +149,44 @@ object AndroidUsbHelper {
             AndroidUsbBulkTransport(conn, usbInterface, inEp, outEp, requiresControlZlp = isGadgetSerial),
         )
     }
+
+    /**
+     * Opens Samsung Stock CDC-ACM Data interface (Class 0x0A) directly even when ADB is also exposed
+     * on the same composite device (e.g. PID 0x6860), enabling zero-popup AT+SUDDLMOD=0,0 Download Mode reboot.
+     */
+    fun openCdcDataInterface(usbManager: UsbManager, device: UsbDevice): OpenedAndroidUsb? {
+        if (device.vendorId != SAMSUNG_VID) return null
+        val hasCdcCtrl = (0 until device.interfaceCount).any {
+            val f = device.getInterface(it)
+            f.interfaceClass == 0x02 && f.interfaceSubclass == 0x02
+        }
+        if (!hasCdcCtrl) return null
+        val dataIf = (0 until device.interfaceCount)
+            .map { device.getInterface(it) }
+            .firstOrNull { it.interfaceClass == 0x0A }
+            ?: return null
+
+        var inEp: UsbEndpoint? = null
+        var outEp: UsbEndpoint? = null
+        for (i in 0 until dataIf.endpointCount) {
+            val ep = dataIf.getEndpoint(i)
+            if (ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK) {
+                if (ep.direction == UsbConstants.USB_DIR_IN) inEp = ep
+                if (ep.direction == UsbConstants.USB_DIR_OUT) outEp = ep
+            }
+        }
+        if (inEp == null || outEp == null) return null
+        val conn = usbManager.openDevice(device) ?: return null
+        if (!conn.claimInterface(dataIf, true)) {
+            conn.close()
+            return null
+        }
+        return OpenedAndroidUsb(
+            device,
+            SamsungUsbMode.CdcAcm(device.vendorId, device.productId, dataIf.id),
+            AndroidUsbBulkTransport(conn, dataIf, inEp, outEp, requiresControlZlp = false),
+        )
+    }
 }
 
 object AdbRsaSigner {

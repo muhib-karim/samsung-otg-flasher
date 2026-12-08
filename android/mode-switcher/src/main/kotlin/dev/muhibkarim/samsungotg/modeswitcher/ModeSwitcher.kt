@@ -166,7 +166,13 @@ open class AdbTransportSession(
 
     suspend fun sendFrame(cmd: Int, arg0: Int, arg1: Int, payload: ByteArray, opTimeoutMs: Int = timeoutMs) {
         transport.bulkOut(AdbWire.encodeHeader(cmd, arg0, arg1, payload), opTimeoutMs)
-        if (payload.isNotEmpty()) transport.bulkOut(payload, opTimeoutMs)
+        if (payload.isNotEmpty()) {
+            transport.bulkOut(payload, opTimeoutMs)
+            // USB 2.0 High-Speed ADB requires a ZLP when payload is an exact multiple of 512 bytes
+            if (payload.size % 512 == 0) {
+                transport.sendZlp(opTimeoutMs)
+            }
+        }
     }
 
     suspend fun recvFrame(opTimeoutMs: Int = timeoutMs): AdbWire.Frame {
@@ -185,7 +191,7 @@ open class AdbTransportSession(
             "host::features=stat_v2,shell_v2\u0000".toByteArray(Charsets.US_ASCII),
         )
         var signed = false
-        for (step in 0 until 6) {
+        for (step in 0 until 16) {
             val frame = recvFrame()
             when {
                 frame.command == AdbWire.CMD_CNXN -> {
@@ -203,6 +209,8 @@ open class AdbTransportSession(
                         sendFrame(AdbWire.CMD_AUTH, AdbWire.AUTH_RSAPUBLICKEY, 0, getPublicKeyBytes())
                     }
                 }
+                // Ignore stale frames left in USB IN FIFO from a previous aborted ADB session
+                frame.command == AdbWire.CMD_CLSE || frame.command == AdbWire.CMD_OKAY || frame.command == AdbWire.CMD_WRTE -> continue
                 else -> error("Unexpected ADB command 0x${frame.command.toString(16)}")
             }
         }

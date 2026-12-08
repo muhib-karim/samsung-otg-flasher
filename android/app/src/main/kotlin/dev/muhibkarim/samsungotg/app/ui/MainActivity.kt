@@ -16,7 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,7 +29,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import dev.muhibkarim.samsungotg.app.download.ArtifactDownloader
-import dev.muhibkarim.samsungotg.app.download.DownloadProgress
 import dev.muhibkarim.samsungotg.app.service.OtgSessionService
 import dev.muhibkarim.samsungotg.app.usb.AdbRsaSigner
 import dev.muhibkarim.samsungotg.app.usb.AndroidUsbHelper
@@ -38,6 +36,7 @@ import dev.muhibkarim.samsungotg.catalog.*
 import dev.muhibkarim.samsungotg.loke.*
 import dev.muhibkarim.samsungotg.modeswitcher.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -51,19 +50,32 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+enum class AutoPipelineStage {
+    IDLE,
+    AUTO_CHECK_WAITING_DOWNLOAD_MODE,
+    AUTO_FLASH_WAITING_DOWNLOAD_MODE,
+    AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+}
+
+data class ActiveTransferBanner(
+    val title: String,
+    val percent: Int,
+    val speedLabel: String,
+    val etaLabel: String,
+    val indeterminate: Boolean = false,
+)
+
 data class UiState(
     val busy: Boolean = false,
     val demoMode: Boolean = false,
-    val deviceSummary: String = "No Samsung / Recovery USB OTG device attached",
+    val deviceSummary: String = "Connect target phone via USB-C OTG...",
     val modeLabel: String = "DISCONNECTED",
     val hostBatteryPercent: Int = 80,
     val hostFreeStorageGb: Double = 32.0,
     val inspectedDevice: InspectedDeviceProfile? = null,
     val catalogLoading: Boolean = false,
     val catalogEntries: List<OsCatalogEntry> = emptyList(),
-    val catalogWarnings: List<String> = emptyList(),
     val selectedOsId: String? = null,
-    val downloadProgress: DownloadProgress? = null,
     val recoveryFilePath: String? = null,
     val recoverySha256: String? = null,
     val otaZipFilePath: String? = null,
@@ -73,9 +85,11 @@ data class UiState(
     val lokeVersion: Int? = null,
     val dvifSummary: String? = null,
     val pitData: PitData? = null,
-    val flashProgressText: String? = null,
+    val pipelineStage: AutoPipelineStage = AutoPipelineStage.IDLE,
+    val pipelineMessage: String? = null,
+    val transferBanner: ActiveTransferBanner? = null,
     val sideloadStatusBanner: String? = null,
-    val logs: List<String> = listOf("Ready. Zero-brick 9-gate safety engine active. Connect target phone via USB-C OTG."),
+    val logs: List<String> = listOf("Ready (v0.2.2). Connect phone via USB-C OTG to auto-detect device & live OS catalog."),
 ) {
     val selectedOs: OsCatalogEntry?
         get() = catalogEntries.firstOrNull { it.id == selectedOsId }
@@ -210,6 +224,8 @@ class MainActivity : ComponentActivity() {
     private val uiState = MutableStateFlow(UiState())
     private val catalogClient = OsCatalogClient()
     private var activeDevice: UsbDevice? = null
+    private var autoInspectedDeviceName: String? = null
+    private var watchJob: Job? = null
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -220,17 +236,19 @@ class MainActivity : ComponentActivity() {
                     if (granted && dev != null) {
                         activeDevice = dev
                         updateDeviceState(dev)
-                        appendLog("USB permission granted for ${dev.productName ?: dev.deviceName} (VID=0x${dev.vendorId.toString(16)} PID=0x${dev.productId.toString(16)})")
+                        appendLog("USB permission granted: ${dev.productName ?: dev.deviceName} (VID=0x${dev.vendorId.toString(16)} PID=0x${dev.productId.toString(16)})")
+                        onUsbAuthorized(dev)
                     } else {
                         appendLog("USB permission denied by user.")
                     }
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanUsbDevices()
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> scanUsbDevices(autoTrigger = true)
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     activeDevice = null
+                    autoInspectedDeviceName = null
                     uiState.update {
                         it.copy(
-                            deviceSummary = "USB device detached",
+                            deviceSummary = "USB device detached — waiting for re-attach...",
                             modeLabel = "DISCONNECTED",
                             demoMode = false,
                         )
@@ -259,8 +277,10 @@ class MainActivity : ComponentActivity() {
                 val state by uiState.collectAsState()
                 OtgFlasherWorkstation(
                     state = state,
-                    onScanUsb = { scanUsbDevices() },
+                    onScanUsb = { scanUsbDevices(autoTrigger = true) },
                     onStartDemo = { startDemo() },
+                    onOneTapAutoCheck = { runOneTapAutoCheck() },
+                    onOneTapDownloadAndFlash = { runOneTapDownloadAndFlash() },
                     onInspectAndLoadCatalog = { inspectDeviceAndLoadCatalog() },
                     onSelectOs = { selectOs(it) },
                     onDownloadSelectedOs = { downloadSelectedOsArtifacts() },
@@ -275,10 +295,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        scanUsbDevices()
+        scanUsbDevices(autoTrigger = true)
     }
 
     override fun onDestroy() {
+        watchJob?.cancel()
         runCatching { unregisterReceiver(usbReceiver) }
         OtgSessionService.stop(this)
         super.onDestroy()
@@ -301,10 +322,15 @@ class MainActivity : ComponentActivity() {
 
     private fun appendLog(msg: String) {
         val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
-        uiState.update { it.copy(logs = (it.logs + "[$ts] $msg").takeLast(160)) }
+        val line = "[$ts] $msg"
+        uiState.update { it.copy(logs = (it.logs + line).takeLast(180)) }
+        runCatching {
+            val logFile = File(getExternalFilesDir(null) ?: filesDir, "otg_trace.log")
+            logFile.appendText("$line\n")
+        }
     }
 
-    private fun scanUsbDevices() {
+    private fun scanUsbDevices(autoTrigger: Boolean) {
         refreshHostTelemetry()
         val dev = usbManager.deviceList.values.firstOrNull { it.vendorId in AndroidUsbHelper.SUPPORTED_VIDS }
         if (dev == null) {
@@ -330,6 +356,41 @@ class MainActivity : ComponentActivity() {
             )
             usbManager.requestPermission(dev, pi)
             appendLog("Requested USB permission for VID=0x${dev.vendorId.toString(16)} PID=0x${dev.productId.toString(16)}")
+        } else if (autoTrigger) {
+            onUsbAuthorized(dev)
+        }
+    }
+
+    private fun onUsbAuthorized(dev: UsbDevice) {
+        val mode = AndroidUsbHelper.classify(dev)
+        val stage = uiState.value.pipelineStage
+        when (mode) {
+            is SamsungUsbMode.Adb -> {
+                if (!uiState.value.busy && autoInspectedDeviceName != dev.deviceName) {
+                    autoInspectedDeviceName = dev.deviceName
+                    appendLog("Auto-detected ADB device -> inspecting phone & loading online OSes automatically...")
+                    inspectDeviceAndLoadCatalog()
+                }
+            }
+            is SamsungUsbMode.DownloadMode -> {
+                if (stage == AutoPipelineStage.AUTO_CHECK_WAITING_DOWNLOAD_MODE) {
+                    watchJob?.cancel()
+                    uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Download Mode detected! Running read-only DVIF + LOKE + PIT check...") }
+                    runLokePitDump(rebootAfter = false)
+                } else if (stage == AutoPipelineStage.AUTO_FLASH_WAITING_DOWNLOAD_MODE) {
+                    watchJob?.cancel()
+                    uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Download Mode detected! Flashing RECOVERY automatically...") }
+                    runControlledRecoveryFlash(dryRun = false, chainSideloadWatch = true)
+                }
+            }
+            is SamsungUsbMode.RecoveryAdb -> {
+                if (stage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD) {
+                    watchJob?.cancel()
+                    uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Custom Recovery (0x18D1) detected! Streaming OS .zip via ADB Sideload...") }
+                    runOtgSideload()
+                }
+            }
+            else -> Unit
         }
     }
 
@@ -362,10 +423,308 @@ class MainActivity : ComponentActivity() {
                 inspectedDevice = DemoHardware.demoProfile,
                 pitData = null,
                 lokeVersion = null,
+                pipelineMessage = "Demo ready — tap '1-Tap Auto Check (Read-Only)' to preview the full automated pipeline.",
             )
         }
         appendLog("Demo Mode active: simulated Galaxy S10+ (beyond2lte, Android 12, BL G975FXXSGHWC1).")
         fetchLiveCatalog(DemoHardware.demoProfile)
+    }
+
+    /**
+     * 1-Tap Safe Read-Only End-to-End Check:
+     * Inspect -> Load OS Catalog -> Reboot to Download Mode (ADB with automatic AT+SUDDLMOD fallback!)
+     * -> Auto-Watch for 0x685D -> Read-Only DVIF + ODIN/LOKE + Live PIT Dump.
+     */
+    private fun runOneTapAutoCheck() {
+        lifecycleScope.launch {
+            refreshHostTelemetry()
+            uiState.update {
+                it.copy(
+                    busy = true,
+                    pipelineMessage = "1-Tap Auto Check: Step 1/3 Inspecting target phone...",
+                    transferBanner = ActiveTransferBanner("1-Tap Auto Check · Inspecting phone", 15, "—", "starting...", indeterminate = true),
+                )
+            }
+            try {
+                if (uiState.value.demoMode) {
+                    delay(400)
+                    fetchLiveCatalog(DemoHardware.demoProfile)
+                    uiState.update {
+                        it.copy(
+                            modeLabel = "DEMO:DOWNLOAD_MODE",
+                            pipelineMessage = "1-Tap Auto Check: Step 2/3 Simulated Download Mode -> Running PIT dump...",
+                            transferBanner = ActiveTransferBanner("1-Tap Auto Check · Dumping PIT", 70, "Demo", "1s"),
+                        )
+                    }
+                    delay(400)
+                    val client = LokeReadOnlyClient(DemoHardware.createLokeTransport(), sessionSetupDelayMs = 0L)
+                    val dvif = client.queryDeviceInfoOptional()
+                    client.handshake()
+                    val sess = client.beginSession()
+                    val pit = client.dumpPit()
+                    client.endSession(false)
+                    uiState.update {
+                        it.copy(
+                            lokeVersion = sess.protocolVersion,
+                            dvifSummary = dvif?.let { d -> "DVIF: ${d.model} | BL=${d.bootloaderVersion} | CSC=${d.salesCode}" },
+                            pitData = pit.parsed,
+                            pipelineMessage = "1-Tap Auto Check PASSED (Demo): ${pit.parsed.entries.size} PIT partitions verified!",
+                        )
+                    }
+                    appendLog("1-Tap Demo Auto Check complete: Loke v${sess.protocolVersion}, ${pit.parsed.entries.size} PIT entries.")
+                    return@launch
+                }
+
+                val dev = activeDevice ?: error("No USB device connected. Plug target phone in and approve USB permission.")
+                val mode = AndroidUsbHelper.classify(dev)
+                if (mode is SamsungUsbMode.DownloadMode) {
+                    uiState.update { it.copy(busy = false, transferBanner = null) }
+                    runLokePitDump(rebootAfter = false)
+                    return@launch
+                }
+
+                // Step 1: Try ADB Inspect (if not already inspected for this device) + Reboot Download; auto-fallback to Stock AT+SUDDLMOD=0,0!
+                var rebootSent = false
+                if (mode is SamsungUsbMode.Adb) {
+                    val alreadyInspected = uiState.value.inspectedDevice != null && autoInspectedDeviceName == dev.deviceName
+                    if (!alreadyInspected) {
+                        val opened = AndroidUsbHelper.open(usbManager, dev)
+                        try {
+                            val inspector = AdbDeviceInspector(
+                                transport = opened.transport,
+                                signToken = { AdbRsaSigner.signToken(applicationContext, it) },
+                                getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
+                                onStatus = { appendLog("AutoCheck ADB: $it") },
+                                timeoutMs = 20000,
+                            )
+                            val profile = inspector.inspect()
+                            autoInspectedDeviceName = dev.deviceName
+                            uiState.update { it.copy(inspectedDevice = profile) }
+                            appendLog("AutoCheck inspected ${profile.model} (${profile.codename}) A${profile.androidRelease} BL=${profile.bootloaderVersion} Batt=${profile.batteryPercent}%")
+                            fetchLiveCatalog(profile)
+                        } catch (e: Exception) {
+                            appendLog("ADB inspect note (${e.message}) — attempting Download Mode reboot directly...")
+                        } finally {
+                            opened.transport.close()
+                        }
+                        delay(350)
+                    } else if (uiState.value.catalogEntries.isEmpty()) {
+                        uiState.value.inspectedDevice?.let { fetchLiveCatalog(it) }
+                    }
+
+                    // Try ADB reboot:download first
+                    val opened2 = runCatching { AndroidUsbHelper.open(usbManager, dev) }.getOrNull()
+                    if (opened2 != null) {
+                        try {
+                            val adb = AdbRebootClient(
+                                transport = opened2.transport,
+                                signToken = { AdbRsaSigner.signToken(applicationContext, it) },
+                                getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
+                                onStatus = { appendLog("AutoCheck Reboot ADB: $it") },
+                                timeoutMs = 15000,
+                            )
+                            adb.reboot(RebootTarget.DOWNLOAD)
+                            rebootSent = true
+                            appendLog("ADB reboot:download delivered.")
+                        } catch (e: Exception) {
+                            appendLog("ADB reboot failed (${e.message}) — trying zero-popup Stock AT+SUDDLMOD=0,0 fallback...")
+                        } finally {
+                            opened2.transport.close()
+                        }
+                    }
+                }
+
+                // Automatic Stock CDC-ACM Class 0x0A AT+SUDDLMOD=0,0 fallback (zero RSA popup!)
+                if (!rebootSent) {
+                    val cdc = AndroidUsbHelper.openCdcDataInterface(usbManager, dev)
+                        ?: error("Both ADB and CDC-ACM AT interface unavailable. Ensure USB debugging is authorized or phone is on Stock One UI.")
+                    try {
+                        cdc.transport.bulkOut(SamsungAtProbe.buildRebootDownloadCommand(), 2000)
+                        rebootSent = true
+                        appendLog("Sent Stock AT+SUDDLMOD=0,0\\r over CDC Data interface — target rebooting into Download Mode!")
+                    } finally {
+                        cdc.transport.close()
+                    }
+                }
+
+                if (rebootSent) {
+                    uiState.update {
+                        it.copy(
+                            pipelineStage = AutoPipelineStage.AUTO_CHECK_WAITING_DOWNLOAD_MODE,
+                            pipelineMessage = "Reboot sent! Watching up to 35s for Download Mode (0x685D) to run PIT check automatically...",
+                            transferBanner = ActiveTransferBanner("Waiting for Download Mode (0x685D)...", 50, "USB OTG", "~10–15s", indeterminate = true),
+                        )
+                    }
+                    watchForUsbMode(targetDownloadMode = true)
+                }
+            } catch (e: Exception) {
+                appendLog("1-Tap Auto Check error: ${e.message}")
+                uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Auto Check error: ${e.message}", transferBanner = null) }
+            } finally {
+                uiState.update {
+                    it.copy(
+                        busy = false,
+                        transferBanner = if (it.pipelineStage == AutoPipelineStage.IDLE) null else it.transferBanner,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 1-Tap Download & Flash Selected OS:
+     * 1. Downloads & SHA-256 verifies recovery.img + OS .zip with live MB/s + ETA
+     * 2. Verifies all 9 Zero-Brick Safety Gates
+     * 3. Automatically reboots target to Download Mode, flashes ONLY RECOVERY (--no-reboot) with ETA,
+     *    then watches for Recovery (0x18D1) to auto-stream OS .zip via ADB Sideload with ETA!
+     */
+    private fun runOneTapDownloadAndFlash() {
+        val st = uiState.value
+        val os = st.selectedOs
+        if (os == null) {
+            appendLog("Select an OS from the live catalog first.")
+            return
+        }
+        if (os.tier == OsTier.STOCK_RECOVERY_ANCHOR) {
+            appendLog("Stock recovery anchor: use full CSC_* (never HOME_CSC) with verified OTG adapter or PC.")
+            return
+        }
+        lifecycleScope.launch {
+            refreshHostTelemetry()
+            uiState.update { it.copy(busy = true, pipelineMessage = "1-Tap Flash: downloading & verifying ${os.title}...") }
+            OtgSessionService.start(this@MainActivity, "1-Tap Flash: ${os.title}")
+            try {
+                // Stage 1: Download & SHA-256 verify recovery + OS zip with live speed & ETA
+                if (st.recoverySha256 == null) {
+                    os.recoveryArtifact?.let { rec ->
+                        val eta = TransferEtaTracker(rec.sizeBytes)
+                        val verified = ArtifactDownloader.downloadAndVerify(applicationContext, rec) { prog ->
+                            val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
+                            uiState.update {
+                                it.copy(
+                                    transferBanner = ActiveTransferBanner(
+                                        title = if (prog.verifyingSha256) "Verifying SHA-256 · ${rec.filename}" else "Downloading ${rec.filename}",
+                                        percent = stats.percent,
+                                        speedLabel = stats.formatSpeed(),
+                                        etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
+                                        indeterminate = prog.verifyingSha256,
+                                    ),
+                                )
+                            }
+                        }
+                        uiState.update { it.copy(recoveryFilePath = verified.file.absolutePath, recoverySha256 = verified.sha256Hex) }
+                        appendLog("Verified ${rec.filename} (SHA-256 ${verified.sha256Hex.take(12)}...)")
+                    }
+                }
+                if (uiState.value.otaZipSha256 == null) {
+                    os.otaZipArtifact?.let { ota ->
+                        val eta = TransferEtaTracker(ota.sizeBytes)
+                        val verified = ArtifactDownloader.downloadAndVerify(applicationContext, ota) { prog ->
+                            val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
+                            uiState.update {
+                                it.copy(
+                                    transferBanner = ActiveTransferBanner(
+                                        title = if (prog.verifyingSha256) "Verifying SHA-256 · ${ota.filename}" else "Downloading ${ota.filename}",
+                                        percent = stats.percent,
+                                        speedLabel = stats.formatSpeed(),
+                                        etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
+                                        indeterminate = prog.verifyingSha256,
+                                    ),
+                                )
+                            }
+                        }
+                        uiState.update { it.copy(otaZipFilePath = verified.file.absolutePath, otaZipSha256 = verified.sha256Hex) }
+                        appendLog("Verified ${ota.filename} (SHA-256 ${verified.sha256Hex.take(12)}...)")
+                    }
+                }
+
+                // Stage 2: Re-evaluate 9-Gate Zero-Brick Safety Engine
+                val latest = uiState.value
+                val safety = PreFlightSafetyEngine.evaluate(
+                    PreFlightContext(
+                        device = latest.inspectedDevice,
+                        selectedOs = os,
+                        hostBatteryPercent = latest.hostBatteryPercent,
+                        hostFreeStorageGb = latest.hostFreeStorageGb,
+                        recoveryVerifiedSha256 = latest.recoverySha256 != null,
+                        otaZipVerifiedSha256 = latest.otaZipSha256 != null,
+                        visual = latest.visualConfirmations,
+                    ),
+                )
+                if (!safety.canFlashRecovery) {
+                    val reason = safety.blockingReasons.firstOrNull() ?: "Complete all 9 safety gates first."
+                    uiState.update {
+                        it.copy(
+                            pipelineMessage = "Downloads verified! Complete remaining safety gate(s) below before flashing: $reason",
+                            showUnlockWizard = latest.inspectedDevice?.flashLocked == true,
+                        )
+                    }
+                    appendLog("1-Tap Flash paused at 9-Gate Safety Check: $reason")
+                    return@launch
+                }
+
+                // Stage 3: Enter Download Mode or flash immediately if already in Download Mode
+                val dev = activeDevice ?: error("Target phone disconnected.")
+                val mode = AndroidUsbHelper.classify(dev)
+                if (mode is SamsungUsbMode.DownloadMode) {
+                    uiState.update { it.copy(busy = false, transferBanner = null) }
+                    runControlledRecoveryFlash(dryRun = false, chainSideloadWatch = true)
+                    return@launch
+                }
+
+                // Reboot target to Download Mode (ADB primary, AT fallback) & auto-continue on attach!
+                var sent = false
+                if (mode is SamsungUsbMode.Adb) {
+                    val opened = AndroidUsbHelper.open(usbManager, dev)
+                    try {
+                        val adb = AdbRebootClient(
+                            transport = opened.transport,
+                            signToken = { AdbRsaSigner.signToken(applicationContext, it) },
+                            getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
+                            onStatus = { appendLog("1-Tap Reboot: $it") },
+                        )
+                        adb.reboot(RebootTarget.DOWNLOAD)
+                        sent = true
+                    } catch (e: Exception) {
+                        appendLog("ADB reboot failed (${e.message}), trying AT+SUDDLMOD=0,0...")
+                    } finally {
+                        opened.transport.close()
+                    }
+                }
+                if (!sent) {
+                    val cdc = AndroidUsbHelper.openCdcDataInterface(usbManager, dev)
+                        ?: error("Could not trigger Download Mode over ADB or CDC-ACM.")
+                    try {
+                        cdc.transport.bulkOut(SamsungAtProbe.buildRebootDownloadCommand(), 2000)
+                        sent = true
+                    } finally {
+                        cdc.transport.close()
+                    }
+                }
+                if (sent) {
+                    uiState.update {
+                        it.copy(
+                            pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_DOWNLOAD_MODE,
+                            pipelineMessage = "Rebooting into Download Mode... Will auto-flash RECOVERY once detected!",
+                            transferBanner = ActiveTransferBanner("Waiting for Download Mode (0x685D)...", 50, "USB OTG", "~10–15s", indeterminate = true),
+                        )
+                    }
+                    watchForUsbMode(targetDownloadMode = true)
+                }
+            } catch (e: Exception) {
+                appendLog("1-Tap Flash error: ${e.message}")
+                uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "1-Tap Flash error: ${e.message}", transferBanner = null) }
+            } finally {
+                val waiting = uiState.value.pipelineStage != AutoPipelineStage.IDLE
+                uiState.update {
+                    it.copy(
+                        busy = false,
+                        transferBanner = if (waiting) it.transferBanner else null,
+                    )
+                }
+                if (!waiting) OtgSessionService.stop(this@MainActivity)
+            }
+        }
     }
 
     private fun inspectDeviceAndLoadCatalog() {
@@ -424,7 +783,6 @@ class MainActivity : ComponentActivity() {
                     it.copy(
                         catalogLoading = false,
                         catalogEntries = entries,
-                        catalogWarnings = res.sourceErrors,
                         selectedOsId = entries.firstOrNull()?.id,
                     )
                 }
@@ -498,17 +856,39 @@ class MainActivity : ComponentActivity() {
             OtgSessionService.start(this@MainActivity, "Downloading & verifying ${os.title}")
             try {
                 os.recoveryArtifact?.let { rec ->
-                    appendLog("Downloading ${rec.filename} (${rec.sizeBytes / (1024 * 1024)} MB)...")
+                    val eta = TransferEtaTracker(rec.sizeBytes)
                     val verified = ArtifactDownloader.downloadAndVerify(applicationContext, rec) { prog ->
-                        uiState.update { it.copy(downloadProgress = prog) }
+                        val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
+                        uiState.update {
+                            it.copy(
+                                transferBanner = ActiveTransferBanner(
+                                    title = if (prog.verifyingSha256) "Verifying SHA-256 · ${rec.filename}" else "Downloading ${rec.filename}",
+                                    percent = stats.percent,
+                                    speedLabel = stats.formatSpeed(),
+                                    etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
+                                    indeterminate = prog.verifyingSha256,
+                                ),
+                            )
+                        }
                     }
                     uiState.update { it.copy(recoveryFilePath = verified.file.absolutePath, recoverySha256 = verified.sha256Hex) }
                     appendLog("Verified SHA-256 for ${rec.filename}: ${verified.sha256Hex.take(16)}...")
                 }
                 os.otaZipArtifact?.let { ota ->
-                    appendLog("Downloading ${ota.filename} (${ota.sizeBytes / (1024 * 1024)} MB)...")
+                    val eta = TransferEtaTracker(ota.sizeBytes)
                     val verified = ArtifactDownloader.downloadAndVerify(applicationContext, ota) { prog ->
-                        uiState.update { it.copy(downloadProgress = prog) }
+                        val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
+                        uiState.update {
+                            it.copy(
+                                transferBanner = ActiveTransferBanner(
+                                    title = if (prog.verifyingSha256) "Verifying SHA-256 · ${ota.filename}" else "Downloading ${ota.filename}",
+                                    percent = stats.percent,
+                                    speedLabel = stats.formatSpeed(),
+                                    etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
+                                    indeterminate = prog.verifyingSha256,
+                                ),
+                            )
+                        }
                     }
                     uiState.update { it.copy(otaZipFilePath = verified.file.absolutePath, otaZipSha256 = verified.sha256Hex) }
                     appendLog("Verified SHA-256 for ${ota.filename}: ${verified.sha256Hex.take(16)}...")
@@ -517,7 +897,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 appendLog("Download/verify error: ${e.message}")
             } finally {
-                uiState.update { it.copy(busy = false, downloadProgress = null) }
+                uiState.update { it.copy(busy = false, transferBanner = null) }
                 OtgSessionService.stop(this@MainActivity)
             }
         }
@@ -529,36 +909,50 @@ class MainActivity : ComponentActivity() {
             try {
                 if (uiState.value.demoMode) {
                     appendLog("Demo: sending ${target.streamName.trimEnd('\u0000')} -> REBOOT_SENT")
-                    if (target == RebootTarget.DOWNLOAD) {
-                        uiState.update { it.copy(modeLabel = "DEMO:DOWNLOAD_MODE") }
-                    }
+                    if (target == RebootTarget.DOWNLOAD) uiState.update { it.copy(modeLabel = "DEMO:DOWNLOAD_MODE") }
                     return@launch
                 }
                 val dev = activeDevice ?: error("No USB device connected")
                 OtgSessionService.start(this@MainActivity, "Rebooting target: ${target.name}")
-                val opened = AndroidUsbHelper.open(usbManager, dev)
                 try {
-                    if (useAtFallback || opened.mode is SamsungUsbMode.CdcAcm) {
-                        // Official Stock One UI AT+SUDDLMOD=0,0 over Class 0x0A CDC Data (verified in samloader-rs)
-                        opened.transport.bulkOut(SamsungAtProbe.buildRebootDownloadCommand(), 2000)
-                        appendLog("Sent Stock CDC-ACM command AT+SUDDLMOD=0,0\\r.")
-                        watchForDownloadMode()
-                    } else if (opened.mode is SamsungUsbMode.Adb) {
-                        val adb = AdbRebootClient(
-                            transport = opened.transport,
-                            signToken = { AdbRsaSigner.signToken(applicationContext, it) },
-                            getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
-                            onStatus = { appendLog("ADB status: $it") },
-                            timeoutMs = 45000,
-                        )
-                        val res = adb.reboot(target)
-                        appendLog("ADB banner: ${res.deviceBanner}; reboot '${target.name}' delivered.")
-                        if (target == RebootTarget.DOWNLOAD) watchForDownloadMode()
+                    if (useAtFallback) {
+                        val cdc = AndroidUsbHelper.openCdcDataInterface(usbManager, dev)
+                            ?: error("CDC-ACM Data interface (0x0A) not found on this device")
+                        try {
+                            cdc.transport.bulkOut(SamsungAtProbe.buildRebootDownloadCommand(), 2000)
+                            appendLog("Sent Stock AT+SUDDLMOD=0,0\\r over CDC Data interface.")
+                            watchForUsbMode(targetDownloadMode = true)
+                        } finally {
+                            cdc.transport.close()
+                        }
                     } else {
-                        appendLog("Target is already in ${opened.mode}.")
+                        val opened = AndroidUsbHelper.open(usbManager, dev)
+                        try {
+                            when (opened.mode) {
+                                is SamsungUsbMode.Adb -> {
+                                    val adb = AdbRebootClient(
+                                        transport = opened.transport,
+                                        signToken = { AdbRsaSigner.signToken(applicationContext, it) },
+                                        getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
+                                        onStatus = { appendLog("ADB status: $it") },
+                                        timeoutMs = 45000,
+                                    )
+                                    val res = adb.reboot(target)
+                                    appendLog("ADB banner: ${res.deviceBanner}; reboot '${target.name}' delivered.")
+                                    if (target == RebootTarget.DOWNLOAD) watchForUsbMode(targetDownloadMode = true)
+                                }
+                                is SamsungUsbMode.CdcAcm -> {
+                                    opened.transport.bulkOut(SamsungAtProbe.buildRebootDownloadCommand(), 2000)
+                                    appendLog("Sent Stock AT+SUDDLMOD=0,0\\r.")
+                                    watchForUsbMode(targetDownloadMode = true)
+                                }
+                                else -> appendLog("Target is already in ${opened.mode}.")
+                            }
+                        } finally {
+                            opened.transport.close()
+                        }
                     }
                 } finally {
-                    opened.transport.close()
                     OtgSessionService.stop(this@MainActivity)
                 }
             } catch (e: Exception) {
@@ -569,27 +963,47 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun watchForDownloadMode() {
-        lifecycleScope.launch {
-            appendLog("Watching up to 25s for Download Mode (VID 0x04E8, PID 0x685D/0x68C3)...")
-            repeat(17) {
+    private fun watchForUsbMode(targetDownloadMode: Boolean) {
+        watchJob?.cancel()
+        watchJob = lifecycleScope.launch {
+            val label = if (targetDownloadMode) "Download Mode (0x04E8:0x685D)" else "Custom Recovery Sideload (0x18D1:0x4EE7)"
+            val maxPolls = if (targetDownloadMode) 24 else 80 // 36s for Download Mode, 120s for guided Recovery handoff
+            appendLog("Auto-watching up to ${(maxPolls * 15) / 10}s for $label...")
+            repeat(maxPolls) {
                 delay(1500)
-                val dl = usbManager.deviceList.values.firstOrNull {
-                    it.vendorId == SAMSUNG_VID && AndroidUsbHelper.classify(it) is SamsungUsbMode.DownloadMode
+                val match = usbManager.deviceList.values.firstOrNull { d ->
+                    val m = AndroidUsbHelper.classify(d)
+                    if (targetDownloadMode) m is SamsungUsbMode.DownloadMode else m is SamsungUsbMode.RecoveryAdb
                 }
-                if (dl != null) {
-                    appendLog("Auto-detected Download Mode PID=0x${dl.productId.toString(16)}!")
-                    scanUsbDevices()
+                if (match != null) {
+                    appendLog("Auto-detected $label (VID=0x${match.vendorId.toString(16)} PID=0x${match.productId.toString(16)})!")
+                    scanUsbDevices(autoTrigger = true)
                     return@launch
                 }
             }
-            appendLog("Download Mode watch ended. If S10+ is in Download Mode and not listed, confirm Host 'Charge connected device' is ON or use a USB-C OTG adapter + USB-A-to-C cable.")
+            val stillWaiting = uiState.value.pipelineStage != AutoPipelineStage.IDLE
+            if (targetDownloadMode && stillWaiting) {
+                uiState.update {
+                    it.copy(
+                        pipelineStage = AutoPipelineStage.IDLE,
+                        transferBanner = null,
+                        pipelineMessage = "Download Mode not detected on USB-C after 35s. Confirm S23U 'Charge connected device' is ON — if direct C-to-C still drops in Download Mode, use a USB-C OTG adapter + USB-A-to-C cable.",
+                    )
+                }
+                OtgSessionService.stop(this@MainActivity)
+            }
+            appendLog("Watch finished without detecting $label.")
         }
     }
 
     private fun runLokePitDump(rebootAfter: Boolean) {
         lifecycleScope.launch {
-            uiState.update { it.copy(busy = true) }
+            uiState.update {
+                it.copy(
+                    busy = true,
+                    transferBanner = ActiveTransferBanner("Read-Only ODIN/LOKE + PIT Dump", 40, "USB OTG", "~5s", indeterminate = true),
+                )
+            }
             var openedToClose: dev.muhibkarim.samsungotg.app.usb.AndroidUsbBulkTransport? = null
             try {
                 val transport = if (uiState.value.demoMode) {
@@ -608,8 +1022,32 @@ class MainActivity : ComponentActivity() {
                     val summary = "DVIF: ${dvif.model ?: "?"} | BL=${dvif.bootloaderVersion ?: "?"} | CSC=${dvif.salesCode ?: "?"} | ${dvif.storageCapacityGb ?: "?"}GB"
                     uiState.update { it.copy(dvifSummary = summary) }
                     appendLog(summary)
+                    // Auto-populate live online OS catalog from DVIF if phone connected directly in Download Mode (no ADB)
+                    if (uiState.value.catalogEntries.isEmpty() && !dvif.model.isNullOrBlank()) {
+                        val inferredCodename = inferCodenameFromModel(dvif.model!!)
+                        if (inferredCodename != null) {
+                            val partialProfile = InspectedDeviceProfile(
+                                codename = inferredCodename,
+                                model = dvif.model!!,
+                                bootloaderVersion = dvif.bootloaderVersion.orEmpty(),
+                                androidRelease = "",
+                                salesCode = dvif.salesCode.orEmpty(),
+                                flashLocked = null,
+                                knoxWarrantyBit = null,
+                                batteryPercent = null,
+                                detectedAccountsCount = 0,
+                                hasDeviceOwner = false,
+                                isCustomOs = false,
+                                deviceBanner = "dvif::${dvif.model}",
+                            )
+                            if (uiState.value.inspectedDevice == null) {
+                                uiState.update { it.copy(inspectedDevice = partialProfile) }
+                            }
+                            fetchLiveCatalog(partialProfile)
+                        }
+                    }
                 } else {
-                    appendLog("DVIF unsupported on this bootloader (normal on 2019 Exynos S10+) — draining FIFO & proceeding to ODIN handshake.")
+                    appendLog("DVIF unsupported on this bootloader — draining FIFO & proceeding to ODIN handshake.")
                 }
 
                 appendLog("TX: 'ODIN' -> awaiting 'LOKE'...")
@@ -623,22 +1061,28 @@ class MainActivity : ComponentActivity() {
                     if (read == total) appendLog("PIT download complete: $read/$total bytes")
                 }
                 val recEntry = dump.parsed.entries.firstOrNull { it.partitionName.equals("RECOVERY", ignoreCase = true) }
-                uiState.update { it.copy(pitData = dump.parsed) }
-                appendLog("Parsed ${dump.parsed.entries.size} PIT entries. RECOVERY capacity=${recEntry?.let { "${it.partitionSizeBytes / (1024 * 1024)} MiB (UFS=${it.deviceType == 8})" } ?: "N/A"}.")
+                uiState.update {
+                    it.copy(
+                        pitData = dump.parsed,
+                        pipelineMessage = "Download Mode VERIFIED! Loke v${sess.protocolVersion} · ${dump.parsed.entries.size} PIT partitions · RECOVERY=${recEntry?.let { e -> "${e.partitionSizeBytes / (1024 * 1024)} MiB" } ?: "?"}",
+                    )
+                }
+                appendLog("Parsed ${dump.parsed.entries.size} PIT entries. RECOVERY=${recEntry?.let { "${it.partitionSizeBytes / (1024 * 1024)} MiB" } ?: "N/A"}.")
 
                 client.endSession(rebootAfter)
                 appendLog("EndSession 0x67 acknowledged (reboot=$rebootAfter).")
             } catch (e: Exception) {
                 appendLog("Loke error: ${e.message}")
+                uiState.update { it.copy(pipelineMessage = "Loke error: ${e.message}") }
             } finally {
                 openedToClose?.close()
                 OtgSessionService.stop(this@MainActivity)
-                uiState.update { it.copy(busy = false) }
+                uiState.update { it.copy(busy = false, transferBanner = null) }
             }
         }
     }
 
-    private fun runControlledRecoveryFlash(dryRun: Boolean) {
+    private fun runControlledRecoveryFlash(dryRun: Boolean, chainSideloadWatch: Boolean = false) {
         val st = uiState.value
         val os = st.selectedOs ?: return
         val recPath = st.recoveryFilePath
@@ -664,7 +1108,12 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
-            uiState.update { it.copy(busy = true, flashProgressText = if (dryRun) "Running Dry-Run..." else "Preparing RECOVERY flash...") }
+            uiState.update {
+                it.copy(
+                    busy = true,
+                    transferBanner = ActiveTransferBanner(if (dryRun) "Dry-Run RECOVERY Flash" else "Preparing RECOVERY Flash...", 5, "—", "starting...", indeterminate = true),
+                )
+            }
             var openedToClose: dev.muhibkarim.samsungotg.app.usb.AndroidUsbBulkTransport? = null
             try {
                 val imageBytes = withContext(Dispatchers.IO) { File(recPath).readBytes() }
@@ -689,6 +1138,7 @@ class MainActivity : ComponentActivity() {
                 val pit = writer.dumpPit().parsed
                 uiState.update { it.copy(lokeVersion = sess.protocolVersion, pitData = pit) }
 
+                val eta = TransferEtaTracker(imageBytes.size.toLong())
                 val report = writer.flashAllowedPartition(
                     session = sess,
                     pit = pit,
@@ -698,20 +1148,43 @@ class MainActivity : ComponentActivity() {
                     allowVbmeta = false,
                     dryRun = dryRun || st.demoMode,
                 ) { prog ->
-                    val pct = if (prog.totalBytes > 0) (prog.bytesSent * 100 / prog.totalBytes) else 0
+                    val stats = eta.update(prog.bytesSent)
                     uiState.update {
-                        it.copy(flashProgressText = "${if (prog.dryRun) "[DRY-RUN] " else ""}Flashing RECOVERY: $pct% (slice ${prog.sliceIndex}/${prog.totalSlices})")
+                        it.copy(
+                            transferBanner = ActiveTransferBanner(
+                                title = "${if (prog.dryRun) "[DRY-RUN] " else ""}Flashing RECOVERY (slice ${prog.sliceIndex}/${prog.totalSlices})",
+                                percent = stats.percent,
+                                speedLabel = stats.formatSpeed(),
+                                etaLabel = stats.formatEta(),
+                            ),
+                        )
                     }
                 }
-                // Always end session with --no-reboot so stock OS cannot overwrite custom recovery!
                 writer.endSession(rebootDevice = false)
-                appendLog("${if (report.dryRun) "[DRY-RUN] " else ""}RECOVERY flash complete (${report.bytesWritten} B, id=${report.partitionId}, --no-reboot). Follow Guided Recovery Handoff now!")
+                appendLog("${if (report.dryRun) "[DRY-RUN] " else ""}RECOVERY flash complete (${report.bytesWritten} B, --no-reboot)!")
+                if (!dryRun && chainSideloadWatch) {
+                    uiState.update {
+                        it.copy(
+                            pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                            pipelineMessage = "RECOVERY flashed! Now hold Vol Down+Power (8–10s) -> Vol Up+Bixby+Power -> Format Data -> Apply from ADB. Streaming will auto-start!",
+                            transferBanner = ActiveTransferBanner("Waiting for Custom Recovery (0x18D1)...", 50, "USB OTG", "Follow handoff", indeterminate = true),
+                        )
+                    }
+                    watchForUsbMode(targetDownloadMode = false)
+                }
             } catch (e: Exception) {
                 appendLog("RECOVERY flash error: ${e.message}")
+                uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "RECOVERY flash error: ${e.message}", transferBanner = null) }
             } finally {
                 openedToClose?.close()
-                OtgSessionService.stop(this@MainActivity)
-                uiState.update { it.copy(busy = false, flashProgressText = null) }
+                val waiting = uiState.value.pipelineStage != AutoPipelineStage.IDLE
+                if (!waiting) OtgSessionService.stop(this@MainActivity)
+                uiState.update {
+                    it.copy(
+                        busy = false,
+                        transferBanner = if (waiting) it.transferBanner else null,
+                    )
+                }
             }
         }
     }
@@ -724,7 +1197,13 @@ class MainActivity : ComponentActivity() {
             return
         }
         lifecycleScope.launch {
-            uiState.update { it.copy(busy = true, sideloadStatusBanner = "Connecting to Custom Recovery (0x18D1)...") }
+            uiState.update {
+                it.copy(
+                    busy = true,
+                    sideloadStatusBanner = "Connecting to Custom Recovery (0x18D1)...",
+                    transferBanner = ActiveTransferBanner("Connecting ADB Sideload...", 0, "—", "starting...", indeterminate = true),
+                )
+            }
             var openedToClose: dev.muhibkarim.samsungotg.app.usb.AndroidUsbBulkTransport? = null
             try {
                 val dev = activeDevice ?: error("Connect S10+ in Custom Recovery -> 'Apply update -> Apply from ADB' (VID 0x18D1)")
@@ -741,6 +1220,7 @@ class MainActivity : ComponentActivity() {
                     getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
                     onStatus = { appendLog("Sideload: $it") },
                 )
+                val eta = TransferEtaTracker(file.length())
                 val raf = withContext(Dispatchers.IO) { RandomAccessFile(file, "r") }
                 try {
                     val result = client.sideload(
@@ -754,13 +1234,26 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onProgress = { prog ->
-                            val pct = if (prog.totalBytes > 0) (prog.highestOffset * 100 / prog.totalBytes) else 0
+                            val stats = eta.update(prog.bytesServed, prog.totalBytes)
                             uiState.update {
-                                it.copy(sideloadStatusBanner = "Streaming ${file.name}: ~$pct% (${prog.blocksServed} blocks served)")
+                                it.copy(
+                                    transferBanner = ActiveTransferBanner(
+                                        title = "Sideloading ${file.name}",
+                                        percent = stats.percent,
+                                        speedLabel = stats.formatSpeed(),
+                                        etaLabel = stats.formatEta(),
+                                    ),
+                                    sideloadStatusBanner = "Streaming ${file.name}: ~${stats.percent}% · ${stats.formatSpeed()} · ETA ${stats.formatEta()}",
+                                )
                             }
                         },
                     )
-                    uiState.update { it.copy(sideloadStatusBanner = result.message) }
+                    uiState.update {
+                        it.copy(
+                            sideloadStatusBanner = result.message,
+                            pipelineMessage = result.message,
+                        )
+                    }
                     appendLog("Sideload finished (${result.outcome}): ${result.message}")
                 } finally {
                     runCatching { raf.close() }
@@ -771,13 +1264,22 @@ class MainActivity : ComponentActivity() {
             } finally {
                 openedToClose?.close()
                 OtgSessionService.stop(this@MainActivity)
-                uiState.update { it.copy(busy = false) }
+                uiState.update { it.copy(busy = false, transferBanner = null) }
             }
         }
     }
 
     companion object {
         private const val ACTION_USB_PERMISSION = "dev.muhibkarim.samsungotg.app.USB_PERMISSION"
+
+        private fun inferCodenameFromModel(model: String): String? =
+            when (SamsungSafetyValidator.normalizeModelCode(model)) {
+                "G975F", "G975N" -> "beyond2lte"
+                "G973F", "G973N" -> "beyond1lte"
+                "G970F", "G970N" -> "beyond0lte"
+                "G977B", "G977N" -> "beyondx"
+                else -> null
+            }
     }
 }
 
@@ -786,6 +1288,8 @@ private fun OtgFlasherWorkstation(
     state: UiState,
     onScanUsb: () -> Unit,
     onStartDemo: () -> Unit,
+    onOneTapAutoCheck: () -> Unit,
+    onOneTapDownloadAndFlash: () -> Unit,
     onInspectAndLoadCatalog: () -> Unit,
     onSelectOs: (OsCatalogEntry) -> Unit,
     onDownloadSelectedOs: () -> Unit,
@@ -821,6 +1325,7 @@ private fun OtgFlasherWorkstation(
         )
     }
 
+    val isConnected = state.modeLabel != "DISCONNECTED"
     val canInspect = !state.busy && (state.modeLabel == "ADB" || state.modeLabel == "DEMO:ADB")
     val canDownloadMode = !state.busy && (state.modeLabel == "DOWNLOAD_MODE" || state.modeLabel == "DEMO:DOWNLOAD_MODE")
     val canSideloadMode = !state.busy && (state.modeLabel == "RECOVERY_ADB" || state.modeLabel == "ADB") && state.otaZipSha256 != null
@@ -840,7 +1345,7 @@ private fun OtgFlasherWorkstation(
                     Column(Modifier.weight(1f)) {
                         Text("Samsung OTG Flasher", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F1C2E))
                         Text(
-                            "v0.2 · ${state.modeLabel} · Host ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)}GB free",
+                            "v0.2.2 · ${state.modeLabel} · Host ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)}GB free",
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             color = Color(0xFF0B5FFF),
@@ -853,23 +1358,72 @@ private fun OtgFlasherWorkstation(
                 }
             }
 
-            // Step 1: Connect & Inspect
+            // Live Speed & ETA Transfer Banner (always visible at top!)
+            state.transferBanner?.let { tb ->
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)), border = BorderStroke(1.dp, Color(0xFF0B5FFF))) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(tb.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F1C2E))
+                            if (tb.indeterminate) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            } else {
+                                LinearProgressIndicator(progress = { (tb.percent / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                            }
+                            Text(
+                                "${tb.percent}% · Speed: ${tb.speedLabel} · ETA: ${tb.etaLabel}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFF0B5FFF),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Top One-Tap Action Card (Zero Scrolling Needed!)
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("1. Connect & Inspect Target Phone", fontWeight = FontWeight.Bold)
+                        Text("1. Connected Phone & One-Tap Controls", fontWeight = FontWeight.Bold)
                         Text(state.deviceSummary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                         state.inspectedDevice?.let { d ->
                             Text(
-                                "${d.model} (${d.codename}) · Android ${d.androidRelease} · BL ${d.bootloaderVersion} · CSC ${d.salesCode.ifBlank { "?" }} · Batt ${d.batteryPercent ?: "?"}% · Locked=${d.flashLocked} · Accounts=${d.detectedAccountsCount}",
+                                "${d.model} (${d.codename}) · A${d.androidRelease} · BL ${d.bootloaderVersion} · CSC ${d.salesCode.ifBlank { "?" }} · Batt ${d.batteryPercent ?: "?"}% · Locked=${d.flashLocked}",
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = Color(0xFF0E7A48),
                             )
                         }
+                        state.pipelineMessage?.let { msg ->
+                            Surface(color = Color(0xFFFEF3C7), shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(msg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF92400E), modifier = Modifier.padding(8.dp))
+                            }
+                        }
+                        Button(
+                            onClick = onOneTapAutoCheck,
+                            enabled = !state.busy && isConnected,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("1-Tap Auto Check (Read-Only · Inspect + Download + PIT)")
+                        }
+                        Button(
+                            onClick = onOneTapDownloadAndFlash,
+                            enabled = !state.busy && state.selectedOs != null && state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                state.selectedOs?.let { "1-Tap Download & Flash: ${it.provider} ${it.version}" }
+                                    ?: "1-Tap Download & Flash Selected OS",
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onInspectAndLoadCatalog, enabled = canInspect) {
-                                Text("Inspect & Load Online OSes")
+                            OutlinedButton(onClick = onInspectAndLoadCatalog, enabled = canInspect) {
+                                Text("Re-Inspect", fontSize = 12.sp)
+                            }
+                            OutlinedButton(onClick = onAtRebootDownload, enabled = !state.busy && isConnected) {
+                                Text("Stock AT -> Download", fontSize = 12.sp)
                             }
                         }
                     }
@@ -880,12 +1434,12 @@ private fun OtgFlasherWorkstation(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("2. Select OS From Live Internet Catalog", fontWeight = FontWeight.Bold)
+                        Text("2. Compatible OSes From Internet (Auto-Loaded)", fontWeight = FontWeight.Bold)
                         if (state.catalogLoading) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Text("Querying LineageOS v2, /e/OS v2, crDroid, and Samsung FOTA...", fontSize = 12.sp)
+                            Text("Fetching live builds from LineageOS, /e/OS, crDroid & Samsung FOTA...", fontSize = 12.sp)
                         } else if (state.catalogEntries.isEmpty()) {
-                            Text("Connect phone & tap 'Inspect & Load Online OSes' (or try Demo) to fetch verified builds.", fontSize = 12.sp, color = Color(0xFF475569))
+                            Text("Plug in your phone (or tap Demo) to automatically load verified OS options.", fontSize = 12.sp, color = Color(0xFF475569))
                         } else {
                             state.catalogEntries.forEach { entry ->
                                 val selected = entry.id == state.selectedOsId
@@ -901,30 +1455,20 @@ private fun OtgFlasherWorkstation(
                                         Text(entry.summary, fontSize = 11.sp, color = Color(0xFF334155))
                                         val sizeInfo = buildString {
                                             entry.recoveryArtifact?.let { append("Recovery ${it.sizeBytes / (1024 * 1024)}MB · ") }
-                                            entry.otaZipArtifact?.let { append("OS ${(it.sizeBytes / (1024 * 1024))}MB · ") }
+                                            entry.otaZipArtifact?.let { append("OS ${it.sizeBytes / (1024 * 1024)}MB · ") }
                                             append(entry.tier.name)
                                         }
                                         Text(sizeInfo, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color(0xFF0B5FFF))
                                     }
                                 }
                             }
-                            state.downloadProgress?.let { prog ->
-                                val frac = if (prog.totalBytes > 0) (prog.bytesDownloaded.toFloat() / prog.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-                                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                                Text(
-                                    if (prog.verifyingSha256) "Verifying SHA-256 for ${prog.filename}..."
-                                    else "${prog.filename}: ${prog.bytesDownloaded / (1024 * 1024)} / ${prog.totalBytes / (1024 * 1024)} MB",
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                            }
                             val dlReady = state.selectedOs != null && !state.busy && state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Button(onClick = onDownloadSelectedOs, enabled = dlReady) {
-                                    Text(if (state.recoverySha256 != null && state.otaZipSha256 != null) "Re-Verify Cached Files" else "Download & Verify SHA-256")
+                                OutlinedButton(onClick = onDownloadSelectedOs, enabled = dlReady) {
+                                    Text(if (state.recoverySha256 != null && state.otaZipSha256 != null) "Re-Verify Cached Files" else "Pre-Download Only")
                                 }
-                                if (state.recoverySha256 != null) {
-                                    Text("SHA-256 OK", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0E7A48))
+                                if (state.recoverySha256 != null && state.otaZipSha256 != null) {
+                                    Text("SHA-256 VERIFIED", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0E7A48))
                                 }
                             }
                         }
@@ -932,7 +1476,7 @@ private fun OtgFlasherWorkstation(
                 }
             }
 
-            // Step 3: 9-Gate Zero-Brick Safety Checklist
+            // Step 3: Zero-Brick 9-Gate Safety Checklist
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -984,19 +1528,11 @@ private fun OtgFlasherWorkstation(
                 }
             }
 
-            // Step 4: Guided Flash & Recovery Sideload
+            // Step 4: Manual Step Controls & Recovery Sideload
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("4. Guided Flash Execution (RECOVERY -> Sideload)", fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onRebootTarget(RebootTarget.DOWNLOAD) }, enabled = canInspect) {
-                                Text("ADB -> Download", fontSize = 12.sp)
-                            }
-                            OutlinedButton(onClick = onAtRebootDownload, enabled = !state.busy && state.modeLabel == "CDC_ACM") {
-                                Text("AT+SUDDLMOD", fontSize = 12.sp)
-                            }
-                        }
+                        Text("4. Manual Stage Controls (Download Mode & Sideload)", fontWeight = FontWeight.Bold)
                         state.dvifSummary?.let { Text(it, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
                         Text(
                             "Loke: ${state.lokeVersion?.let { "v$it" } ?: "—"} · Live PIT: ${state.pitData?.entries?.size ?: 0} partitions",
@@ -1004,16 +1540,15 @@ private fun OtgFlasherWorkstation(
                             fontFamily = FontFamily.Monospace,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { onRebootTarget(RebootTarget.DOWNLOAD) }, enabled = canInspect) {
+                                Text("ADB -> Download", fontSize = 11.sp)
+                            }
                             OutlinedButton(onClick = { onReadOnlyPitTest(false) }, enabled = canDownloadMode) {
-                                Text("Read-Only PIT Test", fontSize = 12.sp)
+                                Text("PIT Test", fontSize = 11.sp)
                             }
                             OutlinedButton(onClick = { onFlashRecovery(true) }, enabled = !state.busy && state.recoverySha256 != null) {
-                                Text("Dry-Run Flash", fontSize = 12.sp)
+                                Text("Dry-Run", fontSize = 11.sp)
                             }
-                        }
-                        state.flashProgressText?.let {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Text(it, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0B5FFF))
                         }
                         Button(
                             onClick = { onFlashRecovery(false) },
@@ -1021,15 +1556,15 @@ private fun OtgFlasherWorkstation(
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Step 4A: Flash RECOVERY Only (67.6 MB, --no-reboot)")
+                            Text("Flash RECOVERY Only (67.6 MB, --no-reboot)")
                         }
                         Surface(color = Color(0xFFF1F5F9), shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                "Step 4B (Guided Recovery Handoff — keep active USB connected!):\n" +
-                                    "1. Hold Vol Down + Power for 8–10s until black.\n" +
+                                "Recovery Handoff (keep active USB connected!):\n" +
+                                    "1. Hold Vol Down + Power (8–10s) until black.\n" +
                                     "2. Immediately hold Vol Up + Bixby + Power into Lineage/e Recovery.\n" +
                                     "3. Tap 'Factory Reset -> Format data / factory reset'.\n" +
-                                    "4. Tap 'Apply update -> Apply from ADB' (enumerates as Google VID 0x18D1).",
+                                    "4. Tap 'Apply update -> Apply from ADB' (auto-detected as 0x18D1).",
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(10.dp),
                             )
@@ -1039,7 +1574,7 @@ private fun OtgFlasherWorkstation(
                             enabled = canSideloadMode && safety.canStartSideload,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text("Step 4C: Stream OS .zip via USB OTG ADB Sideload")
+                            Text("Stream OS .zip via USB OTG ADB Sideload")
                         }
                         state.sideloadStatusBanner?.let { banner ->
                             Surface(color = Color(0xFFFEF3C7), shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1055,7 +1590,7 @@ private fun OtgFlasherWorkstation(
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1520)), shape = RoundedCornerShape(8.dp)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Protocol & Safety Trace", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Protocol & Safety Trace (also saved to otg_trace.log)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             TextButton(onClick = onClearLog) { Text("Clear", color = Color(0xFF93C5FD)) }
                         }
                         state.logs.takeLast(18).forEach { line ->

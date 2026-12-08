@@ -150,4 +150,22 @@ class OsCatalogAndSafetyTest {
         assertTrue(green.canStartSideload)
         assertTrue(green.blockingReasons.isEmpty())
     }
+
+    @Test
+    fun `TransferEtaTracker calculates accurate speed and remaining ETA`() {
+        var now = 1000L
+        val tracker = TransferEtaTracker(totalBytes = 100_000_000L, nowMs = { now })
+        val s0 = tracker.update(0L)
+        assertEquals(0, s0.percent)
+        now = 3000L // 2.0 seconds elapsed
+        val s1 = tracker.update(20_000_000L) // 10 MB/s -> 80 MB left = 8s ETA
+        assertEquals(20, s1.percent)
+        assertEquals(8L, s1.etaSeconds)
+        assertEquals("8s", s1.formatEta())
+        assertTrue(s1.formatSpeed().contains("MB/s"))
+        // Also supports dynamic Content-Length total override
+        val s2 = tracker.update(20_000_000L, overrideTotalBytes = 40_000_000L)
+        assertEquals(50, s2.percent)
+        assertEquals(2L, s2.etaSeconds)
+    }
 }
