@@ -38,6 +38,7 @@ class AdbDeviceInspector(
 
     suspend fun inspect(): InspectedDeviceProfile {
         val session = connect()
+        onStatus("READING_DEVICE_INFO")
         val cmd = listOf(
             "echo DEVICE=\$(getprop ro.product.device)",
             "echo MODEL=\$(getprop ro.boot.em.model)",

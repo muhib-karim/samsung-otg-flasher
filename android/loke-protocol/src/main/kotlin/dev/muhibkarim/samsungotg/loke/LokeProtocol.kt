@@ -16,6 +16,8 @@ interface UsbBulkTransport {
      */
     val requiresControlZlp: Boolean get() = false
     suspend fun sendZlp(timeoutMs: Int = 5000) {}
+    /** Best-effort drain of stale bytes left in USB IN FIFO from a prior aborted session. */
+    suspend fun drainInput(timeoutMs: Int = 80) {}
 }
 
 class LokeProtocolException(val code: String, message: String) : Exception(message)

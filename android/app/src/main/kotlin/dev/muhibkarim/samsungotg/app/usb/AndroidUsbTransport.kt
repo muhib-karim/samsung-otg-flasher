@@ -67,6 +67,16 @@ class AndroidUsbBulkTransport(
         buf.copyOf(read)
     }
 
+    override suspend fun drainInput(timeoutMs: Int) {
+        withContext(Dispatchers.IO) {
+            val buf = ByteArray(maxOf(inEndpoint.maxPacketSize, 512))
+            repeat(4) {
+                val n = connection.bulkTransfer(inEndpoint, buf, buf.size, timeoutMs)
+                if (n <= 0) return@withContext
+            }
+        }
+    }
+
     fun close() {
         runCatching { connection.releaseInterface(usbInterface) }
         runCatching { connection.close() }

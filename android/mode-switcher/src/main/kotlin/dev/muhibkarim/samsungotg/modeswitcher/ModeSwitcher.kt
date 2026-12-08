@@ -182,17 +182,21 @@ open class AdbTransportSession(
         return AdbWire.Frame(cmd, args.first, args.second, payload)
     }
 
-    suspend fun connect(): AdbSession {
+    suspend fun connect(initialTimeoutMs: Int = 8000): AdbSession {
         onStatus("CONNECTING")
+        // Best-effort quick drain of any stale packet left in USB IN FIFO from a prior session
+        runCatching { transport.drainInput(80) }
         sendFrame(
             AdbWire.CMD_CNXN,
             AdbWire.VERSION,
             AdbWire.MAXDATA,
-            "host::features=stat_v2,shell_v2\u0000".toByteArray(Charsets.US_ASCII),
+            "host::features=stat_v2\u0000".toByteArray(Charsets.US_ASCII),
+            opTimeoutMs = initialTimeoutMs,
         )
         var signed = false
+        var waitingForUserAllow = false
         for (step in 0 until 16) {
-            val frame = recvFrame()
+            val frame = recvFrame(if (waitingForUserAllow) timeoutMs else initialTimeoutMs)
             when {
                 frame.command == AdbWire.CMD_CNXN -> {
                     val banner = String(frame.payload, Charsets.US_ASCII).trimEnd('\u0000')
@@ -204,9 +208,11 @@ open class AdbTransportSession(
                     onStatus("AWAITING_ADB_RSA_CONFIRMATION")
                     if (!signed) {
                         signed = true
-                        sendFrame(AdbWire.CMD_AUTH, AdbWire.AUTH_SIGNATURE, 0, signToken(frame.payload))
+                        sendFrame(AdbWire.CMD_AUTH, AdbWire.AUTH_SIGNATURE, 0, signToken(frame.payload), opTimeoutMs = initialTimeoutMs)
                     } else {
-                        sendFrame(AdbWire.CMD_AUTH, AdbWire.AUTH_RSAPUBLICKEY, 0, getPublicKeyBytes())
+                        waitingForUserAllow = true
+                        onStatus("AWAITING_USER_ALLOW_ON_TARGET")
+                        sendFrame(AdbWire.CMD_AUTH, AdbWire.AUTH_RSAPUBLICKEY, 0, getPublicKeyBytes(), opTimeoutMs = initialTimeoutMs)
                     }
                 }
                 // Ignore stale frames left in USB IN FIFO from a previous aborted ADB session
