@@ -43,7 +43,16 @@ jobs:
           gradle-version: "8.10.2"
       - name: Run Kotlin unit tests & assemble debug APK
         working-directory: android
-        run: gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleDebug --stacktrace
+        run: |
+          set +e
+          gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleDebug --stacktrace 2>&1 | tee /tmp/gradle-ci.log
+          EC=${PIPESTATUS[0]}
+          if [ "$EC" -ne 0 ]; then
+            grep -E "(^e: |FAILURE:|FAILED|AssertionFailedError|Exception:|What went wrong)" /tmp/gradle-ci.log | head -n 30 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+          fi
+          exit "$EC"
       - name: Prepare APK & SHA-256 checksum
         working-directory: android/app/build/outputs/apk/debug
         run: |

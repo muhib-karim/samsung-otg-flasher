@@ -130,15 +130,21 @@ class LokeProtocolTest {
         val sess = LokeSessionInfo(protocolVersion = 3, rawResult = 0x00038000)
 
         // 1. Hard denylist blocks SBOOT
-        val denyEx = assertThrows(LokeProtocolException::class.java) {
-            runTest { writer.flashAllowedPartition(sess, pit, "SBOOT", image, sha) }
+        val denyEx = try {
+            writer.flashAllowedPartition(sess, pit, "SBOOT", image, sha)
+            throw AssertionError("Expected SBOOT to be denylisted")
+        } catch (e: LokeProtocolException) {
+            e
         }
         assertEquals("PARTITION_DENYLISTED", denyEx.code)
 
         // 2. Overflow guard blocks image > 64*4096 (262144B)
         val huge = ByteArray(300_000) { 0x42 }
-        val overEx = assertThrows(LokeProtocolException::class.java) {
-            runTest { writer.flashAllowedPartition(sess, pit, "RECOVERY", huge, SamsungSafetyValidator.sha256Hex(huge)) }
+        val overEx = try {
+            writer.flashAllowedPartition(sess, pit, "RECOVERY", huge, SamsungSafetyValidator.sha256Hex(huge))
+            throw AssertionError("Expected RECOVERY overflow to be rejected")
+        } catch (e: LokeProtocolException) {
+            e
         }
         assertEquals("PARTITION_OVERFLOW", overEx.code)
 

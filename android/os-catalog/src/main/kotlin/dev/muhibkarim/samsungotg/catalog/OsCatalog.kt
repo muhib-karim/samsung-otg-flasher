@@ -56,6 +56,7 @@ data class CatalogFetchResult(
 )
 
 object OsCatalogParsers {
+    private data class EosCandidate(val androidVer: Int, val datetime: Long, val entry: OsCatalogEntry)
 
     private fun lineageVersionToAndroid(version: String): Int {
         val major = version.substringBefore('.').toIntOrNull() ?: return 14
@@ -122,9 +123,7 @@ object OsCatalogParsers {
         if (!root.isJsonObject) return emptyList()
         val builds = root.asJsonObject.getAsJsonArray("builds") ?: return emptyList()
 
-        data class Candidate(val androidVer: Int, val datetime: Long, val entry: OsCatalogEntry)
-
-        val candidates = mutableListOf<Candidate>()
+        val candidates = mutableListOf<EosCandidate>()
         for (el in builds) {
             val b = el.asJsonObject
             val androidVer = b.get("android_version")?.asInt ?: continue
@@ -152,7 +151,7 @@ object OsCatalogParsers {
             }
             if (recovery == null || otaZip == null) continue
             candidates.add(
-                Candidate(
+                EosCandidate(
                     androidVer = androidVer,
                     datetime = datetime,
                     entry = OsCatalogEntry(
@@ -179,7 +178,7 @@ object OsCatalogParsers {
             )
         }
         return candidates
-            .sortedWith(compareByDescending<Candidate> { it.androidVer }.thenByDescending { it.datetime })
+            .sortedWith(compareByDescending<EosCandidate> { it.androidVer }.thenByDescending { it.datetime })
             .distinctBy { it.androidVer }
             .map { it.entry }
     }
