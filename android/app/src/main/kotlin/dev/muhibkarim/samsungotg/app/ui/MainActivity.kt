@@ -569,6 +569,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
             var openedToClose: dev.muhibkarim.samsungotg.app.usb.AndroidUsbBulkTransport? = null
+            var sawUserPrompt = false
             try {
                 if (uiState.value.demoMode) {
                     val prof = DemoHardware.demoProfile
@@ -582,7 +583,6 @@ class MainActivity : ComponentActivity() {
                 openedToClose = opened.transport
                 require(opened.mode is SamsungUsbMode.Adb) { "Phone is in ${opened.mode} mode." }
 
-                var sawUserPrompt = false
                 val inspector = AdbDeviceInspector(
                     transport = opened.transport,
                     signToken = { AdbRsaSigner.signToken(applicationContext, it) },
