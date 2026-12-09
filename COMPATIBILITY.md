@@ -16,9 +16,13 @@ Devices listed here have been **physically flashed from Stock Android to a Custo
 
 ## 2. Supported Device Families (Protocol Ready · Community Testing Welcome)
 
-**OTG OS Flasher** dynamically detects **any** connected Android phone via `ro.product.device` (ADB), `getvar product` (Fastboot), or `DVIF` (Samsung Download Mode), then queries **7 live official OS catalogs in parallel** (**LineageOS**, **LineageOS for microG**, **/e/OS**, **Evolution X**, **crDroid**, **PixelOS**, and **GrapheneOS**) — supporting **200+ officially maintained Android models** automatically.
+**OTG OS Flasher** covers **every unlockable Android manufacturer and chipset on Earth**:
 
-> See **[SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)** for full regional/carrier bootloader lock tables (Samsung US/CA/Japan/HK/One UI 8, Xiaomi China vs Global, Motorola/Sony/Fairphone portals, Pixel Verizon, OnePlus ColorOS/T-Mobile, ASUS).
+- **29 Global USB OEM & Chipset Vendor IDs + Universal Android ADB/Fastboot Classes:** Instant USB detection for Samsung, Google, OnePlus, Motorola, Xiaomi/Redmi/POCO, Fairphone, Nothing/CMF, Sony, ASUS/ROG, Lenovo/ZUK, OPPO/Realme, Vivo/iQOO, Huawei/Honor, LG, HTC, ZTE/Nubia/RedMagic, Nokia/HMD, TCL/Alcatel, Sharp, Kyocera, Meizu, Razer, Nvidia Shield, Amazon Fire, **MediaTek** (Tecno/Infinix/Itel/Ulefone/Doogee/Blackview/Unihertz), **Qualcomm**, **Unisoc/Spreadtrum**, and **Intel**!
+- **Live 38-OEM / 370+ Device Directory + 298 `/e/OS` Models + Live `LineageWiki` Hardware Specs:** Automatically fetches each model's exact boot-stack partitions (`boot` + `dtbo` + `vendor_kernel_boot` + `init_boot` + `vbmeta` → `vendor_boot`/`recovery`), A/B slot flag, stock firmware baseline, and hardware button combos at runtime!
+- **12 Live Official OS Ecosystems + Universal Project Treble AOSP GSI:** Queries LineageOS, LineageOS for microG, `/e/OS`, Evolution X, DerpFest (269+ devices), Project Infinity X (Infinix/Tecno/Realme/Samsung/Xiaomi/Pixel), AxionAOSP, Paranoid Android, crDroid, PixelOS, GrapheneOS (Pixels), AND offers **Project Treble AOSP GSI** for thousands of unlockable Treble phones without a device-specific ROM!
+
+> See **[SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)** for full regional/carrier bootloader lock tables across all 25+ global OEMs.
 
 Additionally, **75+ popular models** are explicitly mapped with friendly market names, verified protocol routing, and series-accurate hardware button combos:
 

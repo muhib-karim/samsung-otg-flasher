@@ -121,19 +121,63 @@ class FastbootClient(
         }
     }
 
+    /** Motorola portal helper: queries `fastboot oem get_unlock_data` and collects all INFO lines. */
+    suspend fun oemGetUnlockData(): String {
+        val lines = mutableListOf<String>()
+        val bytes = "oem get_unlock_data".toByteArray(Charsets.US_ASCII)
+        transport.bulkOut(bytes, 15_000)
+        repeat(64) {
+            currentCoroutineContext().ensureActive()
+            val raw = transport.bulkIn(512, 15_000)
+            if (raw.size < 4) throw FastbootException("SHORT_RESPONSE", "Short Fastboot response (${raw.size} B)")
+            val prefix = String(raw, 0, 4, Charsets.US_ASCII)
+            val payload = if (raw.size > 4) String(raw, 4, raw.size - 4, Charsets.US_ASCII).trimEnd('\u0000') else ""
+            when (prefix) {
+                "INFO", "TEXT" -> {
+                    onInfo(payload)
+                    lines.add(payload.trim())
+                }
+                "OKAY" -> {
+                    if (payload.isNotBlank()) lines.add(payload.trim())
+                    return lines.joinToString("\n")
+                }
+                "FAIL" -> throw FastbootException("FASTBOOT_FAIL", payload.ifBlank { "oem get_unlock_data not supported" })
+                else -> throw FastbootException("UNKNOWN_PREFIX", "Unexpected Fastboot response '$prefix$payload'")
+            }
+        }
+        return lines.joinToString("\n")
+    }
+
+    /** Motorola (`oem unlock <KEY>`) & Sony Xperia (`oem unlock 0x<KEY>`) official portal unlock. */
+    suspend fun oemUnlockWithKey(unlockKey: String, isSonyHexKey: Boolean = false): String {
+        val clean = unlockKey.trim()
+        require(clean.isNotBlank()) { "Unlock key must not be blank" }
+        val arg = if (isSonyHexKey && !clean.startsWith("0x", ignoreCase = true)) "0x$clean" else clean
+        val (_, msg) = sendCommand("oem unlock $arg", 60_000)
+        return msg
+    }
+
     suspend fun flashSafePartition(
         partition: String,
         imageBytes: ByteArray,
         expectedSha256Hex: String? = null,
         dryRun: Boolean = false,
+        allowUserspaceSystemGsi: Boolean = false,
         onProgress: ((FastbootFlashProgress) -> Unit)? = null,
     ): FastbootFlashReport {
         val norm = partition.trim().lowercase()
         if (norm in FORBIDDEN_PARTITIONS) {
             throw FastbootException("FORBIDDEN_PARTITION", "Refusing to flash critical partition '$norm'.")
         }
-        if (norm !in ALLOWED_RECOVERY_PARTITIONS) {
-            throw FastbootException("PARTITION_NOT_ALLOWED", "Partition '$norm' is outside the safe recovery/boot allowlist.")
+        val isUserspaceGsiTarget = allowUserspaceSystemGsi && norm in USERSPACE_GSI_PARTITIONS
+        if (norm !in ALLOWED_RECOVERY_PARTITIONS && !isUserspaceGsiTarget) {
+            throw FastbootException("PARTITION_NOT_ALLOWED", "Partition '$norm' is outside the safe recovery/boot-stack allowlist.")
+        }
+        if (isUserspaceGsiTarget && !dryRun) {
+            val userspace = getVar("is-userspace")?.equals("yes", ignoreCase = true) == true
+            if (!userspace) {
+                throw FastbootException("REQUIRES_FASTBOOTD", "Flashing '$norm' (Project Treble GSI) requires userspace fastbootd ('fastboot reboot fastboot') first.")
+            }
         }
         require(imageBytes.isNotEmpty()) { "Refusing to flash empty image to '$norm'" }
 
@@ -179,6 +223,25 @@ class FastbootClient(
         return FastbootFlashReport(norm, imageBytes.size.toLong(), actualSha, dryRun = false)
     }
 
+    /**
+     * Flashes a vbmeta image with AVB hashtree + verification disabled (flags |= 0x03 at AVB0 offset 120),
+     * matching `fastboot --disable-verity --disable-verification flash vbmeta`.
+     */
+    suspend fun flashVbmetaDisabled(
+        partition: String = "vbmeta",
+        vbmetaBytes: ByteArray,
+        dryRun: Boolean = false,
+        onProgress: ((FastbootFlashProgress) -> Unit)? = null,
+    ): FastbootFlashReport {
+        val patched = patchVbmetaDisableVerity(vbmetaBytes)
+        return flashSafePartition(partition, patched, expectedSha256Hex = null, dryRun = dryRun, onProgress = onProgress)
+    }
+
+    suspend fun eraseUserdata(): String {
+        val (_, msg) = sendCommand("erase:userdata", 60_000)
+        return msg
+    }
+
     suspend fun reboot(): Unit {
         runCatching { sendCommand("reboot", 10_000) }
     }
@@ -191,21 +254,48 @@ class FastbootClient(
         runCatching { sendCommand("reboot-bootloader", 10_000) }
     }
 
+    /** Transitions into userspace `fastbootd` (required for flashing logical/dynamic partitions like Treble GSI `system`). */
+    suspend fun rebootFastbootd(): Unit {
+        runCatching { sendCommand("reboot-fastboot", 10_000) }
+    }
+
     companion object {
         val ALLOWED_RECOVERY_PARTITIONS = setOf(
-            "recovery",
+            "recovery", "recovery_a", "recovery_b",
             "boot", "boot_a", "boot_b",
             "vendor_boot", "vendor_boot_a", "vendor_boot_b",
+            "vendor_kernel_boot", "vendor_kernel_boot_a", "vendor_kernel_boot_b",
             "init_boot", "init_boot_a", "init_boot_b",
             "dtbo", "dtbo_a", "dtbo_b",
             "vbmeta", "vbmeta_a", "vbmeta_b",
+            "vbmeta_system", "vbmeta_system_a", "vbmeta_system_b",
+            "vbmeta_vendor", "vbmeta_vendor_a", "vbmeta_vendor_b",
+            "super_empty",
         )
+
+        /** Dynamic partitions ONLY writable inside userspace `fastbootd` (`is-userspace == yes`) for Project Treble GSIs. */
+        val USERSPACE_GSI_PARTITIONS = setOf("system", "system_a", "system_b")
 
         val FORBIDDEN_PARTITIONS = setOf(
             "bootloader", "xbl", "xbl_a", "xbl_b", "abl", "abl_a", "abl_b",
             "sbl1", "tz", "rpm", "modem", "radio", "efs", "persist",
             "modemst1", "modemst2", "fsc", "fsg", "gpt", "partition",
+            "preloader", "lk", "lk_a", "lk_b", "nvram", "nvdata", "proinfo",
         )
+
+        /** Patches AVB0 vbmeta header flags (offset 120..123, big-endian) with HASHTREE_DISABLED (1) | VERIFICATION_DISABLED (2). */
+        fun patchVbmetaDisableVerity(vbmetaBytes: ByteArray): ByteArray {
+            require(vbmetaBytes.size >= 256) { "vbmeta image too small (${vbmetaBytes.size} B)" }
+            require(
+                vbmetaBytes[0] == 'A'.code.toByte() &&
+                    vbmetaBytes[1] == 'V'.code.toByte() &&
+                    vbmetaBytes[2] == 'B'.code.toByte() &&
+                    vbmetaBytes[3] == '0'.code.toByte(),
+            ) { "Not a valid AVB0 vbmeta image" }
+            val copy = vbmetaBytes.copyOf()
+            copy[123] = (copy[123].toInt() or 0x03).toByte()
+            return copy
+        }
 
         fun parseFastbootSize(raw: String?): Long? {
             if (raw.isNullOrBlank()) return null

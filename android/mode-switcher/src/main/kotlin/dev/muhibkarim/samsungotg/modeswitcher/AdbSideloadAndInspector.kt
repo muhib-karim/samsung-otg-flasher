@@ -26,6 +26,11 @@ data class InspectedDeviceProfile(
     val deviceBanner: String,
     val inspectedViaAdb: Boolean = true,
     val visualChecksRequired: List<String> = emptyList(),
+    val rawCodename: String = "",
+    val trebleEnabled: Boolean = false,
+    val vndkVersion: String = "",
+    val dynamicPartitions: Boolean = false,
+    val boardPlatform: String = "",
 )
 
 class AdbDeviceInspector(
@@ -54,9 +59,18 @@ class AdbDeviceInspector(
             "echo WARRANTY_BIT=\$(getprop ro.boot.warranty_bit)",
             "echo AB_UPDATE=\$(getprop ro.build.ab_update)",
             "echo CPU_ABI=\$(getprop ro.product.cpu.abi)",
+            "echo TREBLE=\$(getprop ro.treble.enabled)",
+            "echo VNDK=\$(getprop ro.vndk.version)",
+            "echo DYNAMIC_PARTS=\$(getprop ro.boot.dynamic_partitions)",
+            "echo BOARD_PLATFORM=\$(getprop ro.board.platform)",
             "echo LINEAGE=\$(getprop ro.lineage.version)",
             "echo CRD=\$(getprop ro.crdroid.version)",
             "echo EOS=\$(getprop ro.e.version)",
+            "echo EVOX=\$(getprop ro.evolution.version)",
+            "echo DERP=\$(getprop ro.derpfest.version)",
+            "echo INF=\$(getprop ro.infinity.version)",
+            "echo AXION=\$(getprop ro.axion.version)",
+            "echo AOSPA=\$(getprop ro.aospa.version)",
             "echo BATTERY=\$(dumpsys battery 2>/dev/null | grep -m1 'level:' | tr -dc '0-9')",
             "echo ACCOUNTS=\$(dumpsys account 2>/dev/null | grep -Ec 'Account \\{.*type=(com\\.google|com\\.osp\\.app\\.signin)\\}' || echo 0)",
             "echo DEVOWNER=\$(dumpsys device_policy 2>/dev/null | grep -c 'Device Owner:' || echo 0)",
@@ -131,16 +145,22 @@ class AdbDeviceInspector(
             }
             val isCustom = !kv["LINEAGE"].isNullOrBlank() ||
                 !kv["CRD"].isNullOrBlank() ||
-                !kv["EOS"].isNullOrBlank()
+                !kv["EOS"].isNullOrBlank() ||
+                !kv["EVOX"].isNullOrBlank() ||
+                !kv["DERP"].isNullOrBlank() ||
+                !kv["INF"].isNullOrBlank() ||
+                !kv["AXION"].isNullOrBlank() ||
+                !kv["AOSPA"].isNullOrBlank()
             val abiRaw = kv["CPU_ABI"].orEmpty().lowercase()
             val cpuArch = when {
                 abiRaw.contains("arm64") -> "arm64"
                 abiRaw.startsWith("armeabi") -> "arm"
                 else -> "arm64"
             }
+            val rawDeviceProp = kv["DEVICE"].orEmpty().trim()
 
             return InspectedDeviceProfile(
-                codename = canonicalizeCodename(kv["DEVICE"].orEmpty(), model),
+                codename = canonicalizeCodename(rawDeviceProp, model),
                 model = model,
                 manufacturer = kv["MANUFACTURER"].orEmpty(),
                 brand = kv["BRAND"].orEmpty(),
@@ -158,6 +178,11 @@ class AdbDeviceInspector(
                 cpuArch = cpuArch,
                 deviceBanner = banner,
                 inspectedViaAdb = true,
+                rawCodename = rawDeviceProp,
+                trebleEnabled = kv["TREBLE"].equals("true", ignoreCase = true),
+                vndkVersion = kv["VNDK"].orEmpty(),
+                dynamicPartitions = kv["DYNAMIC_PARTS"].equals("true", ignoreCase = true),
+                boardPlatform = kv["BOARD_PLATFORM"].orEmpty(),
             )
         }
     }

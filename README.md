@@ -1,10 +1,10 @@
-# OTG OS Flasher (`v0.5.0`)
+# OTG OS Flasher (`v0.6.0`)
 
-**Universal Multi-OS Android & Samsung Installer** — connect any supported phone and automatically discover **every available official OS** across **7 live OS ecosystems** (**LineageOS**, **LineageOS for microG**, **/e/OS**, **Evolution X**, **crDroid**, **PixelOS**, and **GrapheneOS**), complete with per-OS **Google Apps / MicroG** handling and regional/brand anti-brick safety guards — via **Web Flashing (Browser WebUSB · zero install)** OR **Phone-to-Phone Android OTG App**.
+**Universal Earth-Wide Android & Samsung OS Installer** — connect **any** unlockable Android phone across **38+ OEMs & 29 USB vendor/chipset IDs** and automatically discover every available official OS across **12 live OS ecosystems + Universal Project Treble GSI** (**LineageOS**, **LineageOS for microG**, **/e/OS**, **Evolution X**, **DerpFest**, **Project Infinity X**, **AxionAOSP**, **Paranoid Android**, **crDroid**, **PixelOS**, **GrapheneOS**, and **AOSP Treble GSI**), with automatic multi-partition Fastboot boot-stacks, per-OS Google Apps/MicroG rules, and global regional anti-brick guards — via **Web Flashing (Browser WebUSB · zero install)** OR **Phone-to-Phone Android OTG App**.
 
 ### Two Ways to Flash (Choose Either!)
-- **Option A — Web Flashing (Browser WebUSB · Zero Install):** https://muhib-karim.github.io/samsung-otg-flasher/ *(Chrome, Edge, or Brave — supports all 7 OS catalogs, zero-RAM local file streaming, live speed/ETA, Samsung Odin, Fastboot, Sideload & Google Apps!)*
-- **Option B — Android Phone-to-Phone OTG App (.apk):** https://github.com/muhib-karim/samsung-otg-flasher/releases/latest *(Zero browser CORS limits across all 7 catalogs including LineageOS for microG, Shizuku auto USB-C host switching, custom Download Folder & automatic in-app updates!)*
+- **Option A — Web Flashing (Browser WebUSB · Zero Install):** https://muhib-karim.github.io/samsung-otg-flasher/ *(Chrome, Edge, or Brave — supports all 12 OS catalogs + Treble GSI, live 38-OEM/370+ device search, multi-partition Fastboot, zero-RAM local streaming, live speed/ETA, Samsung Odin, Sideload & Google Apps!)*
+- **Option B — Android Phone-to-Phone OTG App (.apk):** https://github.com/muhib-karim/samsung-otg-flasher/releases/latest *(Zero browser CORS limits across all 12 catalogs + Treble GSI, Shizuku auto USB-C host switching, built-in Motorola/Sony unlock key tools, custom Download Folder & automatic in-app updates!)*
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0_(Attribution_Required)-blue.svg)](LICENSE)
 [![Verified on Galaxy S10+](https://img.shields.io/badge/Verified_Hardware-Galaxy_S10%2B_(beyond2lte)-0E7A48.svg)](COMPATIBILITY.md)
@@ -45,22 +45,16 @@
 
 ---
 
-## Designed for First-Time, Non-Technical Users (`v0.5.0`)
+## Designed for Every Unlockable Android Phone on Earth (`v0.6.0`)
 
-1. **Auto-Discovers ALL 7 Official OS Ecosystems Per Model (Not Just LineageOS!):**
-   - Queries **7 live upstream OS catalogs in parallel** for your connected phone's exact codename: **LineageOS**, **LineageOS for microG**, **/e/OS**, **Evolution X** *(Google Play Store & Pixel features built-in!)*, **crDroid (Android 16 & 15)**, **PixelOS**, and **GrapheneOS** *(Google Pixels only)* — plus **Samsung Official Stock FUS/FOTA** return-to-stock info.
-   - Each OS card displays clear color-coded ecosystem badges (**`Google Play Built-In`**, **`Optional Google Apps`**, **`MicroG Built-In`**, **`Sandboxed GPlay`**, **`✓ Verified`**, **`Archived`**) so first-time users know exactly what comes installed.
-2. **Explicit Google Apps / MicroG Policy Enforcement:**
-   - **LineageOS / crDroid:** Step 2 lets users choose **`Include Google Apps (MindTheGapps)`** or **`No Google Apps`**, auto-resolves CPU ABI (`arm64`/`arm`) + matching Android version (11–17) with SHA-256 verification, warns BEFORE first boot, guides **Step 4 → Step 4B** (with A/B vs non-A/B slot rules & `"Signature verification failed -> Tap YES"` reassurance), and includes a **1-tap "Add Google Apps Only"** shortcut!
-   - **Evolution X / PixelOS:** Clearly marked **`Google Play Built-In`** — automatically prevents double-flashing MindTheGapps.
-   - **/e/OS / LineageOS for microG:** Clearly marked **`MicroG Built-In`** — automatically prevents incompatible GApps flashes.
-   - **GrapheneOS (Pixel):** Clearly marked **`Sandboxed Google Play`** with direct link to the official GrapheneOS Web Installer for bootloader-relockable AVB installs.
-3. **Comprehensive Regional, Chipset & Brand Anti-Brick Guards ([SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)):**
-   - **Samsung:** Hard-blocks permanently locked **North American (`U`/`U1`/`W`)** AND **Japanese (`SC-`/`SCG`/`SCV`/`J`/`D`)** carrier models; detects **Samsung One UI 8 (Stock Android 16)** global bootloader lockdown; warns **HK/Taiwan/China Snapdragon (`0`)** owners never to cross-flash Exynos (`F`/`B`/`N`) images; explains **KG Prenormal Wi-Fi unlock**, **One UI 3+ USB Recovery requirement**, **Exynos 9820 Android 12 baseline**, and **`CSC` vs `HOME_CSC`** stock restore!
-   - **Xiaomi / Redmi / POCO:** Surfaces Global **Mi Community 7–30 day unlock wait**, China Mainland HyperOS limits, and **CRITICAL NEVER-RELOCK China-hardware on Global ROM brick warning**.
-   - **Motorola / Sony / Fairphone / OnePlus / Pixel / ASUS:** Surfaces exact vendor unlock portals (Motorola, Sony IMEI, Fairphone unlock code), carrier locks (Verizon/AT&T Pixels, Japan Xperia, T-Mobile/Verizon OnePlus), ASUS unlock server shutdown, and the universal **NEVER re-lock bootloader on Custom ROMs** rule.
-4. **Strict Chronological Step-by-Step UX & Zero-Brick Wire Safety:**
-   - Strict `Step 1 → Step 2 → Step 3 → Step 4 → Done` layout with inline step-scoped `% · MB/s · ETA` progress, **only one active green primary button at a time** (Step 3 collapses when Step 4 activates), high-contrast Red/Amber/Blue/Green color coding, custom SAF Download Folder + per-OS Delete / Clear All storage management, automatic SHA-256 in-app updates, and hard-denylisted critical partitions (`SBOOT`, `CM`, `PARAM`, `EFS`, `PIT`, etc.).
+1. **Auto-Discovers 12 Official Live OS Ecosystems + Universal Project Treble GSI:**
+   - Queries **12 live upstream OS catalogs in parallel** (with case-aware codename resolution for Nothing `Spacewar`/`Pacman`, Realme `RMX*`, Infinix `X6833B`, Tecno `LH7n`, ASUS `X00TD`!): **LineageOS** (38 OEMs / 370 devices), **LineageOS for microG**, **/e/OS** (298 devices), **Evolution X**, **DerpFest** (269+ devices), **Project Infinity X** (Infinix/Tecno/Realme/Samsung/Xiaomi/Pixel), **AxionAOSP**, **Paranoid Android**, **crDroid (16/15)**, **PixelOS**, **GrapheneOS** (Pixels), PLUS **Universal Project Treble AOSP GSI (`ponces/treble_aosp`)** for thousands of unlockable Treble phones worldwide without a dedicated ROM!
+2. **Live `LineageWiki` Hardware Specs & Automatic Multi-Partition Fastboot Boot-Stacks:**
+   - Live-fetches official device hardware specs (`_data/devices/{codename}.yml`) to automatically download, SHA-256 verify, and flash **multi-partition Fastboot boot-stacks** (`boot` + `dtbo` + `vendor_kernel_boot` + `init_boot` + `vbmeta` → `vendor_boot`/`recovery`) required by Google Pixel 6–9, Nothing, OnePlus, Motorola, Xiaomi, Fairphone, and Sony — plus `fastbootd` userspace GSI support, AVB0 `vbmeta --disable-verity`, and built-in **Motorola `oem get_unlock_data` & Sony/Motorola `oem unlock <KEY>`** tools!
+3. **29 Global USB OEM/Chipset VIDs & 25+ Manufacturer Regional Safety Rules ([SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)):**
+   - Auto-detects Samsung, Google, OnePlus, Motorola, Xiaomi/Redmi/POCO, Fairphone, Nothing/CMF, Sony, ASUS/ROG, Lenovo/ZUK, OPPO/Realme, Vivo/iQOO, Huawei/Honor, LG, HTC, ZTE/Nubia/RedMagic, Nokia/HMD, TCL, Sharp, Kyocera, Meizu, Razer, Nvidia, Amazon, **MediaTek (Tecno/Infinix/Itel/Ulefone/Doogee/Blackview/Unihertz)**, **Qualcomm**, **Unisoc**, and **Intel** — enforcing Samsung US/CA/Japan & One UI 8 blocks, Xiaomi HyperOS/China brick guards, OPPO/Realme Deep Testing notes, Vivo/Huawei/Honor/LG/ASUS lock notices, and universal **NEVER re-lock bootloader on unsigned Custom OSes** protection!
+4. **Explicit Google Apps / MicroG Policy Enforcement & Chronological Non-Technical UX:**
+   - Color-coded badges (`Google Play Built-In`, `Optional Google Apps`, `MicroG Built-In`, `Sandboxed GPlay`, `Universal Treble GSI`, `Auto N-Part Boot Stack`) with strict `Step 1 → Step 2 → Step 3 → Step 4 → Done` layout, inline `% · MB/s · ETA` progress, **1-tap "Add Google Apps Only"** shortcut, custom SAF Download Folder + Delete/Clear All, automatic SHA-256 in-app updates, and hard-denylisted critical partitions (`SBOOT`, `EFS`, `PIT`, `XBL`, `ABL`, `PRELOADER`, `LK`, `NVRAM`, `PROINFO`, etc.).
 
 ---
 

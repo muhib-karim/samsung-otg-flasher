@@ -193,6 +193,9 @@ object ArtifactDownloader {
     fun cachedBytesForEntry(context: Context, entry: OsCatalogEntry): Long {
         var total = 0L
         entry.recoveryArtifact?.let { findStoredArtifact(context, it)?.let { ref -> total += ref.sizeBytes } }
+        entry.additionalFlashArtifacts.forEach { art ->
+            findStoredArtifact(context, art)?.let { ref -> total += ref.sizeBytes }
+        }
         entry.otaZipArtifact?.takeIf { entry.tier != dev.muhibkarim.samsungotg.catalog.OsTier.STOCK_RECOVERY_ANCHOR }
             ?.let { findStoredArtifact(context, it)?.let { ref -> total += ref.sizeBytes } }
         return total
@@ -218,6 +221,11 @@ object ArtifactDownloader {
         val names = buildSet {
             entry.recoveryArtifact?.let {
                 val n = safeFilename(it)
+                add(n)
+                add("$n.part")
+            }
+            entry.additionalFlashArtifacts.forEach { art ->
+                val n = safeFilename(art)
                 add(n)
                 add("$n.part")
             }

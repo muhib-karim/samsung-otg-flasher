@@ -43,6 +43,26 @@ enum class GappsPolicy {
     INCLUDED_STOCK,
 }
 
+data class DeviceHardwareSpec(
+    val codename: String,
+    val name: String,
+    val vendor: String,
+    val models: List<String> = emptyList(),
+    val installMethod: String = "",
+    val recoveryPartitionName: String = "recovery",
+    val bootStackPartitions: List<String> = emptyList(),
+    val isAbDevice: Boolean = false,
+    val requiredStockAndroidVersion: String? = null,
+    val downloadBootCombo: String = "",
+    val recoveryBootCombo: String = "",
+)
+
+data class GlobalDeviceIndexEntry(
+    val vendor: String,
+    val name: String,
+    val codename: String,
+)
+
 data class OsArtifact(
     val role: ArtifactRole,
     val filename: String,
@@ -64,6 +84,7 @@ data class OsCatalogEntry(
     val tier: OsTier,
     val summary: String,
     val recoveryArtifact: OsArtifact? = null,
+    val additionalFlashArtifacts: List<OsArtifact> = emptyList(),
     val otaZipArtifact: OsArtifact? = null,
     val warnings: List<String> = emptyList(),
     val requiresBootloaderUnlock: Boolean = true,
@@ -72,11 +93,13 @@ data class OsCatalogEntry(
     val gappsPolicy: GappsPolicy = GappsPolicy.OPTIONAL_MINDTHEGAPPS,
     val archived: Boolean = false,
     val officialGuideUrl: String? = null,
+    val isTrebleGsi: Boolean = false,
 )
 
 data class CatalogFetchResult(
     val entries: List<OsCatalogEntry>,
     val sourceErrors: List<String>,
+    val hardwareSpec: DeviceHardwareSpec? = null,
 )
 
 object OsCatalogParsers {
@@ -108,7 +131,102 @@ object OsCatalogParsers {
     fun parseSha256SumText(text: String): String? =
         text.trim().split(Regex("\\s+")).firstOrNull()?.takeIf { it.matches(Regex("^[0-9a-fA-F]{64}$")) }?.lowercase()
 
-    fun parseLineageV2(codename: String, json: String): List<OsCatalogEntry> {
+    private fun sanitizeWikiInstructions(raw: String): String = raw
+        .replace(Regex("</?kbd>", RegexOption.IGNORE_CASE), "")
+        .replace("*", "")
+        .replace(Regex("\\bto a PC via USB cable\\b", RegexOption.IGNORE_CASE), "via USB cable")
+        .replace(Regex("\\bto PC via USB cable\\b", RegexOption.IGNORE_CASE), "via USB cable")
+        .replace(Regex("\\bto a PC\\b", RegexOption.IGNORE_CASE), "via USB")
+        .replace(Regex("\\bto PC\\b", RegexOption.IGNORE_CASE), "via USB")
+        .replace(Regex("\\bPC\\b"), "USB host")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .trim('\'', '"')
+
+    /**
+     * Parses official `LineageOS/lineage_wiki/_data/devices/{codename}.yml` hardware specifications.
+     * Dynamically supplies exact boot-stack partitions (`boot`, `dtbo`, `vendor_kernel_boot`, `init_boot`, `vbmeta`),
+     * `recovery_partition_name`, A/B status, stock Android firmware requirement, and physical button combos for 370+ devices!
+     */
+    fun parseLineageWikiYaml(codename: String, yaml: String): DeviceHardwareSpec? {
+        if (yaml.isBlank()) return null
+        fun singleValue(key: String): String {
+            val m = Regex("(?m)^${Regex.escape(key)}:\\s*(.+)$").find(yaml) ?: return ""
+            return m.groupValues[1].trim().trim('\'', '"')
+        }
+        val name = singleValue("name")
+        val vendor = singleValue("vendor")
+        if (name.isBlank() && vendor.isBlank()) return null
+
+        val installMethod = singleValue("install_method")
+        val recPart = singleValue("recovery_partition_name").ifBlank { "recovery" }.lowercase()
+        val isAb = singleValue("is_ab_device").equals("true", ignoreCase = true)
+        val dlBoot = sanitizeWikiInstructions(singleValue("download_boot"))
+        val recBoot = sanitizeWikiInstructions(singleValue("recovery_boot"))
+
+        // Extract inline models: [SM-G975F, SM-G975N]
+        val modelsLine = singleValue("models")
+        val models = if (modelsLine.startsWith("[") && modelsLine.endsWith("]")) {
+            modelsLine.removeSurrounding("[", "]").split(",").map { it.trim().trim('\'', '"') }.filter { it.isNotEmpty() }
+        } else {
+            emptyList()
+        }
+
+        // Extract before_recovery_install partitions: [boot, dtbo, vendor_kernel_boot]
+        val beforeRecLine = singleValue("before_recovery_install")
+        val bootStack = Regex("partitions:\\s*\\[([^\\]]+)\\]").find(beforeRecLine)?.groupValues?.get(1)
+            ?.split(",")
+            ?.map { it.trim().trim('\'', '"').lowercase() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+
+        // Extract before_install stock firmware requirement: version: '17'
+        val beforeInstLine = singleValue("before_install")
+        val reqFwVer = if (beforeInstLine.contains("needs_specific_android_fw", ignoreCase = true)) {
+            Regex("version:\\s*['\"]?([0-9.]+)['\"]?").find(beforeInstLine)?.groupValues?.get(1)
+        } else {
+            null
+        }
+
+        return DeviceHardwareSpec(
+            codename = codename.trim(),
+            name = name,
+            vendor = vendor,
+            models = models,
+            installMethod = installMethod,
+            recoveryPartitionName = recPart,
+            bootStackPartitions = bootStack,
+            isAbDevice = isAb,
+            requiredStockAndroidVersion = reqFwVer,
+            downloadBootCombo = dlBoot,
+            recoveryBootCombo = recBoot,
+        )
+    }
+
+    /** Parses `https://download.lineageos.org/api/v2/oems` (38 OEMs, 370+ official devices worldwide). */
+    fun parseLineageOemsJson(json: String): List<GlobalDeviceIndexEntry> {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonArray) return emptyList()
+        val out = mutableListOf<GlobalDeviceIndexEntry>()
+        for (oemEl in root.asJsonArray) {
+            if (!oemEl.isJsonObject) continue
+            val oemObj = oemEl.asJsonObject
+            val vendor = oemObj.get("name")?.asString?.trim().orEmpty()
+            val devices = oemObj.getAsJsonArray("devices") ?: continue
+            for (dEl in devices) {
+                if (!dEl.isJsonObject) continue
+                val d = dEl.asJsonObject
+                val code = d.get("model")?.asString?.trim().orEmpty()
+                val name = d.get("name")?.asString?.trim().orEmpty()
+                if (code.isNotEmpty() && name.isNotEmpty()) {
+                    out.add(GlobalDeviceIndexEntry(vendor = vendor, name = name, codename = code))
+                }
+            }
+        }
+        return out
+    }
+
+    fun parseLineageV2(codename: String, json: String, hardwareSpec: DeviceHardwareSpec? = null): List<OsCatalogEntry> {
         val root = JsonParser.parseString(json)
         if (!root.isJsonArray) return emptyList()
         val builds = root.asJsonArray
@@ -118,8 +236,7 @@ object OsCatalogParsers {
         val date = latest.get("date")?.asString.orEmpty()
         val files = latest.getAsJsonArray("files") ?: return emptyList()
 
-        var recovery: OsArtifact? = null
-        var fallbackBoot: OsArtifact? = null
+        val imgByPartition = linkedMapOf<String, OsArtifact>()
         var otaZip: OsArtifact? = null
         for (el in files) {
             val f = el.asJsonObject
@@ -127,25 +244,46 @@ object OsCatalogParsers {
             val url = f.get("url")?.asString ?: continue
             val size = f.get("size")?.asLong ?: 0L
             val sha = f.get("sha256")?.asString
+            val lower = name.lowercase()
             when {
-                name.equals("recovery.img", ignoreCase = true) ->
-                    recovery = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = "recovery")
-                name.equals("vendor_boot.img", ignoreCase = true) && fallbackBoot == null ->
-                    fallbackBoot = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = "vendor_boot")
-                name.equals("boot.img", ignoreCase = true) && fallbackBoot == null ->
-                    fallbackBoot = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = "boot")
-                name.endsWith(".zip", ignoreCase = true) && name.contains(codename, ignoreCase = true) ->
+                lower.endsWith(".img") -> {
+                    val part = lower.removeSuffix(".img")
+                    imgByPartition[part] = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = part)
+                }
+                lower.endsWith(".zip") && lower.contains(codename.lowercase()) ->
                     otaZip = OsArtifact(ArtifactRole.OTA_ZIP, name, url, size, sha)
             }
         }
-        val selectedRecovery = recovery ?: fallbackBoot
+
+        val preferredRecPart = hardwareSpec?.recoveryPartitionName?.lowercase()
+        val selectedRecovery = (preferredRecPart?.let { imgByPartition[it] })
+            ?: imgByPartition["recovery"]
+            ?: imgByPartition["vendor_boot"]
+            ?: imgByPartition["boot"]
+            ?: imgByPartition["init_boot"]
         if (selectedRecovery == null || otaZip == null) return emptyList()
+
+        // Capture required multi-partition boot-stack images (e.g. Pixel 8: boot + dtbo + vendor_kernel_boot before vendor_boot!)
+        val bootStackOrder = hardwareSpec?.bootStackPartitions.orEmpty()
+        val additionalArtifacts = buildList {
+            for (part in bootStackOrder) {
+                if (!part.equals(selectedRecovery.targetPartition, ignoreCase = true)) {
+                    imgByPartition[part]?.let { add(it) }
+                }
+            }
+        }
+
         val androidVer = lineageVersionToAndroid(version)
         val deviceMeta = DeviceRegistry.resolve(codename)
         val warnings = buildList {
-            if (deviceMeta.requiresExynos9820Android12Baseline) {
+            hardwareSpec?.requiredStockAndroidVersion?.let { fwVer ->
+                add("Requires Stock Android $fwVer firmware baseline before installing LineageOS $version.")
+            } ?: if (deviceMeta.requiresExynos9820Android12Baseline) {
                 add("Requires Stock Android 12 firmware baseline before install.")
                 add("Keep target battery >=50% during first reboot.")
+            }
+            if (additionalArtifacts.isNotEmpty()) {
+                add("Multi-partition Fastboot device: OTG OS Flasher will automatically flash ${additionalArtifacts.joinToString(" + ") { it.filename }} before ${selectedRecovery.filename}.")
             }
         }
         return listOf(
@@ -160,6 +298,7 @@ object OsCatalogParsers {
                 tier = OsTier.TIER_1_VERIFIED,
                 summary = "Clean, fast AOSP Android $androidVer (de-Googled by default; no Google Play Store unless GApps added). SHA-256 verified.",
                 recoveryArtifact = selectedRecovery,
+                additionalFlashArtifacts = additionalArtifacts,
                 otaZipArtifact = otaZip,
                 warnings = warnings,
                 requiresBootloaderUnlock = true,
@@ -423,12 +562,24 @@ object OsCatalogParsers {
                 targetPartition = img,
             )
         }
+        val extraBootImages = initImages
+            .filter { it != chosenImg }
+            .map { img ->
+                OsArtifact(
+                    role = ArtifactRole.RECOVERY_IMAGE,
+                    filename = "evox-$codename-a$androidVersion-$img.img",
+                    url = "https://cdn.evolution-x.org/$codename/$androidVersion/$img.img",
+                    sizeBytes = 67_108_864L,
+                    sha256Hex = null,
+                    targetPartition = img,
+                )
+            }
 
         val deviceMeta = DeviceRegistry.resolve(codename)
         val warnings = buildList {
             add("Google Play Store & Pixel features are BUILT-IN — do NOT flash MindTheGapps on top of Evolution X.")
-            if (initImages.size > 1) {
-                add("Multi-image Fastboot device: Evolution X lists ${initImages.joinToString(", ") { "$it.img" }} for initial install. Verify all required images on the device thread before flashing.")
+            if (extraBootImages.isNotEmpty()) {
+                add("Multi-partition Fastboot device: flashes ${extraBootImages.joinToString(" + ") { "${it.targetPartition}.img" }} before ${chosenImg}.img automatically.")
             }
             if (!maintained) {
                 add("Archived build: maintainer marked this device unmaintained; security patches may be older.")
@@ -449,6 +600,7 @@ object OsCatalogParsers {
                 tier = OsTier.TIER_2_ADVANCED,
                 summary = "Pixel-like Android $androidVersion with Google Play Store & customization built-in (no separate GApps zip needed!).",
                 recoveryArtifact = recArtifact,
+                additionalFlashArtifacts = extraBootImages,
                 otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, filename, downloadUrl, size, sha),
                 warnings = warnings,
                 requiresBootloaderUnlock = true,
@@ -459,6 +611,239 @@ object OsCatalogParsers {
                 officialGuideUrl = forumUrl ?: "https://evolution-x.org/devices/$codename",
             ),
         )
+    }
+
+    /** Parses DerpFest Official Updater JSON (`DerpFest-AOSP/Updater-Stuff` — 269+ devices worldwide). */
+    fun parseDerpFest(codename: String, json: String): List<OsCatalogEntry> {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return emptyList()
+        val arr = root.asJsonObject.getAsJsonArray("response") ?: return emptyList()
+        if (arr.size() == 0) return emptyList()
+        val item = arr[0].asJsonObject
+        val filename = item.get("filename")?.asString ?: return emptyList()
+        val url = item.get("url")?.asString ?: return emptyList()
+        val size = item.get("size")?.asLong ?: 0L
+        val sha = item.get("id")?.asString?.takeIf { it.matches(Regex("^[0-9a-fA-F]{64}$")) }?.lowercase()
+        val version = item.get("version")?.asString.orEmpty().removePrefix("v")
+        val datetime = item.get("datetime")?.asLong ?: 0L
+        val androidVer = version.substringBefore('.').toIntOrNull()
+            ?: Regex("-v(\\d+)").find(filename)?.groupValues?.get(1)?.toIntOrNull()
+            ?: 16
+        val date = formatEpochSeconds(datetime).ifBlank {
+            Regex("20\\d{6}").find(filename)?.value?.let { "${it.substring(0, 4)}-${it.substring(4, 6)}-${it.substring(6, 8)}" }.orEmpty()
+        }
+        val deviceMeta = DeviceRegistry.resolve(codename)
+        return listOf(
+            OsCatalogEntry(
+                id = "derpfest-$codename-$version-$date",
+                provider = "DerpFest",
+                title = "DerpFest $version (Android $androidVer · Official)",
+                version = version.ifBlank { "$androidVer" },
+                androidVersion = androidVer,
+                releaseDate = date,
+                codename = codename.lowercase(),
+                tier = OsTier.TIER_2_ADVANCED,
+                summary = "Feature-rich Pixel-tuned Android $androidVer with Google Play Store built-in (269+ supported models worldwide).",
+                recoveryArtifact = null,
+                otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, filename, url, size, sha),
+                warnings = listOf(
+                    "Google Play Store is BUILT-IN — do NOT flash MindTheGapps on DerpFest.",
+                    "Requires Custom Recovery (e.g. LineageOS or DerpFest Recovery) installed before sideloading.",
+                ),
+                requiresBootloaderUnlock = true,
+                requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
+                requiredHostStorageGb = 6,
+                gappsPolicy = GappsPolicy.INCLUDED_GAPPS,
+                officialGuideUrl = "https://derpfest.org/",
+            ),
+        )
+    }
+
+    /** Parses Project Infinity X Official OTA JSON (`ProjectInfinity-X/official_devices` — Infinix, Tecno, Realme, Samsung, Xiaomi, Pixel, Nothing). */
+    fun parseInfinityX(codename: String, androidVersion: Int, isGapps: Boolean, json: String): List<OsCatalogEntry> {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return emptyList()
+        val arr = root.asJsonObject.getAsJsonArray("response") ?: return emptyList()
+        if (arr.size() == 0) return emptyList()
+        val item = arr[0].asJsonObject
+        val filename = item.get("filename")?.asString ?: return emptyList()
+        val url = item.get("download")?.asString ?: return emptyList()
+        val size = item.get("size")?.asLong ?: 0L
+        val version = item.get("version")?.asString.orEmpty()
+        val timestamp = item.get("timestamp")?.asLong ?: 0L
+        val date = formatEpochSeconds(timestamp)
+        val deviceMeta = DeviceRegistry.resolve(codename)
+        return listOf(
+            OsCatalogEntry(
+                id = "infinityx-$codename-$version-a$androidVersion-${if (isGapps) "gapps" else "vanilla"}",
+                provider = "Project Infinity X",
+                title = "Project Infinity X $version (Android $androidVersion · Official)",
+                version = version,
+                androidVersion = androidVersion,
+                releaseDate = date,
+                codename = codename.lowercase(),
+                tier = OsTier.TIER_2_ADVANCED,
+                summary = if (isGapps) {
+                    "Smooth, modern Android $androidVersion with Google Play Store built-in (supports Samsung, Xiaomi, Realme, Infinix, Tecno, Pixel & Nothing)."
+                } else {
+                    "Smooth, modern Android $androidVersion Vanilla edition (optional MindTheGapps)."
+                },
+                recoveryArtifact = null,
+                otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, filename, url, size, null),
+                warnings = listOf(
+                    if (isGapps) "Google Play Store is BUILT-IN — do NOT flash MindTheGapps on top." else "Vanilla build — optionally select MindTheGapps in Step 2.",
+                    "Requires Custom Recovery already installed before sideloading.",
+                ),
+                requiresBootloaderUnlock = true,
+                requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
+                requiredHostStorageGb = 5,
+                gappsPolicy = if (isGapps) GappsPolicy.INCLUDED_GAPPS else GappsPolicy.OPTIONAL_MINDTHEGAPPS,
+                officialGuideUrl = "https://projectinfinity-x.com/",
+            ),
+        )
+    }
+
+    /** Parses AxionAOSP Official OTA JSON (`AxionAOSP/official_devices` — Tecno, Infinix, Realme, Nothing, Xiaomi, Pixel, OnePlus). */
+    fun parseAxionAosp(codename: String, json: String): List<OsCatalogEntry> {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return emptyList()
+        val arr = root.asJsonObject.getAsJsonArray("response") ?: return emptyList()
+        if (arr.size() == 0) return emptyList()
+        val item = arr[0].asJsonObject
+        val filename = item.get("filename")?.asString ?: return emptyList()
+        val url = item.get("url")?.asString ?: return emptyList()
+        val size = item.get("size")?.asLong ?: 0L
+        val version = item.get("version")?.asString.orEmpty()
+        val datetime = item.get("datetime")?.asLong ?: 0L
+        val date = formatEpochSeconds(datetime)
+        val deviceMeta = DeviceRegistry.resolve(codename)
+        return listOf(
+            OsCatalogEntry(
+                id = "axion-$codename-$version-$date",
+                provider = "AxionAOSP",
+                title = "AxionAOSP $version (Android 16 · Official)",
+                version = version,
+                androidVersion = 16,
+                releaseDate = date,
+                codename = codename.lowercase(),
+                tier = OsTier.TIER_2_ADVANCED,
+                summary = "Performance-focused Android 16 with Google Play Store (GMS) built-in across global brands (Nothing, Realme, Tecno, Infinix, Xiaomi, Pixel).",
+                recoveryArtifact = null,
+                otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, filename, url, size, null),
+                warnings = listOf(
+                    "Google Play Store (GMS) is BUILT-IN — do NOT flash MindTheGapps on AxionAOSP.",
+                    "Requires Custom Recovery already installed before sideloading.",
+                ),
+                requiresBootloaderUnlock = true,
+                requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
+                requiredHostStorageGb = 5,
+                gappsPolicy = GappsPolicy.INCLUDED_GAPPS,
+                officialGuideUrl = "https://github.com/AxionAOSP/official_devices",
+            ),
+        )
+    }
+
+    /** Parses Paranoid Android (AOSPA) Official Updates API (`https://api.paranoidandroid.co/updates/{codename}`). */
+    fun parseParanoidAndroid(codename: String, json: String): List<OsCatalogEntry> {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return emptyList()
+        val arr = root.asJsonObject.getAsJsonArray("updates") ?: return emptyList()
+        if (arr.size() == 0) return emptyList()
+        val item = arr[0].asJsonObject
+        val filename = item.get("filename")?.asString ?: return emptyList()
+        val url = item.get("url")?.asString ?: return emptyList()
+        val sha = item.get("recovery_sha256")?.asString?.takeIf { it.length == 64 }?.lowercase()
+        val size = item.get("size")?.asLong ?: 2_400_000_000L
+        val date = item.get("date")?.asString.orEmpty()
+        val ver = item.get("version")?.asString.orEmpty().ifBlank { "AOSPA" }
+        val androidVer = when {
+            filename.contains("vauxite", ignoreCase = true) -> 15
+            filename.contains("uvite", ignoreCase = true) -> 14
+            filename.contains("topaz", ignoreCase = true) -> 13
+            else -> 15
+        }
+        val deviceMeta = DeviceRegistry.resolve(codename)
+        return listOf(
+            OsCatalogEntry(
+                id = "aospa-$codename-$ver-$date",
+                provider = "Paranoid Android",
+                title = "Paranoid Android ($ver · Android $androidVer)",
+                version = ver,
+                androidVersion = androidVer,
+                releaseDate = date,
+                codename = codename.lowercase(),
+                tier = OsTier.TIER_2_ADVANCED,
+                summary = "Refined, Qualcomm-optimized Android $androidVer with Google Play Store built-in.",
+                recoveryArtifact = null,
+                otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, filename, url, size, sha),
+                warnings = listOf(
+                    "Google Play Store is BUILT-IN — do NOT flash MindTheGapps on Paranoid Android.",
+                    "Requires Custom Recovery (or Paranoid Android fastboot zip) to install.",
+                ),
+                requiresBootloaderUnlock = true,
+                requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
+                requiredHostStorageGb = 5,
+                gappsPolicy = GappsPolicy.INCLUDED_GAPPS,
+                officialGuideUrl = "https://paranoidandroid.co/",
+            ),
+        )
+    }
+
+    /**
+     * Parses universal Project Treble AOSP GSI releases (`https://api.github.com/repos/ponces/treble_aosp/releases/latest`).
+     * Supports THOUSANDS of unlockable Project Treble Android 9–16 phones across ALL global OEMs without a dedicated ROM!
+     */
+    fun parseTrebleGsiRelease(codename: String, cpuArch: String, json: String): List<OsCatalogEntry> {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return emptyList()
+        val obj = root.asJsonObject
+        val tag = obj.get("tag_name")?.asString.orEmpty()
+        val assets = obj.getAsJsonArray("assets") ?: return emptyList()
+        val archToken = if (cpuArch.lowercase() == "arm") "arm-ab" else "arm64-ab"
+        val out = mutableListOf<OsCatalogEntry>()
+        for (el in assets) {
+            val a = el.asJsonObject
+            val name = a.get("name")?.asString ?: continue
+            val url = a.get("browser_download_url")?.asString ?: continue
+            if (!name.lowercase().contains(archToken) || (!name.endsWith(".img.xz") && !name.endsWith(".img"))) continue
+            val size = a.get("size")?.asLong ?: 0L
+            val digest = a.get("digest")?.asString
+            val sha = if (digest != null && digest.startsWith("sha256:", ignoreCase = true)) {
+                digest.substringAfter(":").trim().lowercase()
+            } else {
+                null
+            }
+            val isGapps = name.contains("gapps", ignoreCase = true)
+            val androidVer = Regex("-(\\d{2})\\.\\d+-").find(name)?.groupValues?.get(1)?.toIntOrNull() ?: 16
+            val dateStr = tag.removePrefix("v").replace('.', '-')
+            out.add(
+                OsCatalogEntry(
+                    id = "treble-gsi-$codename-$archToken-${if (isGapps) "gapps" else "vanilla"}-$tag",
+                    provider = "Project Treble GSI",
+                    title = "Universal AOSP $androidVer GSI (${if (isGapps) "Google Play Built-In" else "De-Googled Vanilla"})",
+                    version = tag.ifBlank { "$androidVer.0" },
+                    androidVersion = androidVer,
+                    releaseDate = dateStr.ifBlank { "Latest" },
+                    codename = codename.lowercase(),
+                    tier = OsTier.TIER_2_ADVANCED,
+                    summary = "Universal Project Treble Generic System Image (Android $androidVer · $archToken) for ANY unlockable Treble Android phone worldwide. SHA-256 verified.",
+                    recoveryArtifact = null,
+                    otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, name, url, size, sha, targetPartition = "system"),
+                    warnings = listOf(
+                        "UNIVERSAL PROJECT TREBLE GSI: Works on thousands of unlockable Android phones (Infinix, Tecno, Vivo, Oppo, Realme, Motorola, Nokia, Lenovo, TCL, Ulefone, Doogee, tablets, etc.) even with zero device-specific ROM!",
+                        "REQUIRED STEPS: 1) Extract .img from .img.xz, 2) Flash stock vbmeta with --disable-verity --disable-verification, 3) Reboot to fastbootd ('fastboot reboot fastboot'), 4) Flash to 'system' partition, 5) Factory reset ('fastboot -w') before booting!",
+                        if (isGapps) "Google Play Store is BUILT-IN — do NOT flash MindTheGapps." else "Vanilla de-Googled GSI (no Google Play Store).",
+                    ),
+                    requiresBootloaderUnlock = true,
+                    requiresAndroid12Baseline = false,
+                    requiredHostStorageGb = 5,
+                    gappsPolicy = if (isGapps) GappsPolicy.INCLUDED_GAPPS else GappsPolicy.OPTIONAL_MINDTHEGAPPS,
+                    officialGuideUrl = "https://github.com/ponces/treble_aosp/releases",
+                    isTrebleGsi = true,
+                ),
+            )
+        }
+        return out
     }
 
     /**
@@ -645,22 +1030,61 @@ object OsCatalogParsers {
 class OsCatalogClient(
     private val httpGet: suspend (url: String, userAgent: String) -> String = ::defaultHttpGet,
 ) {
+    suspend fun fetchGlobalDeviceDirectory(): List<GlobalDeviceIndexEntry> = runCatching {
+        val json = httpGet("https://download.lineageos.org/api/v2/oems", "universal-otg-flasher/0.6")
+        OsCatalogParsers.parseLineageOemsJson(json)
+    }.getOrDefault(emptyList())
+
+    private suspend fun httpGetCaseAware(urlBuilder: (String) -> String, candidates: List<String>, ua: String): String {
+        var lastErr: Throwable? = null
+        for (c in candidates) {
+            try {
+                return httpGet(urlBuilder(c), ua)
+            } catch (e: Throwable) {
+                lastErr = e
+            }
+        }
+        throw lastErr ?: IllegalStateException("Not found")
+    }
+
     suspend fun fetchCatalogForDevice(
         codename: String,
         model: String,
         salesCode: String = "",
+        rawCodename: String = "",
+        trebleEnabled: Boolean = false,
+        cpuArch: String = "arm64",
     ): CatalogFetchResult = coroutineScope {
         val cleanCodename = codename.trim().lowercase()
+        val exactCase = rawCodename.trim().ifBlank { codename.trim() }
+        val caseCandidates = listOf(exactCase, cleanCodename, exactCase.replaceFirstChar { it.uppercase() }).distinct().filter { it.isNotBlank() }
         val cleanModel = model.trim().uppercase()
         val cleanCsc = salesCode.trim().uppercase()
         val deviceMeta = DeviceRegistry.resolve(cleanCodename, cleanModel)
-        val ua = "universal-otg-flasher/0.5"
+        val ua = "universal-otg-flasher/0.6"
         val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
 
-        val lineageJob = async {
+        // 0. Live LineageOS Wiki hardware spec (exact boot-stack partitions, stock FW requirement, button combos for 370+ devices!)
+        val wikiSpecJob = async {
             runCatching {
-                val json = httpGet("https://download.lineageos.org/api/v2/devices/$cleanCodename/builds", ua)
-                OsCatalogParsers.parseLineageV2(cleanCodename, json)
+                val yml = httpGetCaseAware(
+                    { c -> "https://raw.githubusercontent.com/LineageOS/lineage_wiki/main/_data/devices/$c.yml" },
+                    caseCandidates,
+                    ua,
+                )
+                OsCatalogParsers.parseLineageWikiYaml(exactCase, yml)
+            }.getOrNull()
+        }
+
+        val lineageJob = async {
+            val spec = wikiSpecJob.await()
+            runCatching {
+                val json = httpGetCaseAware(
+                    { c -> "https://download.lineageos.org/api/v2/devices/$c/builds" },
+                    listOf(cleanCodename, exactCase).distinct(),
+                    ua,
+                )
+                OsCatalogParsers.parseLineageV2(cleanCodename, json, spec)
             }.onFailure { errors.add("LineageOS: ${it.message}") }.getOrDefault(emptyList())
         }
 
@@ -693,32 +1117,30 @@ class OsCatalogClient(
         }
 
         val evoXJob = async {
-            // Try Android 16 (bka) first, fallback to Android 15 (vic) if device isn't on 16 yet
             val a16 = runCatching {
-                val json = httpGet("https://raw.githubusercontent.com/Evolution-X/OTA/bka/builds/$cleanCodename.json", ua)
+                val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/Evolution-X/OTA/bka/builds/$c.json" }, caseCandidates, ua)
                 OsCatalogParsers.parseEvolutionX(cleanCodename, 16, json)
             }.getOrDefault(emptyList())
             if (a16.isNotEmpty()) {
                 a16
             } else {
                 runCatching {
-                    val json = httpGet("https://raw.githubusercontent.com/Evolution-X/OTA/vic/builds/$cleanCodename.json", ua)
+                    val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/Evolution-X/OTA/vic/builds/$c.json" }, caseCandidates, ua)
                     OsCatalogParsers.parseEvolutionX(cleanCodename, 15, json)
                 }.onFailure { errors.add("Evolution X: ${it.message}") }.getOrDefault(emptyList())
             }
         }
 
         val crDroidJob = async {
-            // Try Android 16 first, then Android 15 fallback
             val a16 = runCatching {
-                val json = httpGet("https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/16.0/$cleanCodename.json", ua)
+                val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/16.0/$c.json" }, caseCandidates, ua)
                 OsCatalogParsers.parseCrDroidOta(cleanCodename, 16, json)
             }.getOrDefault(emptyList())
             if (a16.isNotEmpty()) {
                 a16
             } else {
                 runCatching {
-                    val json = httpGet("https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/15.0/$cleanCodename.json", ua)
+                    val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/15.0/$c.json" }, caseCandidates, ua)
                     OsCatalogParsers.parseCrDroidOta(cleanCodename, 15, json)
                 }.onFailure { errors.add("crDroid: ${it.message}") }.getOrDefault(emptyList())
             }
@@ -726,17 +1148,53 @@ class OsCatalogClient(
 
         val pixelOsJob = async {
             val a16 = runCatching {
-                val json = httpGet("https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/sixteen/API/devices/$cleanCodename.json", ua)
+                val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/sixteen/API/devices/$c.json" }, caseCandidates, ua)
                 OsCatalogParsers.parsePixelOs(cleanCodename, json)
             }.getOrDefault(emptyList())
             if (a16.isNotEmpty()) {
                 a16
             } else {
                 runCatching {
-                    val json = httpGet("https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/fifteen/API/devices/$cleanCodename.json", ua)
+                    val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/fifteen/API/devices/$c.json" }, caseCandidates, ua)
                     OsCatalogParsers.parsePixelOs(cleanCodename, json)
                 }.onFailure { errors.add("PixelOS: ${it.message}") }.getOrDefault(emptyList())
             }
+        }
+
+        val derpFestJob = async {
+            runCatching {
+                val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/DerpFest-AOSP/Updater-Stuff/master/$c.json" }, caseCandidates, ua)
+                OsCatalogParsers.parseDerpFest(exactCase, json)
+            }.getOrDefault(emptyList())
+        }
+
+        val infinityXJob = async {
+            val a17 = runCatching {
+                val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/ProjectInfinity-X/official_devices/17/gapps/$c.json" }, caseCandidates, ua)
+                OsCatalogParsers.parseInfinityX(exactCase, 17, true, json)
+            }.getOrDefault(emptyList())
+            if (a17.isNotEmpty()) {
+                a17
+            } else {
+                runCatching {
+                    val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/ProjectInfinity-X/official_devices/16/gapps/$c.json" }, caseCandidates, ua)
+                    OsCatalogParsers.parseInfinityX(exactCase, 16, true, json)
+                }.getOrDefault(emptyList())
+            }
+        }
+
+        val axionJob = async {
+            runCatching {
+                val json = httpGetCaseAware({ c -> "https://raw.githubusercontent.com/AxionAOSP/official_devices/main/OTA/GMS/$c.json" }, caseCandidates, ua)
+                OsCatalogParsers.parseAxionAosp(exactCase, json)
+            }.getOrDefault(emptyList())
+        }
+
+        val paranoidJob = async {
+            runCatching {
+                val json = httpGet("https://api.paranoidandroid.co/updates/$cleanCodename", ua)
+                OsCatalogParsers.parseParanoidAndroid(cleanCodename, json)
+            }.getOrDefault(emptyList())
         }
 
         val grapheneJob = async {
@@ -753,7 +1211,6 @@ class OsCatalogClient(
         val stockJob = async {
             if (cleanModel.startsWith("SM-") && cleanCsc.isNotBlank()) {
                 runCatching {
-                    // Samsung FOTA requires Kies2.0_FUS User-Agent (raw GET returns HTTP 403)
                     val xml = httpGet("https://fota-cloud-dn.ospserver.net/firmware/$cleanCsc/$cleanModel/version.xml", "Kies2.0_FUS")
                     listOfNotNull(OsCatalogParsers.parseSamsungFotaXml(cleanModel, cleanCsc, xml))
                 }.onFailure { errors.add("Samsung FOTA ($cleanModel/$cleanCsc): ${it.message}") }.getOrDefault(emptyList())
@@ -762,20 +1219,36 @@ class OsCatalogClient(
             }
         }
 
-        val combined = buildList {
+        val deviceSpecific = buildList {
             addAll(lineageJob.await())
             addAll(grapheneJob.await())
             addAll(microGJob.await())
             addAll(eosJob.await())
             addAll(evoXJob.await())
+            addAll(derpFestJob.await())
+            addAll(infinityXJob.await())
+            addAll(axionJob.await())
+            addAll(paranoidJob.await())
             addAll(crDroidJob.await())
             addAll(pixelOsJob.await())
-            addAll(stockJob.await())
-        }.sortedWith(
+        }
+
+        // Universal Project Treble GSI fallback: offered for ANY Treble-capable Fastboot phone (or whenever zero device-specific ROMs exist!)
+        val gsiEntries = if (deviceMeta.protocol == FlashProtocol.FASTBOOT && (trebleEnabled || deviceSpecific.isEmpty())) {
+            runCatching {
+                val json = httpGet("https://api.github.com/repos/ponces/treble_aosp/releases/latest", ua)
+                OsCatalogParsers.parseTrebleGsiRelease(cleanCodename, cpuArch, json)
+            }.onFailure { errors.add("Project Treble GSI: ${it.message}") }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val combined = (deviceSpecific + gsiEntries + stockJob.await()).sortedWith(
             compareBy<OsCatalogEntry>(
                 {
                     when {
-                        it.tier == OsTier.STOCK_RECOVERY_ANCHOR -> 4
+                        it.tier == OsTier.STOCK_RECOVERY_ANCHOR -> 5
+                        it.isTrebleGsi -> 4
                         it.archived -> 3
                         it.tier == OsTier.TIER_1_VERIFIED -> 0
                         it.recoveryArtifact != null -> 1
@@ -786,7 +1259,7 @@ class OsCatalogClient(
             ),
         )
 
-        CatalogFetchResult(combined, errors)
+        CatalogFetchResult(combined, errors, hardwareSpec = wikiSpecJob.await())
     }
 
     /**

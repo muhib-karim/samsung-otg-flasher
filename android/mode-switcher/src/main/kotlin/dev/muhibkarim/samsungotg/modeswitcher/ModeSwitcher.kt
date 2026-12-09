@@ -19,6 +19,24 @@ const val SONY_VID = 0x0FCE
 const val ASUS_VID = 0x0B05
 const val LENOVO_VID = 0x17EF
 const val OPPO_VID = 0x22D9
+const val VIVO_VID = 0x2D95
+const val HUAWEI_VID = 0x12D1
+const val LG_VID = 0x1004
+const val HTC_VID = 0x0BB4
+const val ZTE_VID = 0x19D2
+const val FOXCONN_NOKIA_VID = 0x0489
+const val HMD_NOKIA_VID = 0x2E04
+const val TCL_VID = 0x1BBB
+const val SHARP_VID = 0x04DD
+const val KYOCERA_VID = 0x0482
+const val MEIZU_VID = 0x2A45
+const val RAZER_VID = 0x1532
+const val NVIDIA_VID = 0x0955
+const val AMAZON_VID = 0x1949
+const val MEDIATEK_VID = 0x0E8D
+const val QUALCOMM_VID = 0x05C6
+const val UNISOC_VID = 0x1782
+const val INTEL_VID = 0x8087
 
 val SUPPORTED_ANDROID_VIDS = setOf(
     SAMSUNG_VID,
@@ -32,6 +50,24 @@ val SUPPORTED_ANDROID_VIDS = setOf(
     ASUS_VID,
     LENOVO_VID,
     OPPO_VID,
+    VIVO_VID,
+    HUAWEI_VID,
+    LG_VID,
+    HTC_VID,
+    ZTE_VID,
+    FOXCONN_NOKIA_VID,
+    HMD_NOKIA_VID,
+    TCL_VID,
+    SHARP_VID,
+    KYOCERA_VID,
+    MEIZU_VID,
+    RAZER_VID,
+    NVIDIA_VID,
+    AMAZON_VID,
+    MEDIATEK_VID,
+    QUALCOMM_VID,
+    UNISOC_VID,
+    INTEL_VID,
 )
 
 val SAMSUNG_DOWNLOAD_PIDS = setOf(0x685D, 0x68C3, 0x6601)

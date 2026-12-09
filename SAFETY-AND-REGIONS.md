@@ -103,20 +103,54 @@ Installing the wrong GApps package — or installing it *after* booting — caus
 ### ASUS Zenfone
 - **Official Unlock Discontinued:** ASUS permanently shut down its official Zenfone Bootloader Unlock Tool servers in 2023. Only previously unlocked ASUS Zenfone devices can currently install custom OSes.
 
+### OPPO & Realme
+- Require installing the official brand **Deep Testing** APK and waiting for server approval before Fastboot unlock is permitted.
+- Approval quotas and eligible models vary heavily by region (Global/India vs China ColorOS / Realme UI).
+
+### Vivo & iQOO
+- Retail Vivo and iQOO phones do **not** provide a public global bootloader unlock method (`fastboot flashing unlock` is disabled on retail bootloaders). Only pre-unlocked developer units can install custom OSes.
+
+### Huawei & Honor
+- Huawei and Honor permanently shut down their official bootloader unlock code portals. Modern HarmonyOS / MagicOS phones cannot be officially unlocked; only legacy pre-unlocked devices can flash custom OSes or Treble GSIs.
+
+### LG Electronics
+- LG permanently shut down its Developer Bootloader Unlock portal on **December 31, 2021**. Only pre-unlocked LG devices can flash custom OSes.
+
+### Lenovo / ZUK & Nokia / HMD Global
+- **Lenovo:** Varies by model/region — some unlock directly via Fastboot while China ZUI tablets/phones require an official Lenovo `sn.img` token.
+- **Nokia / HMD:** Most modern retail Nokia/HMD models lock the bootloader without a public unlock portal; select models (e.g. HMD Skyline / legacy Nokia 8) support direct Fastboot unlock.
+
+### ZTE / Nubia / RedMagic & Transsion (Tecno / Infinix / Itel)
+- **Nubia / RedMagic:** Select global gaming models unlock directly via Fastboot after enabling `OEM unlocking`; carrier ZTE variants are locked.
+- **Transsion (Tecno / Infinix / Itel):** MediaTek models that expose `OEM unlocking` unlock via `fastboot flashing unlock`. Many Infinix & Tecno devices have active **Project Infinity X** & **AxionAOSP** builds or support **Universal Project Treble AOSP GSI** via `fastbootd`! OTG OS Flasher hard-blocks critical MediaTek partitions (`preloader`, `lk`, `nvram`, `nvdata`, `proinfo`) automatically.
+
+### Universal Project Treble GSI (Thousands of Unlockable Android 9–16 Phones Worldwide)
+Even if a phone has **zero** device-specific custom ROMs (e.g. budget MediaTek/Unisoc/Qualcomm phones, tablets, Ulefone, Doogee, Blackview, Unihertz, TCL, Sharp, Infinix, Tecno, Realme, Lenovo, Nokia), **Project Treble (`ro.treble.enabled=true`)** allows installing **Official AOSP 16 GSI** (`ponces/treble_aosp`, GApps or Vanilla, SHA-256 verified):
+1. Verify unlocked bootloader and matching stock `vbmeta.img`.
+2. Disable AVB verity/verification on `vbmeta` (`AVB0` flags `0x03`, built into OTG OS Flasher's `FastbootClient.flashVbmetaDisabled`).
+3. Transition to userspace **`fastbootd`** (`fastboot reboot fastboot` — required for dynamic `super` partitions!).
+4. Flash extracted `.img` to logical `system` partition inside `fastbootd`.
+5. Wipe userdata (`fastboot erase userdata` / `fastboot -w`) before first boot.
+
 ---
 
-## 4. All 7 Live Official OS Catalogs Auto-Queried Per Model
+## 4. All 12 Live Official OS Ecosystems + Project Treble GSI Auto-Queried Per Model
 
-When you connect any phone (or browse a model), **OTG OS Flasher** queries **7 live upstream OS registries in parallel** using your device's exact codename:
+When you connect ANY phone (or search our live **38-OEM / 370+ device** directory), **OTG OS Flasher** fetches your live hardware spec from **`LineageOS/lineage_wiki`** AND queries **12 live upstream OS catalogs + Project Treble GSI in parallel**:
 
-1. **LineageOS (Official v2 API)** — `download.lineageos.org/api/v2/devices/{codename}/builds` (`OPTIONAL_MINDTHEGAPPS`, SHA-256 on both recovery + zip)
-2. **LineageOS for microG (Official)** — `download.lineage.microg.org/{codename}/` (`BUILT_IN_MICROG`, SHA-256 `.sha256sum` verified on both recovery + zip)
-3. **/e/OS (Official v2 API)** — `images.ecloud.global/api/v2/devices/{codename}/downloads` (`BUILT_IN_MICROG`, Android version descending sort)
-4. **Evolution X (Official OTA)** — `Evolution-X/OTA` (`bka` Android 16 / `vic` Android 15 — `INCLUDED_GAPPS`, Play Store + Pixel features built-in!)
-5. **crDroid (Official OTA)** — `crdroidandroid/android_vendor_crDroidOTA` (`16.0` / `15.0` — `OPTIONAL_MINDTHEGAPPS`)
-6. **PixelOS (Official Devices)** — `PixelOS-AOSP/official_devices` (`sixteen` / `fifteen` — `INCLUDED_GAPPS`, badges archived devices clearly)
-7. **GrapheneOS (Official Stable — Google Pixels Only)** — `releases.grapheneos.org/{codename}-stable` (`SANDBOXED_GPLAY`)
-8. **Samsung Official FUS/FOTA Anchor** — `fota-cloud-dn.ospserver.net` (return-to-stock firmware reference for Samsung devices)
+1. **LineageOS (Official v2 API — 38 OEMs, 370 devices)** — `OPTIONAL_MINDTHEGAPPS`, SHA-256 verified + automatic multi-partition Fastboot boot-stack (`boot` + `dtbo` + `vendor_kernel_boot` + `init_boot` + `vbmeta` → `vendor_boot`/`recovery`)!
+2. **LineageOS for microG (Official)** — `BUILT_IN_MICROG`, `.sha256sum` verified on recovery & zip.
+3. **/e/OS (Official v2 API — 298 devices)** — `BUILT_IN_MICROG`, Android version descending sort.
+4. **Evolution X (Official OTA)** — `INCLUDED_GAPPS` (Play Store + Pixel features built-in) + automatic multi-image `initial_installation_images`.
+5. **DerpFest (Official — 269+ devices)** — `INCLUDED_GAPPS`, SHA-256 verified across Nothing, Realme, Xiaomi, Pixel, OnePlus, Motorola, ASUS.
+6. **Project Infinity X (Official — Android 17 & 16)** — `INCLUDED_GAPPS` across Infinix, Tecno, Realme, Samsung A-series, Xiaomi, Pixel, Nothing.
+7. **AxionAOSP (Official — Android 16 GMS)** — `INCLUDED_GAPPS` across Tecno, Infinix, Realme, Nothing, Xiaomi, Pixel, OnePlus.
+8. **Paranoid Android (AOSPA Official)** — `INCLUDED_GAPPS` with `recovery_sha256`.
+9. **crDroid (Official OTA — Android 16 & 15)** — `OPTIONAL_MINDTHEGAPPS`.
+10. **PixelOS (Official Devices — Android 16/15/Archive)** — `INCLUDED_GAPPS`, badges archived devices clearly.
+11. **GrapheneOS (Official Stable — Google Pixels Only)** — `SANDBOXED_GPLAY` + official Web Installer handoff for bootloader re-locking.
+12. **Universal Project Treble AOSP GSI (`ponces/treble_aosp`)** — SHA-256 verified Android 16 GSI (GApps & Vanilla) for **thousands** of unlockable Treble Android phones worldwide without a dedicated ROM!
+13. **Samsung Official FUS/FOTA Anchor** — Return-to-stock firmware reference for Samsung devices.
 
 ### Live Example: All Available OSes Auto-Listed for Samsung Galaxy S10+ (`SM-G975F` / `beyond2lte`)
 

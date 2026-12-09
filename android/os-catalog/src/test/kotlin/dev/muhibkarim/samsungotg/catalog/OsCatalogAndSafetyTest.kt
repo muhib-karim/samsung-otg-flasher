@@ -373,5 +373,68 @@ class OsCatalogAndSafetyTest {
         )
         assertFalse(oneUi8Report.canFlashRecovery)
         assertTrue(oneUi8Report.blockingReasons.any { it.contains("One UI 8", ignoreCase = true) })
+
+        // LineageWiki hardware spec + multi-partition boot-stack extraction (Pixel 8 shiba)
+        val shibaWiki = """
+            name: Pixel 8
+            vendor: Google
+            models: [GKWS6, G9BQD]
+            install_method: fastboot_nexus
+            is_ab_device: true
+            recovery_partition_name: vendor_boot
+            before_install: {instructions: 'needs_specific_android_fw', ships_fw: true, version: '17'}
+            before_recovery_install: {instructions: 'boot_stack', partitions: [boot, dtbo, vendor_kernel_boot]}
+            download_boot: With the device powered off, hold <kbd>Volume Down</kbd> + <kbd>Power</kbd> and connect to PC.
+            recovery_boot: Hold <kbd>Volume Down</kbd> + <kbd>Power</kbd> then select *Recovery Mode*.
+        """.trimIndent()
+        val spec = OsCatalogParsers.parseLineageWikiYaml("shiba", shibaWiki)
+        assertNotNull(spec)
+        assertEquals(listOf("boot", "dtbo", "vendor_kernel_boot"), spec!!.bootStackPartitions)
+        assertEquals("vendor_boot", spec.recoveryPartitionName)
+        assertEquals("17", spec.requiredStockAndroidVersion)
+        assertFalse(spec.downloadBootCombo.contains("PC"), "Sanitized instructions must not refer to PC")
+
+        val shibaBuilds = """
+            [{"version":"24.0","date":"2026-12-06","files":[
+              {"filename":"boot.img","size":67108864,"sha256":"111","url":"https://ex/boot.img"},
+              {"filename":"dtbo.img","size":16777216,"sha256":"222","url":"https://ex/dtbo.img"},
+              {"filename":"vendor_kernel_boot.img","size":67108864,"sha256":"333","url":"https://ex/vkb.img"},
+              {"filename":"vendor_boot.img","size":67108864,"sha256":"444","url":"https://ex/vb.img"},
+              {"filename":"lineage-24.0-20261206-nightly-shiba-signed.zip","size":1496912274,"sha256":"555","url":"https://ex/shiba.zip"}
+            ]}]
+        """.trimIndent()
+        val shibaLin = OsCatalogParsers.parseLineageV2("shiba", shibaBuilds, spec).first()
+        assertEquals("vendor_boot", shibaLin.recoveryArtifact?.targetPartition)
+        assertEquals(listOf("boot", "dtbo", "vendor_kernel_boot"), shibaLin.additionalFlashArtifacts.map { it.targetPartition })
+
+        // Global 38-OEM index + DerpFest + Project Infinity X + AxionAOSP + Paranoid Android + Project Treble GSI
+        val oems = OsCatalogParsers.parseLineageOemsJson("""[{"name":"Nothing","devices":[{"model":"Spacewar","name":"Phone (1)"}]}]""")
+        assertEquals(1, oems.size)
+        assertEquals("Spacewar", oems[0].codename)
+
+        val derp = OsCatalogParsers.parseDerpFest("Spacewar", """{"response":[{"datetime":1762886914,"filename":"DerpFest-v16.0-20251111-Spacewar-Official.zip","id":"${"a".repeat(64)}","size":2236764962,"url":"https://sf/derp.zip","version":"v16.0"}]}""")
+        assertEquals(1, derp.size)
+        assertEquals(GappsPolicy.INCLUDED_GAPPS, derp[0].gappsPolicy)
+
+        val inf = OsCatalogParsers.parseInfinityX("X6833B", 17, true, """{"response":[{"filename":"Project_Infinity-X-4.2-X6833B-GAPPS.zip","download":"https://sf/inf.zip","timestamp":1795759309,"size":2529502389,"version":"4.2"}]}""")
+        assertEquals(1, inf.size)
+        assertEquals(17, inf[0].androidVersion)
+
+        val axion = OsCatalogParsers.parseAxionAosp("Pacman", """{"response":[{"datetime":1791642948,"filename":"axion-2.9-Pacman.zip","size":2443925311,"url":"https://cdn.axionos.org/Pacman/axion.zip","version":"2.9"}]}""")
+        assertEquals(1, axion.size)
+
+        val aospa = OsCatalogParsers.parseParanoidAndroid("marble", """{"updates":[{"date":"2024-09-03","filename":"aospa-uvite-beta-marble.zip","url":"https://builds.paranoidandroid.co/aospa.zip","recovery_sha256":"${"c".repeat(64)}"}]}""")
+        assertEquals(1, aospa.size)
+        assertEquals(14, aospa[0].androidVersion)
+
+        val gsis = OsCatalogParsers.parseTrebleGsiRelease("infinix_x6833b", "arm64", """{"tag_name":"v2025.06.25","assets":[{"name":"aosp-arm64-ab-gapps-16.0-20250625.img.xz","browser_download_url":"https://gh/gapps.img.xz","size":1530400108,"digest":"sha256:${"d".repeat(64)}"},{"name":"aosp-arm64-ab-vanilla-16.0-20250625.img.xz","browser_download_url":"https://gh/van.img.xz","size":882462536,"digest":"sha256:${"e".repeat(64)}"}]}""")
+        assertEquals(2, gsis.size)
+        assertTrue(gsis.all { it.isTrebleGsi })
+
+        // Global 25+ OEM unlock rules
+        assertEquals(UnlockMethodType.CARRIER_OR_VENDOR_LOCKED, DeviceRegistry.resolve("pd2241", "V2241", "vivo").unlockMethod)
+        assertEquals(UnlockMethodType.CARRIER_OR_VENDOR_LOCKED, DeviceRegistry.resolve("els", "ELS-NX9", "HUAWEI").unlockMethod)
+        assertEquals(UnlockMethodType.OEM_PORTAL_KEY, DeviceRegistry.resolve("RMX2061", "RMX2061", "realme").unlockMethod)
+        assertEquals(UnlockMethodType.FASTBOOT_DIRECT, DeviceRegistry.resolve("X6833B", "Infinix X6833B", "Infinix").unlockMethod)
     }
 }

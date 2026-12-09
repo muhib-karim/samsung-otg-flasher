@@ -303,21 +303,21 @@ object DeviceRegistry {
             listOf(
                 "Carrier Lock Check: Verizon (and locked AT&T) Pixels permanently grey out 'OEM unlocking' — even after SIM unlock.",
                 "GrapheneOS is exclusive to Google Pixels and is the ONLY custom OS that supports safely re-locking the bootloader.",
-                "A/B Slot Rule: On Pixel devices, after sideloading an OS zip, tap Advanced -> Reboot to Recovery BEFORE sideloading Google Apps.",
+                "Multi-Image & A/B Rule: Tensor Pixels (Pixel 6–9) flash boot + dtbo + vendor_kernel_boot + vendor_boot automatically; always tap Advanced -> Reboot to Recovery before sideloading Google Apps.",
             ),
         )
         "xiaomi", "redmi", "poco" -> Triple(
             UnlockMethodType.XIAOMI_WAIT_PERIOD,
-            "Xiaomi / Redmi / POCO require Mi Account binding + Xiaomi Community app unlock approval (7–30 day waiting period) before Fastboot unlock works.",
+            "Xiaomi / Redmi / POCO (HyperOS) require Mi Account binding + Xiaomi Community app unlock approval (strict 1 device/year quota + wait period) before unlocking.",
             listOf(
-                "China Mainland HyperOS models require a verified CN Xiaomi Community account (+86 number) and have a strict 1-device/year limit.",
+                "China Mainland HyperOS (CNXM) models face near-permanent blocks outside official CN community Level 5 verification (+86 phone).",
                 "CRITICAL BRICK WARNING: NEVER re-lock the bootloader on a China-hardware Xiaomi phone running a Global ROM (instant hard-brick!).",
                 "Check Xiaomi Anti-Rollback (ARB) before downgrading stock MIUI/HyperOS firmware.",
             ),
         )
-        "motorola" -> Triple(
+        "motorola", "motorola mobility" -> Triple(
             UnlockMethodType.OEM_PORTAL_KEY,
-            "Motorola requires requesting a free unlock key from the official Motorola Bootloader Unlock Portal using 'fastboot oem get_unlock_data'.",
+            "Motorola requires extracting your device string ('fastboot oem get_unlock_data' — built into this app!) and entering it on the official Motorola Unlock Portal to get your unlock key.",
             listOf(
                 "Carrier Lock Check: US Verizon, AT&T, and TracFone Motorola models are permanently ineligible for unlock keys.",
                 "Never re-lock the bootloader after installing a custom OS — re-locking requires stock signed firmware.",
@@ -325,10 +325,10 @@ object DeviceRegistry {
         )
         "sony" -> Triple(
             UnlockMethodType.OEM_PORTAL_KEY,
-            "Sony Xperia requires an official unlock key from Sony Developer World using your phone's IMEI ('fastboot oem unlock 0x<KEY>').",
+            "Sony Xperia requires an official unlock key from Sony Developer World using your phone's IMEI ('fastboot oem unlock 0x<KEY>' — built into this app!).",
             listOf(
                 "Japan Carrier Lock: DoCoMo (SO-*), au (SOG*), and SoftBank Xperia variants have 'Bootloader unlock allowed: No' and cannot be unlocked.",
-                "Unlocking an Xperia erases DRM keys and factory resets the phone.",
+                "Unlocking an Xperia erases DRM keys (may affect proprietary camera image tuning) and factory resets the phone.",
             ),
         )
         "oneplus" -> Triple(
@@ -339,6 +339,28 @@ object DeviceRegistry {
                 "A/B Slot Rule: Always tap Advanced -> Reboot to Recovery between sideloading OS and Google Apps.",
             ),
         )
+        "oppo", "realme" -> Triple(
+            UnlockMethodType.OEM_PORTAL_KEY,
+            "OPPO & Realme require installing the official brand 'Deep Testing' APK and waiting for server approval before Fastboot unlock is allowed.",
+            listOf(
+                "Regional Availability: Deep Testing approval quotas and supported models vary heavily by region (India/Global vs China ColorOS/Realme UI).",
+                "Never re-lock the bootloader while running a custom OS or GSI.",
+            ),
+        )
+        "vivo", "iqoo" -> Triple(
+            UnlockMethodType.CARRIER_OR_VENDOR_LOCKED,
+            "Vivo and iQOO do not provide a public global bootloader unlock method for retail phones. Only pre-unlocked developer units can install custom OSes.",
+            listOf(
+                "Standard 'fastboot flashing unlock' is disabled on retail Vivo/iQOO bootloaders.",
+            ),
+        )
+        "huawei", "honor" -> Triple(
+            UnlockMethodType.CARRIER_OR_VENDOR_LOCKED,
+            "Huawei and Honor permanently shut down their official bootloader unlock code portals. Modern HarmonyOS / MagicOS phones cannot be officially unlocked.",
+            listOf(
+                "Only legacy pre-unlocked Huawei/Honor models can flash custom OSes or Project Treble GSIs.",
+            ),
+        )
         "fairphone" -> Triple(
             UnlockMethodType.OEM_PORTAL_KEY,
             "Fairphone 3/4/5 require entering your IMEI + serial number at fairphone.com/bootloader-unlocking-code to unlock the 'OEM unlocking' toggle first, then direct Fastboot unlock.",
@@ -346,26 +368,73 @@ object DeviceRegistry {
                 "Never re-lock the bootloader on LineageOS or unsigned builds — only Stock Fairphone OS or verified signed builds support re-locking.",
             ),
         )
-        "nothing" -> Triple(
+        "nothing", "cmf" -> Triple(
             UnlockMethodType.FASTBOOT_DIRECT,
-            "Nothing Phones unlock directly via Fastboot after enabling 'OEM unlocking' in Developer options.",
+            "Nothing & CMF phones unlock directly via Fastboot after enabling 'OEM unlocking' in Developer options — no portals or wait periods.",
             listOf(
                 "A/B Slot Rule: Tap Advanced -> Reboot to Recovery after OS sideload before flashing Google Apps.",
             ),
         )
         "asus" -> Triple(
             UnlockMethodType.CARRIER_OR_VENDOR_LOCKED,
-            "ASUS discontinued its official Zenfone Bootloader Unlock Tool servers in 2023. Only previously unlocked ASUS phones can flash custom OSes.",
+            "ASUS discontinued its official Zenfone / ROG Phone Bootloader Unlock Tool servers in 2023. Only previously unlocked ASUS phones can flash custom OSes.",
             listOf(
-                "If your ASUS Zenfone bootloader is still locked, official unlocking is currently unavailable from ASUS.",
+                "If your ASUS bootloader is still locked, official unlocking is currently unavailable from ASUS.",
             ),
+        )
+        "lg", "lge" -> Triple(
+            UnlockMethodType.CARRIER_OR_VENDOR_LOCKED,
+            "LG permanently shut down its Developer Bootloader Unlock site on December 31, 2021. Only pre-unlocked LG devices can install custom OSes.",
+            listOf(
+                "If already unlocked, standard Fastboot / Custom Recovery flashing works normally.",
+            ),
+        )
+        "lenovo", "zuk" -> Triple(
+            UnlockMethodType.OEM_PORTAL_KEY,
+            "Lenovo phones & tablets vary by model: some unlock directly via Fastboot while China ZUI models require an official Lenovo sn.img unlock token.",
+            listOf(
+                "Verify exact region (Global vs China ZUI) before flashing stock or custom images.",
+            ),
+        )
+        "nokia", "hmd", "hmd global" -> Triple(
+            UnlockMethodType.CARRIER_OR_VENDOR_LOCKED,
+            "Most modern Nokia / HMD phones ship with locked bootloaders without an official public unlock portal (only select models like HMD Skyline / legacy Nokia 8 allow direct unlock).",
+            listOf(
+                "If 'OEM unlocking' is active and your model supports Fastboot unlock, standard Fastboot + Treble GSI applies.",
+            ),
+        )
+        "zte", "nubia", "redmagic" -> Triple(
+            UnlockMethodType.FASTBOOT_DIRECT,
+            "Select global Nubia / RedMagic models unlock via Fastboot after enabling 'OEM unlocking'; carrier ZTE variants are typically locked.",
+            listOf(
+                "Verify exact Global vs China hardware region before flashing boot-stack partitions.",
+            ),
+        )
+        "tecno", "infinix", "itel", "transsion" -> Triple(
+            UnlockMethodType.FASTBOOT_DIRECT,
+            "Transsion (Tecno / Infinix / Itel) models with 'OEM unlocking' enabled unlock via Fastboot ('fastboot flashing unlock'); some newer HiOS/XOS builds restrict unlocking.",
+            listOf(
+                "Many Infinix & Tecno devices run MediaTek chipsets and support Project Infinity X, AxionAOSP, or universal Project Treble GSIs via fastbootd + vbmeta --disable-verity!",
+                "NEVER flash critical MediaTek partitions (preloader, lk, nvram, proinfo) — OTG OS Flasher hard-blocks them automatically.",
+            ),
+        )
+        "htc" -> Triple(
+            UnlockMethodType.OEM_PORTAL_KEY,
+            "HTC devices historically require an Unlock_code.bin token from HTCdev.",
+            listOf("Ensure bootloader is S-OFF or HTCdev-unlocked before flashing custom recovery."),
+        )
+        "shift", "teracube", "essential", "razer", "nvidia", "fxtec", "f(x)tec", "osom" -> Triple(
+            UnlockMethodType.FASTBOOT_DIRECT,
+            "Enthusiast-friendly Fastboot Android device — enable 'OEM unlocking' and unlock directly via Fastboot.",
+            listOf("Always verify A/B slot reboot between OS and Google Apps."),
         )
         else -> Triple(
             UnlockMethodType.FASTBOOT_DIRECT,
-            "Standard Android Fastboot device — enable 'OEM unlocking' in Developer options before unlocking.",
+            "Universal Android Fastboot device — enable 'OEM unlocking' in Developer options before unlocking. If no device-specific ROM exists, Project Treble GSI supports most unlockable Android 9–16 phones!",
             listOf(
                 "Check your manufacturer's regional unlock rules (some carrier models permanently lock the bootloader).",
-                "Never re-lock the bootloader while running an unsigned custom OS.",
+                "For MediaTek/Unisoc/Qualcomm Treble devices without a dedicated ROM, use Project Treble GSI via fastbootd + vbmeta verification disabled.",
+                "Never re-lock the bootloader while running an unsigned custom OS or GSI.",
             ),
         )
     }

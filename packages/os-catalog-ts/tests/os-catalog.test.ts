@@ -1,9 +1,16 @@
 import { describe, it, expect } from "vitest";
 import {
   parseLineageV2,
+  parseLineageWikiYaml,
+  parseLineageOemsJson,
   parseLineageMicroG,
   parseEosV2,
   parseEvolutionX,
+  parseDerpFest,
+  parseInfinityX,
+  parseAxionAosp,
+  parseParanoidAndroid,
+  parseTrebleGsiRelease,
   parseCrDroidOta,
   parsePixelOs,
   parseGrapheneOsChannel,
@@ -235,5 +242,61 @@ describe("Live internet OS catalog parsers & 9-gate safety engine", () => {
     });
     expect(oneUi8.canFlashRecovery).toBe(false);
     expect(oneUi8.blockingReasons.some((r) => r.includes("One UI 8"))).toBe(true);
+
+    // LineageWiki multi-partition boot-stack extraction & global 12-OS + Project Treble GSI parsers
+    const shibaSpec = parseLineageWikiYaml(
+      "shiba",
+      [
+        "name: Pixel 8",
+        "vendor: Google",
+        "install_method: fastboot_nexus",
+        "is_ab_device: true",
+        "recovery_partition_name: vendor_boot",
+        "before_install: {instructions: 'needs_specific_android_fw', version: '17'}",
+        "before_recovery_install: {instructions: 'boot_stack', partitions: [boot, dtbo, vendor_kernel_boot]}",
+        "download_boot: Hold <kbd>Volume Down</kbd> + <kbd>Power</kbd> and connect to PC.",
+      ].join("\n"),
+    );
+    expect(shibaSpec?.bootStackPartitions).toEqual(["boot", "dtbo", "vendor_kernel_boot"]);
+    expect(shibaSpec?.downloadBootCombo.includes("PC")).toBe(false);
+
+    const shibaLin = parseLineageV2(
+      "shiba",
+      JSON.stringify([{
+        version: "24.0",
+        date: "2026-12-06",
+        files: [
+          { filename: "boot.img", size: 67108864, sha256: "1", url: "https://ex/boot.img" },
+          { filename: "dtbo.img", size: 16777216, sha256: "2", url: "https://ex/dtbo.img" },
+          { filename: "vendor_kernel_boot.img", size: 67108864, sha256: "3", url: "https://ex/vkb.img" },
+          { filename: "vendor_boot.img", size: 67108864, sha256: "4", url: "https://ex/vb.img" },
+          { filename: "lineage-24.0-shiba.zip", size: 1496912274, sha256: "5", url: "https://ex/shiba.zip" },
+        ],
+      }]),
+      shibaSpec,
+    )[0]!;
+    expect(shibaLin.additionalFlashArtifacts?.map((a) => a.targetPartition)).toEqual(["boot", "dtbo", "vendor_kernel_boot"]);
+
+    expect(parseLineageOemsJson(JSON.stringify([{ name: "Nothing", devices: [{ model: "Spacewar", name: "Phone (1)" }] }]))).toHaveLength(1);
+    expect(parseDerpFest("Spacewar", JSON.stringify({ response: [{ filename: "DerpFest-v16.0-Spacewar.zip", url: "https://sf/d.zip", id: "a".repeat(64), version: "v16.0" }] }))[0]?.gappsPolicy).toBe("INCLUDED_GAPPS");
+    expect(parseInfinityX("X6833B", 17, true, JSON.stringify({ response: [{ filename: "Inf-4.2-X6833B.zip", download: "https://sf/i.zip", version: "4.2" }] }))[0]?.androidVersion).toBe(17);
+    expect(parseAxionAosp("Pacman", JSON.stringify({ response: [{ filename: "axion-2.9-Pacman.zip", url: "https://cdn/a.zip", version: "2.9" }] }))).toHaveLength(1);
+    expect(parseParanoidAndroid("marble", JSON.stringify({ updates: [{ filename: "aospa-uvite-marble.zip", url: "https://pa/a.zip", date: "2024-09-03" }] }))[0]?.androidVersion).toBe(14);
+    expect(
+      parseTrebleGsiRelease(
+        "x6833b",
+        "arm64",
+        JSON.stringify({
+          tag_name: "v2025.06.25",
+          assets: [
+            { name: "aosp-arm64-ab-gapps-16.0-20250625.img.xz", browser_download_url: "https://gh/g.img.xz", size: 1530400108, digest: `sha256:${"d".repeat(64)}` },
+            { name: "aosp-arm64-ab-vanilla-16.0-20250625.img.xz", browser_download_url: "https://gh/v.img.xz", size: 882462536, digest: `sha256:${"e".repeat(64)}` },
+          ],
+        }),
+      ),
+    ).toHaveLength(2);
+    expect(resolveDeviceMeta("pd2241", "V2241", "vivo").unlockMethod).toBe("CARRIER_OR_VENDOR_LOCKED");
+    expect(resolveDeviceMeta("RMX2061", "RMX2061", "realme").unlockMethod).toBe("OEM_PORTAL_KEY");
+    expect(resolveDeviceMeta("X6833B", "Infinix X6833B", "Infinix").unlockMethod).toBe("FASTBOOT_DIRECT");
   });
 });

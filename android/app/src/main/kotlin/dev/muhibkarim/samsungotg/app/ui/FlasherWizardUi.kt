@@ -73,6 +73,8 @@ internal fun UniversalFlasherScreen(
     onOpenUsbSettings: () -> Unit,
     onInstallAppUpdate: () -> Unit,
     onPrepareUnlock: () -> Unit,
+    onGetMotoUnlockData: () -> Unit,
+    onUnlockWithKey: (String, Boolean) -> Unit,
     onPreDownloadOs: () -> Unit,
     onTriggerRecoveryReboot: () -> Unit,
     onCloseOdinForManualRecovery: () -> Unit,
@@ -247,7 +249,7 @@ internal fun UniversalFlasherScreen(
                     )
                     Surface(color = FlasherPalette.GreenBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.GreenBorder)) {
                         Text(
-                            "Verified Live on Hardware: Samsung Galaxy S10+ (SM-G975F / beyond2lte) — Stock Android 12 -> LineageOS 23.2 (Android 16) via Galaxy S23 Ultra OTG. Auto-lists 7 live OS ecosystems (LineageOS, LineageOS for microG, /e/OS, Evolution X, crDroid, PixelOS, GrapheneOS) across 75+ mapped Samsung & Fastboot models + 200+ Android devices.",
+                            "Verified Live on Hardware: Samsung Galaxy S10+ (SM-G975F / beyond2lte) — Stock Android 12 -> LineageOS 23.2 (Android 16) via Galaxy S23 Ultra OTG. Supports 370+ LineageOS / 38-OEM devices + 298 /e/OS models across 12 live OS ecosystems + Universal Project Treble GSI for thousands of unlockable Android phones worldwide!",
                             fontSize = 11.sp,
                             color = FlasherPalette.GreenTitle,
                             modifier = Modifier.padding(8.dp),
@@ -440,11 +442,44 @@ internal fun UniversalFlasherScreen(
                                     }
                                     Text("${d.model} (${meta.canonicalCodename}) · $protoTag", fontSize = 12.sp, color = subFg)
                                     Text(
-                                        "Android ${d.androidRelease.ifBlank { "?" }} · Battery ${d.batteryPercent?.let { "$it%" } ?: "?"} · Bootloader: $lockLabel",
+                                        "Android ${d.androidRelease.ifBlank { "?" }} · Battery ${d.batteryPercent?.let { "$it%" } ?: "?"} · Bootloader: $lockLabel" +
+                                            (if (d.trebleEnabled) " · Treble OK" else ""),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = subFg,
                                     )
+                                }
+                            }
+
+                            state.hardwareSpec?.let { spec ->
+                                Surface(
+                                    color = FlasherPalette.BlueBg,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, FlasherPalette.BlueBorder),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            "✓ Live Official Hardware Spec (${spec.vendor} ${spec.name})",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            color = FlasherPalette.BlueTitle,
+                                        )
+                                        val stackDesc = if (spec.bootStackPartitions.isNotEmpty()) {
+                                            "Auto boot-stack: ${spec.bootStackPartitions.joinToString(" + ")} -> ${spec.recoveryPartitionName}"
+                                        } else {
+                                            "Recovery partition: ${spec.recoveryPartitionName}"
+                                        }
+                                        Text(
+                                            "$stackDesc · ${if (spec.isAbDevice) "A/B Seamless Slots" else "Single-Slot"}" +
+                                                (spec.requiredStockAndroidVersion?.let { " · Stock Android $it Baseline" } ?: ""),
+                                            fontSize = 11.sp,
+                                            color = FlasherPalette.BlueText,
+                                        )
+                                        if (spec.recoveryBootCombo.isNotBlank()) {
+                                            Text("Recovery combo: ${spec.recoveryBootCombo}", fontSize = 10.sp, color = FlasherPalette.BlueText)
+                                        }
+                                    }
                                 }
                             }
 
@@ -661,13 +696,49 @@ internal fun UniversalFlasherScreen(
                                 }
                                 if (meta.unlockMethod == UnlockMethodType.XIAOMI_WAIT_PERIOD || meta.unlockMethod == UnlockMethodType.OEM_PORTAL_KEY) {
                                     Surface(color = Color.White, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.AmberBorder), modifier = Modifier.fillMaxWidth()) {
-                                        Text(
-                                            "Manufacturer Prerequisite (${meta.vendor}): ${meta.vendorUnlockNote}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = FlasherPalette.AmberTitle,
-                                            modifier = Modifier.padding(10.dp),
-                                        )
+                                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                "Manufacturer Prerequisite (${meta.vendor}): ${meta.vendorUnlockNote}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = FlasherPalette.AmberTitle,
+                                            )
+                                            val isMoto = meta.vendor.equals("Motorola", ignoreCase = true)
+                                            val isSony = meta.vendor.equals("Sony", ignoreCase = true)
+                                            if ((isMoto || isSony) && state.modeLabel == "FASTBOOT") {
+                                                var oemKeyText by remember { mutableStateOf("") }
+                                                if (isMoto) {
+                                                    OutlinedButton(
+                                                        onClick = onGetMotoUnlockData,
+                                                        enabled = !state.busy,
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                    ) {
+                                                        Text("1. Read Motorola Unlock Data (fastboot oem get_unlock_data)", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    state.oemUnlockDataOutput?.let { out ->
+                                                        Surface(color = Color(0xFF0D1520), shape = RoundedCornerShape(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                                            Text(out, color = Color(0xFF93C5FD), fontFamily = FontFamily.Monospace, fontSize = 10.sp, modifier = Modifier.padding(8.dp))
+                                                        }
+                                                    }
+                                                }
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    OutlinedTextField(
+                                                        value = oemKeyText,
+                                                        onValueChange = { oemKeyText = it },
+                                                        placeholder = { Text(if (isSony) "Sony IMEI unlock key" else "Motorola 20-char unlock key", fontSize = 12.sp) },
+                                                        singleLine = true,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    Button(
+                                                        onClick = { onUnlockWithKey(oemKeyText, isSony) },
+                                                        enabled = !state.busy && oemKeyText.isNotBlank(),
+                                                        colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.AmberBorder),
+                                                    ) {
+                                                        Text("Unlock", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 Text(
@@ -723,34 +794,58 @@ internal fun UniversalFlasherScreen(
                         )
                         if (state.catalogLoading) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Text("Searching 7 official OS catalogs (LineageOS, microG, /e/OS, Evolution X, crDroid, PixelOS, GrapheneOS)...", fontSize = 13.sp, color = FlasherPalette.InkBody)
+                            Text("Searching 12 global OS catalogs (LineageOS, microG, /e/OS, Evolution X, DerpFest, Infinity X, AxionAOSP, Paranoid Android, crDroid, PixelOS, GrapheneOS & Project Treble GSI)...", fontSize = 13.sp, color = FlasherPalette.InkBody)
                         } else if (installableEntries.isEmpty()) {
                             Text(
                                 if (state.inspectedDevice != null) {
-                                    "No official LineageOS / microG / /e/OS / Evolution X / crDroid / PixelOS / GrapheneOS builds found online for '${deviceMeta?.canonicalCodename ?: state.inspectedDevice.codename}'."
-                                } else if (state.modeLabel == "DOWNLOAD_MODE") {
-                                    "Enter your Samsung model (e.g. SM-G975F, S10+, beyond2lte, or a52sxq) to load all compatible OS builds:"
+                                    "No device-specific builds found online for '${deviceMeta?.canonicalCodename ?: state.inspectedDevice.codename}'. Search another model below or check Project Treble GSI eligibility."
                                 } else {
-                                    "Connect any supported Android or Samsung phone in Step 1 to automatically list every compatible OS available for that exact model."
+                                    "Connect ANY Android or Samsung phone in Step 1 — or search any of ${if (state.globalDeviceIndex.isNotEmpty()) "${state.globalDeviceIndex.size}+" else "370+"} global models (Pixel, Samsung, Xiaomi, Nothing, OnePlus, Realme, Motorola, Sony, Infinix, Tecno, Fairphone) to preview all compatible OSes:"
                                 },
                                 fontSize = 13.sp,
                                 color = FlasherPalette.InkMuted,
                             )
-                            if (state.modeLabel == "DOWNLOAD_MODE" && state.inspectedDevice == null) {
-                                var manualModelText by remember { mutableStateOf("") }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        value = manualModelText,
-                                        onValueChange = { manualModelText = it },
-                                        placeholder = { Text("SM-G975F or S10+", fontSize = 13.sp) },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Button(
-                                        onClick = { onManualDeviceLookup(manualModelText) },
-                                        enabled = !state.busy && manualModelText.isNotBlank(),
-                                    ) {
-                                        Text("Load", fontWeight = FontWeight.Bold)
+                            var manualModelText by remember { mutableStateOf("") }
+                            val suggestions = remember(manualModelText, state.globalDeviceIndex) {
+                                val q = manualModelText.trim().lowercase()
+                                if (q.length < 2) emptyList()
+                                else state.globalDeviceIndex
+                                    .filter { "${it.vendor} ${it.name} ${it.codename}".lowercase().contains(q) }
+                                    .take(6)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = manualModelText,
+                                    onValueChange = { manualModelText = it },
+                                    placeholder = { Text("Pixel 8, Nothing, S10+, Redmi, Realme...", fontSize = 12.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Button(
+                                    onClick = { onManualDeviceLookup(manualModelText) },
+                                    enabled = !state.busy && manualModelText.isNotBlank(),
+                                ) {
+                                    Text("Browse", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (suggestions.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    suggestions.forEach { s ->
+                                        Surface(
+                                            onClick = {
+                                                manualModelText = "${s.vendor} ${s.name}"
+                                                onManualDeviceLookup(s.codename)
+                                            },
+                                            color = FlasherPalette.SlateBg,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, FlasherPalette.SlateBorder),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("${s.vendor} ${s.name}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.InkDark)
+                                                Text(s.codename, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = FlasherPalette.BlueBorder)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -803,7 +898,13 @@ internal fun UniversalFlasherScreen(
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                                 )
                                             }
-                                            if (entry.recoveryArtifact == null && entry.provider != "GrapheneOS") {
+                                            if (entry.isTrebleGsi) {
+                                                Surface(color = FlasherPalette.AmberBg, shape = RoundedCornerShape(999.dp)) {
+                                                    Text("Universal Treble GSI", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.AmberTitle, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                                                }
+                                            } else if (entry.additionalFlashArtifacts.isNotEmpty()) {
+                                                Text("Auto ${entry.additionalFlashArtifacts.size + 1}-Part Boot Stack", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.BlueBorder)
+                                            } else if (entry.recoveryArtifact == null && entry.provider != "GrapheneOS") {
                                                 Text("Needs Custom Recovery", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.AmberTitle)
                                             }
                                         }

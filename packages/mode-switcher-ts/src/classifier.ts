@@ -9,6 +9,24 @@ export const SONY_VID = 0x0fce;
 export const ASUS_VID = 0x0b05;
 export const LENOVO_VID = 0x17ef;
 export const OPPO_VID = 0x22d9;
+export const VIVO_VID = 0x2d95;
+export const HUAWEI_VID = 0x12d1;
+export const LG_VID = 0x1004;
+export const HTC_VID = 0x0bb4;
+export const ZTE_VID = 0x19d2;
+export const FOXCONN_NOKIA_VID = 0x0489;
+export const HMD_NOKIA_VID = 0x2e04;
+export const TCL_VID = 0x1bbb;
+export const SHARP_VID = 0x04dd;
+export const KYOCERA_VID = 0x0482;
+export const MEIZU_VID = 0x2a45;
+export const RAZER_VID = 0x1532;
+export const NVIDIA_VID = 0x0955;
+export const AMAZON_VID = 0x1949;
+export const MEDIATEK_VID = 0x0e8d;
+export const QUALCOMM_VID = 0x05c6;
+export const UNISOC_VID = 0x1782;
+export const INTEL_VID = 0x8087;
 
 export const SUPPORTED_ANDROID_VIDS: readonly number[] = [
   SAMSUNG_VID,
@@ -22,6 +40,24 @@ export const SUPPORTED_ANDROID_VIDS: readonly number[] = [
   ASUS_VID,
   LENOVO_VID,
   OPPO_VID,
+  VIVO_VID,
+  HUAWEI_VID,
+  LG_VID,
+  HTC_VID,
+  ZTE_VID,
+  FOXCONN_NOKIA_VID,
+  HMD_NOKIA_VID,
+  TCL_VID,
+  SHARP_VID,
+  KYOCERA_VID,
+  MEIZU_VID,
+  RAZER_VID,
+  NVIDIA_VID,
+  AMAZON_VID,
+  MEDIATEK_VID,
+  QUALCOMM_VID,
+  UNISOC_VID,
+  INTEL_VID,
 ];
 
 export const SAMSUNG_DOWNLOAD_MODE_PIDS = new Set([0x685d, 0x68c3, 0x6601]);

@@ -20,6 +20,7 @@ import {
 
 export interface InspectedDeviceProfile {
   codename: string;
+  rawCodename?: string;
   model: string;
   manufacturer?: string;
   brand?: string;
@@ -35,6 +36,10 @@ export interface InspectedDeviceProfile {
   isCustomOs: boolean;
   isAbDevice?: boolean;
   cpuArch?: "arm64" | "arm";
+  trebleEnabled?: boolean;
+  vndkVersion?: string;
+  dynamicPartitions?: boolean;
+  boardPlatform?: string;
   inspectedViaAdb?: boolean;
   deviceBanner: string;
 }
@@ -105,8 +110,10 @@ export function parseDeviceInspectionOutput(raw: string, deviceBanner: string): 
     const n = Number.parseInt(v, 10);
     return Number.isFinite(n) ? n : null;
   };
+  const rawDeviceProp = (kv["DEVICE"] || "").trim();
   return {
-    codename: canonicalizeSamsungCodename(kv["DEVICE"] || "", model),
+    codename: canonicalizeSamsungCodename(rawDeviceProp, model),
+    rawCodename: rawDeviceProp,
     model,
     manufacturer: kv["MANUFACTURER"] || "",
     brand: kv["BRAND"] || "",
@@ -119,9 +126,15 @@ export function parseDeviceInspectionOutput(raw: string, deviceBanner: string): 
     batteryPercent: parseIntOrNull(kv["BATTERY"]),
     detectedAccountsCount: parseIntOrNull(kv["ACCOUNTS"]) ?? 0,
     hasDeviceOwner: (parseIntOrNull(kv["DEVOWNER"]) ?? 0) > 0,
-    isCustomOs: Boolean(kv["LINEAGE"] || kv["CRD"] || kv["EOS"]),
+    isCustomOs: Boolean(
+      kv["LINEAGE"] || kv["CRD"] || kv["EOS"] || kv["EVOX"] || kv["DERP"] || kv["INF"] || kv["AXION"] || kv["AOSPA"],
+    ),
     isAbDevice: kv["AB_UPDATE"]?.toLowerCase() === "true",
     cpuArch: (kv["CPU_ABI"] || "").toLowerCase().startsWith("armeabi") ? "arm" : "arm64",
+    trebleEnabled: kv["TREBLE"]?.toLowerCase() === "true",
+    vndkVersion: kv["VNDK"] || "",
+    dynamicPartitions: kv["DYNAMIC_PARTS"]?.toLowerCase() === "true",
+    boardPlatform: kv["BOARD_PLATFORM"] || "",
     inspectedViaAdb: true,
     deviceBanner,
   };
@@ -371,9 +384,18 @@ export class AdbDeviceInspectorClient {
       "echo WARRANTY_BIT=$(getprop ro.boot.warranty_bit)",
       "echo AB_UPDATE=$(getprop ro.build.ab_update)",
       "echo CPU_ABI=$(getprop ro.product.cpu.abi)",
+      "echo TREBLE=$(getprop ro.treble.enabled)",
+      "echo VNDK=$(getprop ro.vndk.version)",
+      "echo DYNAMIC_PARTS=$(getprop ro.boot.dynamic_partitions)",
+      "echo BOARD_PLATFORM=$(getprop ro.board.platform)",
       "echo LINEAGE=$(getprop ro.lineage.version)",
       "echo CRD=$(getprop ro.crdroid.version)",
       "echo EOS=$(getprop ro.e.version)",
+      "echo EVOX=$(getprop ro.evolution.version)",
+      "echo DERP=$(getprop ro.derpfest.version)",
+      "echo INF=$(getprop ro.infinity.version)",
+      "echo AXION=$(getprop ro.axion.version)",
+      "echo AOSPA=$(getprop ro.aospa.version)",
       "echo BATTERY=$(dumpsys battery 2>/dev/null | grep -m1 'level:' | tr -dc '0-9')",
       "echo ACCOUNTS=$(dumpsys account 2>/dev/null | grep -Ec 'Account \\{.*type=(com\\.google|com\\.osp\\.app\\.signin)\\}' || echo 0)",
       "echo DEVOWNER=$(dumpsys device_policy 2>/dev/null | grep -c 'Device Owner:' || echo 0)",

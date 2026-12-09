@@ -44,15 +44,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.5.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.6.0"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
           gh release create "$TAG" \
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
-            --title "OTG OS Flasher ${TAG} — Universal Multi-OS Auto-Catalog & Regional Safety Engine" \
-            --notes "Major release (${TAG}, permanent-key in-place update!): auto-discovers ALL 7 live official OS catalogs per model in parallel (LineageOS, LineageOS for microG, /e/OS, Evolution X with Play Store built-in, crDroid 15/16, PixelOS, and GrapheneOS for Pixels) with color-coded Google Apps / MicroG / Sandboxed GPlay policies; adds comprehensive regional & vendor safety guards (Samsung US/CA/Japan carrier locks, HK Snapdragon '0' chipset warning, Samsung One UI 8 stock bootloader lockdown detection, Xiaomi Mi Community wait & China hard-brick warning, Motorola/Sony/Fairphone unlock portals, ASUS shutdown notice, and universal Never-Relock custom ROM guard) plus full WebUSB parity and SAFETY-AND-REGIONS.md." \
+            --title "OTG OS Flasher ${TAG} — Universal Earth-Wide Android Support (38 OEMs · 12 OS Ecosystems · Multi-Partition Fastboot · Treble GSI)" \
+            --notes "Major global expansion (${TAG}, permanent-key in-place update!): expands USB detection to 29 global Android OEM & chipset VIDs (including Vivo/iQOO, Huawei/Honor, LG, HTC, ZTE/Nubia/RedMagic, Nokia/HMD, TCL, Sharp, MediaTek Tecno/Infinix/Itel, Qualcomm, Unisoc); adds live LineageWiki YAML hardware spec fetching with automatic multi-partition Fastboot boot-stack flashing (boot + dtbo + vendor_kernel_boot + init_boot + vbmeta -> vendor_boot/recovery); adds built-in Motorola oem get_unlock_data & Sony/Motorola oem unlock key tools; adds live searchable 38-OEM / 370-device global directory; expands live parallel OS catalog to 12 ecosystems (LineageOS, microG, /e/OS, Evolution X, DerpFest, Project Infinity X, AxionAOSP, Paranoid Android, crDroid, PixelOS, GrapheneOS) + Universal Project Treble AOSP GSI fallback for thousands of unlockable Android phones worldwide!" \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

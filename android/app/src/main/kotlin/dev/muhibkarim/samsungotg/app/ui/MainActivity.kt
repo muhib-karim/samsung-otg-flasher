@@ -97,11 +97,15 @@ data class UiState(
     val checkingUpdate: Boolean = false,
     val updateStatusMessage: String? = null,
     val inspectedDevice: InspectedDeviceProfile? = null,
+    val hardwareSpec: DeviceHardwareSpec? = null,
+    val globalDeviceIndex: List<GlobalDeviceIndexEntry> = emptyList(),
+    val oemUnlockDataOutput: String? = null,
     val catalogLoading: Boolean = false,
     val catalogEntries: List<OsCatalogEntry> = emptyList(),
     val selectedOsId: String? = null,
     val recoveryFilePath: String? = null,
     val recoverySha256: String? = null,
+    val extraFlashPaths: Map<String, String> = emptyMap(),
     val otaZipFilePath: String? = null,
     val otaZipSha256: String? = null,
     val includeGapps: Boolean = false,
@@ -400,6 +404,8 @@ class MainActivity : ComponentActivity() {
                     onOpenUsbSettings = { ShizukuUsbController.openUsbSettings(this) },
                     onInstallAppUpdate = { uiState.value.availableUpdate?.let { downloadAndInstallAppUpdate(it) } },
                     onPrepareUnlock = { prepareBootloaderUnlock() },
+                    onGetMotoUnlockData = { runFastbootGetUnlockData() },
+                    onUnlockWithKey = { key, isSony -> runFastbootUnlockWithKey(key, isSony) },
                     onPreDownloadOs = { preDownloadSelectedOsOnHost() },
                     onTriggerRecoveryReboot = { triggerPendingRecoveryReboot(manualReset = false) },
                     onCloseOdinForManualRecovery = { triggerPendingRecoveryReboot(manualReset = true) },
@@ -428,6 +434,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         checkForAppUpdateSilently(force = true)
+        lifecycleScope.launch {
+            val idx = catalogClient.fetchGlobalDeviceDirectory()
+            if (idx.isNotEmpty()) {
+                uiState.update { it.copy(globalDeviceIndex = idx) }
+                appendLog("Loaded global device directory: ${idx.size} devices across ${idx.map { it.vendor }.distinct().size} OEMs.")
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1486,6 +1499,34 @@ class MainActivity : ComponentActivity() {
                         refreshStorageOverview()
                     }
                 }
+                if (os.additionalFlashArtifacts.isNotEmpty()) {
+                    val paths = uiState.value.extraFlashPaths.toMutableMap()
+                    for (extra in os.additionalFlashArtifacts) {
+                        if (paths.containsKey(extra.targetPartition)) continue
+                        val eta = TransferEtaTracker(extra.sizeBytes.coerceAtLeast(1L))
+                        val verified = ArtifactDownloader.downloadAndVerify(applicationContext, extra, onMirrorLog = { appendLog(it) }) { prog ->
+                            val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
+                            uiState.update {
+                                it.copy(
+                                    transferBanner = ActiveTransferBanner(
+                                        title = if (prog.verifyingSha256) "Verifying ${extra.filename} SHA-256..." else "Downloading ${extra.filename} (${extra.targetPartition})",
+                                        subtitle = prog.activeMirrorHost?.let { h -> "Mirror: $h" },
+                                        percent = stats.percent,
+                                        speedLabel = stats.formatSpeed(),
+                                        etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
+                                        indeterminate = prog.verifyingSha256,
+                                        cancellable = true,
+                                        placement = BannerPlacement.STEP_2_DOWNLOAD,
+                                    ),
+                                )
+                            }
+                        }
+                        paths[extra.targetPartition] = verified.locationId
+                        uiState.update { it.copy(extraFlashPaths = paths.toMap()) }
+                        appendLog("Verified boot-stack ${extra.filename} (${verified.sha256Hex.take(12)}...)")
+                        refreshStorageOverview()
+                    }
+                }
                 if (uiState.value.otaZipSha256 == null) {
                     os.otaZipArtifact?.let { ota ->
                         val eta = TransferEtaTracker(ota.sizeBytes)
@@ -1738,12 +1779,15 @@ class MainActivity : ComponentActivity() {
     private fun fetchLiveCatalog(profile: InspectedDeviceProfile) {
         lifecycleScope.launch {
             uiState.update { it.copy(catalogLoading = true) }
-            appendLog("Loading online OS builds for ${profile.codename} (${profile.model})...")
+            appendLog("Searching 12 global OS catalogs + LineageWiki specs for ${profile.rawCodename.ifBlank { profile.codename }} (${profile.model})...")
             try {
                 val res = catalogClient.fetchCatalogForDevice(
                     codename = profile.codename,
                     model = profile.model,
                     salesCode = profile.salesCode,
+                    rawCodename = profile.rawCodename,
+                    trebleEnabled = profile.trebleEnabled,
+                    cpuArch = profile.cpuArch,
                 )
                 val entries = res.entries.ifEmpty {
                     if (uiState.value.demoMode) DemoHardware.fallbackDemoCatalog else emptyList()
@@ -1751,9 +1795,15 @@ class MainActivity : ComponentActivity() {
                 uiState.update {
                     it.copy(
                         catalogLoading = false,
+                        hardwareSpec = res.hardwareSpec,
                         catalogEntries = entries,
-                        selectedOsId = entries.firstOrNull { e -> e.tier != OsTier.STOCK_RECOVERY_ANCHOR }?.id ?: entries.firstOrNull()?.id,
+                        selectedOsId = entries.firstOrNull { e -> e.tier != OsTier.STOCK_RECOVERY_ANCHOR && !e.archived }?.id
+                            ?: entries.firstOrNull { e -> e.tier != OsTier.STOCK_RECOVERY_ANCHOR }?.id
+                            ?: entries.firstOrNull()?.id,
                     )
+                }
+                res.hardwareSpec?.let { spec ->
+                    appendLog("Live Wiki spec loaded: ${spec.vendor} ${spec.name} (recovery=${spec.recoveryPartitionName}, bootStack=${spec.bootStackPartitions}, A/B=${spec.isAbDevice})")
                 }
                 appendLog("Loaded ${entries.size} compatible OS option(s).")
                 refreshStorageOverview()
@@ -1776,6 +1826,7 @@ class MainActivity : ComponentActivity() {
                 selectedOsId = entry.id,
                 recoveryFilePath = null,
                 recoverySha256 = null,
+                extraFlashPaths = emptyMap(),
                 otaZipFilePath = null,
                 otaZipSha256 = null,
                 includeGapps = if (supportsGapps) it.includeGapps else false,
@@ -2054,35 +2105,153 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun lookupManualDownloadModeDevice(query: String) {
-        val resolved = DeviceRegistry.resolveSamsungQuery(query) ?: return
-        val (model, codename) = resolved
-        val previouslyUnlocked = isPreviouslyVerifiedUnlocked(model, "")
-        val profile = InspectedDeviceProfile(
-            codename = codename,
-            model = model,
-            manufacturer = "samsung",
-            brand = "samsung",
-            bootloaderVersion = "",
-            androidRelease = "",
-            salesCode = "",
-            flashLocked = if (previouslyUnlocked) false else null,
-            knoxWarrantyBit = null,
-            batteryPercent = null,
-            detectedAccountsCount = 0,
-            hasDeviceOwner = false,
-            isCustomOs = false,
-            deviceBanner = "manual::$model",
-            inspectedViaAdb = previouslyUnlocked,
-        )
+        val raw = query.trim()
+        if (raw.isBlank()) return
+        val lower = raw.lowercase()
+
+        // 1. Check live 38-OEM / 370+ device global directory first (covers EVERY Android OEM worldwide!)
+        val indexMatch = uiState.value.globalDeviceIndex.firstOrNull {
+            it.codename.equals(raw, ignoreCase = true) ||
+                it.name.equals(raw, ignoreCase = true) ||
+                "${it.vendor} ${it.name}".equals(raw, ignoreCase = true)
+        } ?: uiState.value.globalDeviceIndex.firstOrNull {
+            "${it.vendor} ${it.name} ${it.codename}".lowercase().contains(lower)
+        }
+
+        val profile = if (indexMatch != null) {
+            val isSamsung = indexMatch.vendor.equals("samsung", ignoreCase = true)
+            val previouslyUnlocked = isPreviouslyVerifiedUnlocked(indexMatch.name, "")
+            InspectedDeviceProfile(
+                codename = indexMatch.codename.lowercase(),
+                rawCodename = indexMatch.codename,
+                model = indexMatch.name,
+                manufacturer = indexMatch.vendor,
+                brand = indexMatch.vendor,
+                marketName = indexMatch.name,
+                bootloaderVersion = "",
+                androidRelease = "",
+                salesCode = "",
+                flashLocked = if (previouslyUnlocked) false else null,
+                knoxWarrantyBit = null,
+                batteryPercent = null,
+                detectedAccountsCount = 0,
+                hasDeviceOwner = false,
+                isCustomOs = false,
+                trebleEnabled = !isSamsung,
+                deviceBanner = "manual::${indexMatch.codename}",
+                inspectedViaAdb = previouslyUnlocked,
+            )
+        } else {
+            val samsungResolved = DeviceRegistry.resolveSamsungQuery(raw)
+            val isLikelySamsung = raw.uppercase().startsWith("SM-") ||
+                uiState.value.modeLabel == "DOWNLOAD_MODE" ||
+                (samsungResolved != null && samsungResolved.first.startsWith("SM-"))
+            val (model, codename, vendor) = if (isLikelySamsung && samsungResolved != null) {
+                Triple(samsungResolved.first, samsungResolved.second, "samsung")
+            } else {
+                val meta = DeviceRegistry.resolve(lower, raw)
+                Triple(raw, meta.canonicalCodename, meta.vendor)
+            }
+            val previouslyUnlocked = isPreviouslyVerifiedUnlocked(model, "")
+            InspectedDeviceProfile(
+                codename = codename.lowercase(),
+                rawCodename = raw.takeIf { !isLikelySamsung } ?: codename,
+                model = model,
+                manufacturer = vendor,
+                brand = vendor,
+                bootloaderVersion = "",
+                androidRelease = "",
+                salesCode = "",
+                flashLocked = if (previouslyUnlocked) false else null,
+                knoxWarrantyBit = null,
+                batteryPercent = null,
+                detectedAccountsCount = 0,
+                hasDeviceOwner = false,
+                isCustomOs = false,
+                trebleEnabled = !isLikelySamsung,
+                deviceBanner = "manual::$model",
+                inspectedViaAdb = previouslyUnlocked,
+            )
+        }
         uiState.update {
             it.copy(
                 inspectedDevice = profile,
-                pipelineMessage = "Loaded compatible OS builds for $model ($codename) — pick one below and tap Flash!",
+                pipelineMessage = "Loaded compatible OS builds for ${profile.model} (${profile.rawCodename.ifBlank { profile.codename }})!",
                 isWarningMessage = false,
             )
         }
-        appendLog("Selected Download Mode target manually: $model ($codename)")
+        appendLog("Selected target manually: ${profile.manufacturer} ${profile.model} (${profile.rawCodename.ifBlank { profile.codename }})")
         fetchLiveCatalog(profile)
+    }
+
+    private fun runFastbootGetUnlockData() {
+        val dev = activeDevice ?: run {
+            uiState.update { it.copy(pipelineMessage = "Connect phone in Fastboot mode first.", isWarningMessage = true) }
+            return
+        }
+        closeActiveTransport()
+        activeJob?.cancel()
+        activeJob = lifecycleScope.launch {
+            uiState.update { it.copy(busy = true, pipelineMessage = "Reading Motorola unlock data over Fastboot...", isWarningMessage = false) }
+            var openedToClose: AndroidUsbBulkTransport? = null
+            try {
+                val opened = AndroidUsbHelper.open(usbManager, dev)
+                openedToClose = opened.transport
+                activeTransport = opened.transport
+                require(opened.mode is SamsungUsbMode.Fastboot) { "Phone must be in Fastboot mode." }
+                val fb = FastbootClient(opened.transport, onInfo = { appendLog("Fastboot: $it") })
+                val data = fb.oemGetUnlockData()
+                uiState.update {
+                    it.copy(
+                        oemUnlockDataOutput = data,
+                        pipelineMessage = "Motorola unlock data read! Paste it on Motorola's official Unlock Portal, then enter your unlock key below.",
+                        isWarningMessage = false,
+                    )
+                }
+                appendLog("oem get_unlock_data:\n$data")
+            } catch (e: Exception) {
+                uiState.update { it.copy(pipelineMessage = "Unlock data error: ${e.message}", isWarningMessage = true) }
+            } finally {
+                if (activeTransport === openedToClose) activeTransport = null
+                openedToClose?.close()
+                uiState.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    private fun runFastbootUnlockWithKey(key: String, isSonyHexKey: Boolean) {
+        val dev = activeDevice ?: run {
+            uiState.update { it.copy(pipelineMessage = "Connect phone in Fastboot mode first.", isWarningMessage = true) }
+            return
+        }
+        closeActiveTransport()
+        activeJob?.cancel()
+        activeJob = lifecycleScope.launch {
+            uiState.update { it.copy(busy = true, pipelineMessage = "Sending official OEM unlock key over Fastboot...", isWarningMessage = false) }
+            var openedToClose: AndroidUsbBulkTransport? = null
+            try {
+                val opened = AndroidUsbHelper.open(usbManager, dev)
+                openedToClose = opened.transport
+                activeTransport = opened.transport
+                require(opened.mode is SamsungUsbMode.Fastboot) { "Phone must be in Fastboot mode." }
+                val fb = FastbootClient(opened.transport, onInfo = { appendLog("Fastboot: $it") })
+                fb.oemUnlockWithKey(key, isSonyHexKey = isSonyHexKey)
+                uiState.update {
+                    it.copy(
+                        inspectedDevice = it.inspectedDevice?.copy(flashLocked = false),
+                        pipelineMessage = "✓ Unlock key accepted! Confirm on your phone screen if prompted — phone will factory reset unlocked.",
+                        isWarningMessage = false,
+                    )
+                }
+                appendLog("OEM unlock key accepted by bootloader.")
+            } catch (e: Exception) {
+                uiState.update { it.copy(pipelineMessage = "Unlock key error: ${e.message}", isWarningMessage = true) }
+            } finally {
+                if (activeTransport === openedToClose) activeTransport = null
+                openedToClose?.close()
+                uiState.update { it.copy(busy = false) }
+            }
+        }
     }
 
     /**
@@ -2313,6 +2482,34 @@ class MainActivity : ComponentActivity() {
                 require(opened.mode is SamsungUsbMode.Fastboot) { "Phone must be in Fastboot mode." }
 
                 val fb = FastbootClient(opened.transport, onInfo = { appendLog("Fastboot: $it") })
+                // Flash required multi-partition boot-stack images FIRST (e.g. Pixel 6-9: boot + dtbo + vendor_kernel_boot before vendor_boot!)
+                for (extra in os.additionalFlashArtifacts) {
+                    val extraPath = st.extraFlashPaths[extra.targetPartition]
+                        ?: ArtifactDownloader.findStoredArtifact(applicationContext, extra)?.locationId
+                        ?: error("Missing required boot-stack image '${extra.filename}'. Tap Download & Install again.")
+                    val extraBytes = ArtifactDownloader.readAllBytes(applicationContext, extraPath)
+                    val extraEta = TransferEtaTracker(extraBytes.size.toLong())
+                    val extraReport = fb.flashSafePartition(
+                        partition = extra.targetPartition,
+                        imageBytes = extraBytes,
+                        expectedSha256Hex = extra.sha256Hex,
+                    ) { prog ->
+                        val stats = extraEta.update(prog.bytesSent, prog.totalBytes)
+                        uiState.update {
+                            it.copy(
+                                transferBanner = ActiveTransferBanner(
+                                    title = "Flashing boot-stack ${prog.partition} (${prog.stage})",
+                                    subtitle = "Do not unplug USB cable",
+                                    percent = stats.percent,
+                                    speedLabel = stats.formatSpeed(),
+                                    etaLabel = stats.formatEta(),
+                                    placement = BannerPlacement.STEP_3_FLASH_RECOVERY,
+                                ),
+                            )
+                        }
+                    }
+                    appendLog("Fastboot flashed boot-stack '${extraReport.partition}' (${extraReport.bytesWritten} B).")
+                }
                 val eta = TransferEtaTracker(imageBytes.size.toLong())
                 val report = fb.flashSafePartition(
                     partition = recArt.targetPartition,

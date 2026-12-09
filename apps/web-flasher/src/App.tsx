@@ -22,17 +22,26 @@ import {
 import {
   evaluatePreFlightSafety,
   inferSamsungCodenameFromModel,
+  parseAxionAosp,
   parseCrDroidOta,
+  parseDerpFest,
   parseEosV2,
   parseEvolutionX,
   parseGrapheneOsChannel,
+  parseInfinityX,
   parseLineageMicroG,
+  parseLineageOemsJson,
   parseLineageV2,
+  parseLineageWikiYaml,
   parseMindTheGappsRelease,
+  parseParanoidAndroid,
   parsePixelOs,
+  parseTrebleGsiRelease,
   resolveDeviceMeta,
   resolveDeviceQuery,
+  type DeviceHardwareSpec,
   type DeviceProfileMeta,
+  type GlobalDeviceIndexEntry,
   type OsArtifact,
   type OsCatalogEntry,
   type VisualConfirmations,
@@ -137,25 +146,54 @@ function downloadBlob(bytes: Uint8Array, filename: string, mime: string): void {
   URL.revokeObjectURL(url);
 }
 
-async function fetchLiveCatalog(codename: string, log: (m: string) => void): Promise<OsCatalogEntry[]> {
+async function fetchCaseAwareText(urlBuilder: (c: string) => string, candidates: string[]): Promise<string | null> {
+  for (const c of candidates) {
+    try {
+      const r = await fetch(urlBuilder(encodeURIComponent(c)));
+      if (r.ok) return await r.text();
+    } catch {
+      // try next case candidate
+    }
+  }
+  return null;
+}
+
+async function fetchLiveCatalog(
+  codename: string,
+  log: (m: string) => void,
+  opts: { rawCodename?: string; trebleEnabled?: boolean; cpuArch?: "arm64" | "arm" } = {},
+): Promise<{ entries: OsCatalogEntry[]; hardwareSpec: DeviceHardwareSpec | null }> {
   const code = codename.trim().toLowerCase();
-  if (!code || code === "unknown") return [];
+  if (!code || code === "unknown") return { entries: [], hardwareSpec: null };
+  const exact = (opts.rawCodename || codename).trim();
+  const candidates = Array.from(new Set([exact, code, exact.charAt(0).toUpperCase() + exact.slice(1)].filter(Boolean)));
   const meta = resolveDeviceMeta(code);
   const enc = encodeURIComponent(code);
 
+  // 0. Live LineageOS Wiki hardware spec (exact boot-stack partitions, stock FW requirement, button combos for 370+ devices)
+  const wikiPromise = fetchCaseAwareText(
+    (c) => `https://raw.githubusercontent.com/LineageOS/lineage_wiki/main/_data/devices/${c}.yml`,
+    candidates,
+  )
+    .then((yml) => (yml ? parseLineageWikiYaml(exact, yml) : null))
+    .catch(() => null);
+
   const tasks: Array<Promise<OsCatalogEntry[]>> = [
-    // 1. Official LineageOS v2
-    fetch(`https://download.lineageos.org/api/v2/devices/${enc}/builds`)
-      .then(async (r) => (r.ok ? parseLineageV2(code, await r.text()) : []))
-      .catch((e) => {
+    // 1. Official LineageOS v2 (uses live LineageWiki spec for multi-partition boot stacks!)
+    wikiPromise.then(async (spec) => {
+      try {
+        const txt = await fetchCaseAwareText((c) => `https://download.lineageos.org/api/v2/devices/${c}/builds`, [code, exact]);
+        return txt ? parseLineageV2(code, txt, spec) : [];
+      } catch (e) {
         log(`LineageOS note: ${e instanceof Error ? e.message : String(e)}`);
         return [];
-      }),
-    // 2. LineageOS for microG (works when CORS allows; native Android OTG always resolves full SHA-256)
+      }
+    }),
+    // 2. LineageOS for microG
     fetch(`https://download.lineage.microg.org/${enc}/`, { headers: { Accept: "application/json" } })
       .then(async (r) => (r.ok ? parseLineageMicroG(code, await r.text()) : []))
       .catch(() => []),
-    // 3. Official /e/OS v2
+    // 3. Official /e/OS v2 (298 devices)
     fetch(`https://images.ecloud.global/api/v2/devices/${enc}/downloads`)
       .then(async (r) => (r.ok ? parseEosV2(code, await r.text()) : []))
       .catch((e) => {
@@ -164,62 +202,57 @@ async function fetchLiveCatalog(codename: string, log: (m: string) => void): Pro
       }),
     // 4. Evolution X (Android 16 bka -> fallback Android 15 vic)
     (async () => {
-      try {
-        const r16 = await fetch(`https://raw.githubusercontent.com/Evolution-X/OTA/bka/builds/${enc}.json`);
-        if (r16.ok) {
-          const parsed = parseEvolutionX(code, 16, await r16.text());
-          if (parsed.length > 0) return parsed;
-        }
-      } catch {
-        // try Android 15 fallback
+      const t16 = await fetchCaseAwareText((c) => `https://raw.githubusercontent.com/Evolution-X/OTA/bka/builds/${c}.json`, candidates);
+      if (t16) {
+        const p = parseEvolutionX(code, 16, t16);
+        if (p.length > 0) return p;
       }
-      try {
-        const r15 = await fetch(`https://raw.githubusercontent.com/Evolution-X/OTA/vic/builds/${enc}.json`);
-        if (r15.ok) return parseEvolutionX(code, 15, await r15.text());
-      } catch {
-        // not maintained on Evolution X
-      }
-      return [];
+      const t15 = await fetchCaseAwareText((c) => `https://raw.githubusercontent.com/Evolution-X/OTA/vic/builds/${c}.json`, candidates);
+      return t15 ? parseEvolutionX(code, 15, t15) : [];
     })(),
-    // 5. crDroid (Android 16 -> fallback Android 15)
+    // 5. DerpFest (269+ devices worldwide)
+    fetchCaseAwareText((c) => `https://raw.githubusercontent.com/DerpFest-AOSP/Updater-Stuff/master/${c}.json`, candidates)
+      .then((t) => (t ? parseDerpFest(exact, t) : []))
+      .catch(() => []),
+    // 6. Project Infinity X (Infinix, Tecno, Realme, Samsung, Xiaomi, Pixel, Nothing)
     (async () => {
-      try {
-        const r16 = await fetch(`https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/16.0/${enc}.json`);
-        if (r16.ok) {
-          const parsed = parseCrDroidOta(code, 16, await r16.text());
-          if (parsed.length > 0) return parsed;
-        }
-      } catch {
-        // fallback 15
+      const t17 = await fetchCaseAwareText((c) => `https://raw.githubusercontent.com/ProjectInfinity-X/official_devices/17/gapps/${c}.json`, candidates);
+      if (t17) {
+        const p = parseInfinityX(exact, 17, true, t17);
+        if (p.length > 0) return p;
       }
-      try {
-        const r15 = await fetch(`https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/15.0/${enc}.json`);
-        if (r15.ok) return parseCrDroidOta(code, 15, await r15.text());
-      } catch {
-        // none
-      }
-      return [];
+      const t16 = await fetchCaseAwareText((c) => `https://raw.githubusercontent.com/ProjectInfinity-X/official_devices/16/gapps/${c}.json`, candidates);
+      return t16 ? parseInfinityX(exact, 16, true, t16) : [];
     })(),
-    // 6. PixelOS (Android 16 -> fallback Android 15/archive)
+    // 7. AxionAOSP (Tecno, Infinix, Realme, Nothing, Xiaomi, Pixel, OnePlus)
+    fetchCaseAwareText((c) => `https://raw.githubusercontent.com/AxionAOSP/official_devices/main/OTA/GMS/${c}.json`, candidates)
+      .then((t) => (t ? parseAxionAosp(exact, t) : []))
+      .catch(() => []),
+    // 8. Paranoid Android (AOSPA)
+    fetch(`https://api.paranoidandroid.co/updates/${enc}`)
+      .then(async (r) => (r.ok ? parseParanoidAndroid(code, await r.text()) : []))
+      .catch(() => []),
+    // 9. crDroid (Android 16 -> fallback Android 15)
     (async () => {
-      try {
-        const r16 = await fetch(`https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/sixteen/API/devices/${enc}.json`);
-        if (r16.ok) {
-          const parsed = parsePixelOs(code, await r16.text());
-          if (parsed.length > 0) return parsed;
-        }
-      } catch {
-        // fallback 15
+      const t16 = await fetchCaseAwareText((c) => `https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/16.0/${c}.json`, candidates);
+      if (t16) {
+        const p = parseCrDroidOta(code, 16, t16);
+        if (p.length > 0) return p;
       }
-      try {
-        const r15 = await fetch(`https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/fifteen/API/devices/${enc}.json`);
-        if (r15.ok) return parsePixelOs(code, await r15.text());
-      } catch {
-        // none
-      }
-      return [];
+      const t15 = await fetchCaseAwareText((c) => `https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/15.0/${c}.json`, candidates);
+      return t15 ? parseCrDroidOta(code, 15, t15) : [];
     })(),
-    // 7. GrapheneOS (Google Pixel exclusive)
+    // 10. PixelOS (Android 16 -> fallback Android 15/archive)
+    (async () => {
+      const t16 = await fetchCaseAwareText((c) => `https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/sixteen/API/devices/${c}.json`, candidates);
+      if (t16) {
+        const p = parsePixelOs(code, t16);
+        if (p.length > 0) return p;
+      }
+      const t15 = await fetchCaseAwareText((c) => `https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/fifteen/API/devices/${c}.json`, candidates);
+      return t15 ? parsePixelOs(code, t15) : [];
+    })(),
+    // 11. GrapheneOS (Google Pixel exclusive)
     meta.isGooglePixel
       ? fetch(`https://releases.grapheneos.org/${enc}-stable`)
           .then(async (r) => (r.ok ? parseGrapheneOsChannel(code, await r.text()) : []))
@@ -227,16 +260,30 @@ async function fetchLiveCatalog(codename: string, log: (m: string) => void): Pro
       : Promise.resolve([]),
   ];
 
-  const results = await Promise.all(tasks);
-  const found = results.flat();
+  const [hardwareSpec, results] = await Promise.all([wikiPromise, Promise.all(tasks)]);
+  const deviceSpecific = results.flat();
+
+  // 12. Universal Project Treble AOSP GSI fallback for ANY Treble-capable Fastboot phone worldwide!
+  let gsis: OsCatalogEntry[] = [];
+  if (meta.protocol === "FASTBOOT" && (opts.trebleEnabled || deviceSpecific.length === 0)) {
+    try {
+      const r = await fetch("https://api.github.com/repos/ponces/treble_aosp/releases/latest");
+      if (r.ok) gsis = parseTrebleGsiRelease(code, opts.cpuArch ?? "arm64", await r.text());
+    } catch {
+      // rate limit / offline fallback
+    }
+  }
+
+  const found = [...deviceSpecific, ...gsis];
   const rank = (e: OsCatalogEntry): number => {
-    if (e.tier === "STOCK_RECOVERY_ANCHOR") return 4;
+    if (e.tier === "STOCK_RECOVERY_ANCHOR") return 5;
+    if (e.isTrebleGsi) return 4;
     if (e.archived) return 3;
     if (e.tier === "TIER_1_VERIFIED") return 0;
     return e.recoveryArtifact ? 1 : 2;
   };
   found.sort((a, b) => rank(a) - rank(b) || b.androidVersion - a.androidVersion);
-  return found;
+  return { entries: found, hardwareSpec };
 }
 
 export function App(): React.ReactElement {
@@ -249,6 +296,10 @@ export function App(): React.ReactElement {
   const [hotplugHint, setHotplugHint] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<InspectedDeviceProfile | null>(null);
+  const [hardwareSpec, setHardwareSpec] = useState<DeviceHardwareSpec | null>(null);
+  const [globalDirectory, setGlobalDirectory] = useState<GlobalDeviceIndexEntry[]>([]);
+  const [oemUnlockData, setOemUnlockData] = useState<string | null>(null);
+  const [oemUnlockKeyInput, setOemUnlockKeyInput] = useState("");
   const [catalogEntries, setCatalogEntries] = useState<OsCatalogEntry[]>([]);
   const [selectedOsId, setSelectedOsId] = useState<string | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
@@ -287,8 +338,20 @@ export function App(): React.ReactElement {
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarFilename, setTarFilename] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([
-    `[${nowStamp()}] OTG OS Flasher v0.5.0 ready — universal multi-OS Android & Samsung WebUSB installer.`,
+    `[${nowStamp()}] OTG OS Flasher v0.6.0 ready — universal Earth-wide Android & Samsung WebUSB installer (38 OEMs · 12 OS ecosystems + Treble GSI).`,
   ]);
+
+  // Load live 38-OEM / 370+ device directory silently on startup for universal search!
+  useEffect(() => {
+    fetch("https://download.lineageos.org/api/v2/oems")
+      .then(async (r) => (r.ok ? parseLineageOemsJson(await r.text()) : []))
+      .then((list) => {
+        if (list.length > 0) setGlobalDirectory(list);
+      })
+      .catch(() => {
+        // Offline fallback uses built-in DeviceRegistry
+      });
+  }, []);
 
   const log = (msg: string) => {
     setLogs((prev) => [...prev.slice(-140), `[${nowStamp()}] ${msg}`]);
@@ -415,41 +478,67 @@ export function App(): React.ReactElement {
     return "Connected";
   };
 
-  const loadCatalogForCodename = async (codename: string) => {
+  const loadCatalogForCodename = async (
+    codename: string,
+    opts: { rawCodename?: string; trebleEnabled?: boolean; cpuArch?: "arm64" | "arm" } = {},
+  ) => {
     const clean = codename.trim().toLowerCase();
     if (!clean || clean === "unknown") return;
     setCatalogLoading(true);
-    log(`Searching 7 official OS catalogs for '${clean}' (LineageOS, microG, /e/OS, Evolution X, crDroid, PixelOS, GrapheneOS)...`);
-    const entries = await fetchLiveCatalog(clean, log);
+    log(`Searching 12 global OS catalogs + LineageWiki specs for '${opts.rawCodename || clean}'...`);
+    const { entries, hardwareSpec: spec } = await fetchLiveCatalog(clean, log, opts);
+    setHardwareSpec(spec);
     setCatalogEntries(entries);
     setSelectedOsId(entries[0]?.id ?? null);
     setCatalogLoading(false);
-    log(`Found ${entries.length} compatible OS option(s) for '${clean}'.`);
+    if (spec) {
+      log(`Live Wiki spec loaded: ${spec.vendor} ${spec.name} (recovery=${spec.recoveryPartitionName}, bootStack=[${spec.bootStackPartitions.join(",")}])`);
+    }
+    log(`Found ${entries.length} compatible OS option(s) for '${opts.rawCodename || clean}'.`);
   };
 
   const handleManualBrowse = async (query: string) => {
-    const resolved = resolveDeviceQuery(query);
+    const raw = query.trim();
+    if (!raw) return;
+    const lower = raw.toLowerCase();
+    const dirMatch =
+      globalDirectory.find(
+        (d) =>
+          d.codename.toLowerCase() === lower ||
+          d.name.toLowerCase() === lower ||
+          `${d.vendor} ${d.name}`.toLowerCase() === lower,
+      ) ?? globalDirectory.find((d) => `${d.vendor} ${d.name} ${d.codename}`.toLowerCase().includes(lower));
+
+    const resolved = dirMatch
+      ? { model: dirMatch.name, codename: dirMatch.codename.toLowerCase(), rawCodename: dirMatch.codename, vendor: dirMatch.vendor }
+      : (() => {
+          const r = resolveDeviceQuery(raw);
+          return r ? { ...r, rawCodename: raw } : null;
+        })();
     if (!resolved) return;
     const meta = resolveDeviceMeta(resolved.codename, resolved.model, resolved.vendor);
-    if (!profile) {
-      setProfile({
-        codename: meta.canonicalCodename,
-        model: resolved.model,
-        manufacturer: meta.vendor,
-        bootloaderVersion: "",
-        androidRelease: "",
-        salesCode: "",
-        flashLocked: null,
-        knoxWarrantyBit: null,
-        batteryPercent: null,
-        detectedAccountsCount: 0,
-        hasDeviceOwner: false,
-        isCustomOs: false,
-        inspectedViaAdb: false,
-        deviceBanner: `manual::${resolved.codename}`,
-      });
-    }
-    await loadCatalogForCodename(meta.canonicalCodename);
+    setProfile({
+      codename: meta.canonicalCodename,
+      rawCodename: resolved.rawCodename,
+      model: resolved.model,
+      manufacturer: meta.vendor,
+      bootloaderVersion: "",
+      androidRelease: "",
+      salesCode: "",
+      flashLocked: null,
+      knoxWarrantyBit: null,
+      batteryPercent: null,
+      detectedAccountsCount: 0,
+      hasDeviceOwner: false,
+      isCustomOs: false,
+      trebleEnabled: meta.protocol === "FASTBOOT",
+      inspectedViaAdb: false,
+      deviceBanner: `manual::${resolved.rawCodename}`,
+    });
+    await loadCatalogForCodename(meta.canonicalCodename, {
+      rawCodename: resolved.rawCodename,
+      trebleEnabled: meta.protocol === "FASTBOOT",
+    });
   };
 
   const handleConnectUsb = async (preAuthorizedDevice?: USBDevice) => {
@@ -477,8 +566,12 @@ export function App(): React.ReactElement {
         setProfile(inspected);
         if (inspected.bootloaderVersion) setDeviceBuild(inspected.bootloaderVersion);
         const meta = resolveDeviceMeta(inspected.codename, inspected.model, inspected.manufacturer, inspected.brand, inspected.marketName);
-        setStatusBanner(`Detected ${meta.displayName} (${meta.canonicalCodename}) — loading compatible Android builds...`);
-        await loadCatalogForCodename(meta.canonicalCodename);
+        setStatusBanner(`Detected ${meta.displayName} (${inspected.rawCodename || meta.canonicalCodename}) — searching 12 global OS catalogs...`);
+        await loadCatalogForCodename(meta.canonicalCodename, {
+          rawCodename: inspected.rawCodename,
+          trebleEnabled: inspected.trebleEnabled,
+          cpuArch: inspected.cpuArch,
+        });
         setStatusBanner(`Ready! ${meta.displayName} detected.`);
       } else if (mode.kind === "fastboot") {
         setStatusBanner("Reading Fastboot bootloader status...");
@@ -955,6 +1048,21 @@ export function App(): React.ReactElement {
         }
         if (mode === "fastboot") {
           if (!selectedOs.recoveryArtifact) throw new Error("Selected OS has no recovery/boot image.");
+          const fb = new FastbootClient(conn.session.transport, (m) => log(`Fastboot: ${m}`));
+
+          // Automatically flash required multi-partition boot-stack images FIRST (e.g. Pixel 6-9: boot + dtbo + vendor_kernel_boot!)
+          for (const extra of selectedOs.additionalFlashArtifacts ?? []) {
+            const extraBytes = await fetchVerifiedBytes(extra.url, extra.sha256Hex, null, extra.filename, 2);
+            const extraPart = extra.targetPartition ?? extra.filename.replace(/\.img$/i, "");
+            const extraTracker = makeSpeedTracker(extraBytes.byteLength);
+            setStepProgress({ step: 3, title: `Flashing boot-stack '${extraPart}' via Fastboot...`, subtitle: "Do NOT unplug USB cable", pct: 5 });
+            await fb.flashSafePartition(extraPart, extraBytes, extra.sha256Hex, false, (p) => {
+              const s = extraTracker(p.bytesSent);
+              setStepProgress({ step: 3, title: `Flashing boot-stack ${extraPart} (${s.pct}%)`, subtitle: "Do NOT unplug USB cable", pct: s.pct, speedLabel: s.speedLabel, etaLabel: s.etaLabel });
+            });
+            log(`Fastboot flashed boot-stack '${extraPart}' (${extraBytes.byteLength} B).`);
+          }
+
           const imgBytes = await fetchVerifiedBytes(
             selectedOs.recoveryArtifact.url,
             selectedOs.recoveryArtifact.sha256Hex,
@@ -965,7 +1073,6 @@ export function App(): React.ReactElement {
           const part = selectedOs.recoveryArtifact.targetPartition ?? "recovery";
           const tracker = makeSpeedTracker(imgBytes.byteLength);
           setStepProgress({ step: 3, title: `Flashing verified '${part}' via Fastboot...`, subtitle: "Do NOT unplug USB cable", pct: 5 });
-          const fb = new FastbootClient(conn.session.transport, (m) => log(`Fastboot: ${m}`));
           await fb.flashSafePartition(part, imgBytes, selectedOs.recoveryArtifact.sha256Hex, false, (p) => {
             const s = tracker(p.bytesSent);
             setStepProgress({ step: 3, title: `Flashing ${part} (${s.pct}%)`, subtitle: "Do NOT unplug USB cable", pct: s.pct, speedLabel: s.speedLabel, etaLabel: s.etaLabel });
@@ -1144,7 +1251,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Multi-OS Android &amp; Samsung WebUSB Installer · v0.5.0</div>
+              <div className="brand-sub">Universal Earth-Wide Android &amp; Samsung WebUSB Installer · v0.6.0</div>
             </div>
           </div>
           <div className="actions-row">
@@ -1245,6 +1352,20 @@ export function App(): React.ReactElement {
                 </button>
               </div>
               {renderStepProgress(1)}
+              {hardwareSpec && (
+                <div className="banner banner-info" style={{ marginTop: 8 }}>
+                  <strong>✓ Live Official Hardware Spec ({hardwareSpec.vendor} {hardwareSpec.name}):</strong>{" "}
+                  {hardwareSpec.bootStackPartitions.length > 0
+                    ? `Auto boot-stack: ${hardwareSpec.bootStackPartitions.join(" + ")} → ${hardwareSpec.recoveryPartitionName}`
+                    : `Recovery partition: ${hardwareSpec.recoveryPartitionName}`}
+                  {" · "}
+                  {hardwareSpec.isAbDevice ? "A/B Seamless Slots" : "Single-Slot"}
+                  {hardwareSpec.requiredStockAndroidVersion ? ` · Stock Android ${hardwareSpec.requiredStockAndroidVersion} Baseline` : ""}
+                  {hardwareSpec.recoveryBootCombo ? (
+                    <div className="muted" style={{ marginTop: 4 }}>Recovery combo: {hardwareSpec.recoveryBootCombo}</div>
+                  ) : null}
+                </div>
+              )}
             </>
           )}
 
@@ -1302,11 +1423,66 @@ export function App(): React.ReactElement {
               {deviceMeta.protocol === "FASTBOOT" ? (
                 <>
                   <p className="muted">
-                    Turn on <strong>OEM unlocking</strong> in Developer Options, then click below — this app automatically sends the standard Fastboot unlock command. Confirm with Volume + Power on the phone.
+                    {deviceMeta.vendorUnlockNote}
                   </p>
-                  <button className="primary" onClick={handleFastbootUnlock} disabled={busy}>
-                    1-Click Unlock Bootloader (Fastboot)
-                  </button>
+                  <div className="actions-row">
+                    <button className="primary" onClick={handleFastbootUnlock} disabled={busy}>
+                      1-Click Unlock Bootloader (Fastboot)
+                    </button>
+                    {deviceMeta.vendor.toLowerCase() === "motorola" && conn.kind === "usb" && conn.session.mode.kind === "fastboot" && (
+                      <button
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const fb = new FastbootClient(conn.session.transport, (m) => log(`Fastboot: ${m}`));
+                            const out = await fb.oemGetUnlockData();
+                            setOemUnlockData(out);
+                            setStatusBanner("Motorola unlock data extracted! Paste it on Motorola's Unlock Portal, then enter your unlock key below.");
+                          } catch (e) {
+                            setErrorBanner(e instanceof Error ? e.message : String(e));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Get Motorola Unlock Data
+                      </button>
+                    )}
+                  </div>
+                  {oemUnlockData && (
+                    <pre className="console" style={{ maxHeight: 110, marginTop: 6 }}>{oemUnlockData}</pre>
+                  )}
+                  {(deviceMeta.vendor.toLowerCase() === "motorola" || deviceMeta.vendor.toLowerCase() === "sony") &&
+                    conn.kind === "usb" &&
+                    conn.session.mode.kind === "fastboot" && (
+                      <div className="inline-search" style={{ marginTop: 8 }}>
+                        <input
+                          placeholder={deviceMeta.vendor.toLowerCase() === "sony" ? "Sony IMEI unlock key" : "Motorola 20-char unlock key"}
+                          value={oemUnlockKeyInput}
+                          onChange={(e) => setOemUnlockKeyInput(e.target.value)}
+                        />
+                        <button
+                          className="primary"
+                          disabled={busy || !oemUnlockKeyInput.trim()}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              const fb = new FastbootClient(conn.session.transport, (m) => log(`Fastboot: ${m}`));
+                              await fb.oemUnlockWithKey(oemUnlockKeyInput, deviceMeta.vendor.toLowerCase() === "sony");
+                              setProfile((p) => (p ? { ...p, flashLocked: false } : p));
+                              setStatusBanner("✓ Unlock key accepted by bootloader!");
+                            } catch (e) {
+                              setErrorBanner(e instanceof Error ? e.message : String(e));
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          Send Unlock Key
+                        </button>
+                      </div>
+                    )}
                 </>
               ) : (
                 <>
@@ -1337,11 +1513,11 @@ export function App(): React.ReactElement {
           {catalogEntries.length === 0 ? (
             <div className="empty-catalog">
               <p className="muted">
-                Connect a phone above to auto-list every compatible OS across <strong>LineageOS</strong>, <strong>LineageOS for microG</strong>, <strong>/e/OS</strong>, <strong>Evolution X</strong>, <strong>crDroid</strong>, <strong>PixelOS</strong>, and <strong>GrapheneOS</strong> — or preview any model right now:
+                Connect ANY Android phone above — or search all <strong>{globalDirectory.length > 0 ? `${globalDirectory.length}+` : "370+"} global models across 38 OEMs</strong> (LineageOS, microG, /e/OS, Evolution X, DerpFest, Project Infinity X, AxionAOSP, Paranoid Android, crDroid, PixelOS, GrapheneOS &amp; Universal Project Treble GSI):
               </p>
               <div className="inline-search">
                 <input
-                  placeholder="Enter model or codename (e.g. SM-G975F, S10+, Pixel 8, fp5, beyond2lte)"
+                  placeholder="Search ANY phone (e.g. Pixel 8, Nothing, S10+, Redmi, Realme, Infinix, Tecno, Sony, Motorola...)"
                   value={manualCodename}
                   onChange={(e) => setManualCodename(e.target.value)}
                   spellCheck={false}
@@ -1353,6 +1529,26 @@ export function App(): React.ReactElement {
                   Browse OSes
                 </button>
               </div>
+              {manualCodename.trim().length >= 2 && globalDirectory.length > 0 && (
+                <div className="actions-row" style={{ marginTop: 8, flexWrap: "wrap" }}>
+                  {globalDirectory
+                    .filter((d) => `${d.vendor} ${d.name} ${d.codename}`.toLowerCase().includes(manualCodename.trim().toLowerCase()))
+                    .slice(0, 6)
+                    .map((d) => (
+                      <button
+                        type="button"
+                        key={d.codename}
+                        className="small-btn"
+                        onClick={() => {
+                          setManualCodename(`${d.vendor} ${d.name}`);
+                          handleManualBrowse(d.codename);
+                        }}
+                      >
+                        {d.vendor} {d.name} ({d.codename})
+                      </button>
+                    ))}
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -1385,9 +1581,15 @@ export function App(): React.ReactElement {
                       </div>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0" }}>
                         <span className={`badge ${gappsBadge.cls}`} style={{ fontSize: 11 }}>{gappsBadge.label}</span>
-                        {!os.recoveryArtifact && os.provider !== "GrapheneOS" && (
+                        {os.isTrebleGsi ? (
+                          <span className="badge badge-ok" style={{ fontSize: 11 }}>Universal Treble GSI</span>
+                        ) : (os.additionalFlashArtifacts?.length ?? 0) > 0 ? (
+                          <span className="badge badge-ok" style={{ fontSize: 11 }}>
+                            Auto {(os.additionalFlashArtifacts?.length ?? 0) + 1}-Part Boot Stack
+                          </span>
+                        ) : !os.recoveryArtifact && os.provider !== "GrapheneOS" ? (
                           <span className="badge badge-muted" style={{ fontSize: 11 }}>Needs Custom Recovery</span>
-                        )}
+                        ) : null}
                       </div>
                       <p className="muted">{os.summary}</p>
                       <div className="os-card-meta">
@@ -1749,10 +1951,10 @@ export function App(): React.ReactElement {
           <summary className="advanced-summary">About, Disclaimer, License (Attribution Required) &amp; Feedback</summary>
           <div className="advanced-body">
             <p className="muted">
-              <strong>OTG OS Flasher v0.5.0</strong> — Universal Multi-OS Android &amp; Samsung OTG / WebUSB OS Installer created by <strong>Muhib Karim</strong>.
+              <strong>OTG OS Flasher v0.6.0</strong> — Universal Earth-Wide Android &amp; Samsung OTG / WebUSB OS Installer created by <strong>Muhib Karim</strong>.
             </p>
             <div className="banner banner-ok">
-              <strong>Hardware Verification:</strong> Confirmed end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Auto-lists 7 live OS catalogs (LineageOS, LineageOS for microG, /e/OS, Evolution X, crDroid, PixelOS, GrapheneOS) across 75+ mapped Samsung &amp; Fastboot Android models + 200+ devices.
+              <strong>Global Coverage &amp; Hardware Verification:</strong> Confirmed end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Covers <strong>29 global USB OEM/chipset VIDs</strong>, <strong>38 OEMs / 370+ LineageOS + 298 /e/OS devices</strong>, <strong>12 live OS ecosystems</strong>, automatic multi-partition Fastboot boot-stacks, and <strong>Universal Project Treble AOSP GSI</strong> for thousands of unlockable Android phones worldwide!
             </div>
             <div className="banner banner-danger">
               <strong>Disclaimer &amp; Limitation of Liability:</strong> Unlocking bootloaders and flashing custom OSes permanently erases data, permanently trips Samsung Knox (0x1), and can soft-brick or brick a device if interrupted or misused. Provided AS-IS with NO warranty; Muhib Karim and contributors accept NO responsibility for any damage or data loss.

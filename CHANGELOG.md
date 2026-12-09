@@ -2,6 +2,16 @@
 
 All notable changes to **OTG OS Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
 
+## [v0.6.0] - 2026-12-09
+### Universal Earth-Wide Android Expansion (29 Global USB VIDs · 38 OEMs / 370+ Devices · 12 OS Ecosystems + Project Treble GSI · Multi-Partition Fastboot)
+- **29 Global Android OEM & Silicon Vendor USB VIDs:** Expanded `device_filter.xml`, Kotlin `ModeSwitcher`, TypeScript `mode-switcher-ts`, and WebUSB filters from 11 to **29 VIDs** (adding Vivo/iQOO, Huawei/Honor, LG, HTC, ZTE/Nubia/RedMagic, Nokia/HMD, TCL, Sharp, Kyocera, Meizu, Razer, Nvidia Shield, Amazon Fire, MediaTek Tecno/Infinix/Itel, Qualcomm, Unisoc/Spreadtrum, and Intel) alongside universal ADB (`0xFF/0x42/0x01`) and Fastboot (`0xFF/0x42/0x03`) class detection.
+- **Live `LineageWiki` Hardware Spec Fetcher & Automatic Multi-Partition Fastboot Boot-Stacks:**
+  - Live-fetches `_data/devices/{codename}.yml` for 370+ models to obtain exact `before_recovery_install` boot-stack partitions (`boot`, `dtbo`, `vendor_kernel_boot`, `init_boot`, `vbmeta`), `recovery_partition_name`, A/B slot status, stock Android firmware baseline, and sanitized physical button combos.
+  - Upgraded both Android OTG and WebUSB `FastbootClient` to automatically download, SHA-256 verify, and flash ALL required multi-partition boot-stack images (`vendor_kernel_boot`, `dtbo`, `boot`, `vbmeta_system`, `vbmeta_vendor`, `super_empty`) before recovery, plus AVB0 `patchVbmetaDisableVerity()`, `rebootFastbootd()`, userspace `fastbootd` Treble GSI `system` flashing, `eraseUserdata()`, and hard-blocked MediaTek critical partitions (`preloader`, `lk`, `nvram`, `nvdata`, `proinfo`).
+- **Built-In Motorola & Sony Official Portal Unlock Tools:** Added `oemGetUnlockData()` (`fastboot oem get_unlock_data`) and `oemUnlockWithKey()` (`fastboot oem unlock <KEY>` / `0x<KEY>`) directly into both Android OTG and WebUSB UIs.
+- **12 Live Official OS Ecosystems + Universal Project Treble AOSP GSI:** Added **DerpFest** (269+ devices), **Project Infinity X** (Android 17/16 across Infinix, Tecno, Realme, Samsung, Xiaomi, Pixel, Nothing), **AxionAOSP** (Android 16 GMS), **Paranoid Android (AOSPA)**, case-aware codename resolution (`Spacewar`, `Pacman`, `RMX2061`, `X6833B`, `LH7n`), and **Project Treble Universal AOSP GSI (`ponces/treble_aosp`)** with ADB Treble/VNDK/Dynamic-Partition detection for thousands of unlockable Android phones worldwide!
+- **Live Searchable 38-OEM / 370+ Device Global Directory & 25+ OEM Unlock Matrix:** Auto-loads `download.lineageos.org/api/v2/oems` on startup for instant universal model search in both Android & WebUSB, and adds explicit unlock/regional rules for OPPO/Realme, Vivo/iQOO, Huawei/Honor, LG, Lenovo/ZUK, Nokia/HMD, ZTE/Nubia/RedMagic, Transsion (Tecno/Infinix/Itel), HTC, SHIFT, Teracube, and generic Treble devices.
+
 ## [v0.5.0] - 2026-12-09
 ### Universal 7-Catalog Auto-Discovery & Comprehensive Regional/Brand Safety Engine
 - **Auto-Lists ALL 7 Official Live OS Ecosystems Per Model (Android OTG + WebUSB in Parallel):**

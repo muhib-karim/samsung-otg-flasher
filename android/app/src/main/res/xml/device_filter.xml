@@ -1,28 +1,63 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Samsung Electronics (VID 0x04E8 = 1256: ADB, Download Mode, CDC-ACM) -->
+    <!-- Samsung Electronics (0x04E8 = 1256: ADB, Download Mode, CDC-ACM) -->
     <usb-device vendor-id="1256" />
-    <!-- Google / Pixel / AOSP Custom Recovery & Fastboot (VID 0x18D1 = 6353) -->
+    <!-- Google / Pixel / AOSP Custom Recovery & Fastboot (0x18D1 = 6353) -->
     <usb-device vendor-id="6353" />
-    <!-- OnePlus (VID 0x2A70 = 10864) -->
+    <!-- OnePlus (0x2A70 = 10864) -->
     <usb-device vendor-id="10864" />
-    <!-- Motorola (VID 0x22B8 = 8888) -->
+    <!-- Motorola (0x22B8 = 8888) -->
     <usb-device vendor-id="8888" />
-    <!-- Xiaomi / Redmi / POCO (VID 0x2717 = 10007) -->
+    <!-- Xiaomi / Redmi / POCO (0x2717 = 10007) -->
     <usb-device vendor-id="10007" />
-    <!-- Fairphone (VID 0x2E17 = 11799) -->
+    <!-- Fairphone / Essential (0x2E17 = 11799) -->
     <usb-device vendor-id="11799" />
-    <!-- Nothing (VID 0x2B4C = 11084) -->
+    <!-- Nothing / CMF (0x2B4C = 11084) -->
     <usb-device vendor-id="11084" />
-    <!-- Sony (VID 0x0FCE = 4046) -->
+    <!-- Sony Xperia (0x0FCE = 4046) -->
     <usb-device vendor-id="4046" />
-    <!-- ASUS (VID 0x0B05 = 2821) -->
+    <!-- ASUS / ROG Phone (0x0B05 = 2821) -->
     <usb-device vendor-id="2821" />
-    <!-- Lenovo (VID 0x17EF = 6127) -->
+    <!-- Lenovo / ZUK (0x17EF = 6127) -->
     <usb-device vendor-id="6127" />
-    <!-- OPPO / Realme (VID 0x22D9 = 8921) -->
+    <!-- OPPO / Realme (0x22D9 = 8921) -->
     <usb-device vendor-id="8921" />
-    <!-- Generic Android ADB (0xFF / 0x42 / 0x01) & Fastboot (0xFF / 0x42 / 0x03) -->
+    <!-- Vivo / iQOO (0x2D95 = 11669) -->
+    <usb-device vendor-id="11669" />
+    <!-- Huawei / Honor (0x12D1 = 4817) -->
+    <usb-device vendor-id="4817" />
+    <!-- LG Electronics (0x1004 = 4100) -->
+    <usb-device vendor-id="4100" />
+    <!-- HTC (0x0BB4 = 2996) -->
+    <usb-device vendor-id="2996" />
+    <!-- ZTE / Nubia / RedMagic (0x19D2 = 6610) -->
+    <usb-device vendor-id="6610" />
+    <!-- Nokia / HMD Global / Foxconn (0x0489 = 1161, 0x2E04 = 11780) -->
+    <usb-device vendor-id="1161" />
+    <usb-device vendor-id="11780" />
+    <!-- TCL / Alcatel / BlackBerry (0x1BBB = 7099) -->
+    <usb-device vendor-id="7099" />
+    <!-- Sharp (0x04DD = 1245) -->
+    <usb-device vendor-id="1245" />
+    <!-- Kyocera (0x0482 = 1154) -->
+    <usb-device vendor-id="1154" />
+    <!-- Meizu (0x2A45 = 10821) -->
+    <usb-device vendor-id="10821" />
+    <!-- Razer (0x1532 = 5426) -->
+    <usb-device vendor-id="5426" />
+    <!-- Nvidia Shield (0x0955 = 2389) -->
+    <usb-device vendor-id="2389" />
+    <!-- Amazon Fire (0x1949 = 6473) -->
+    <usb-device vendor-id="6473" />
+    <!-- MediaTek — Tecno, Infinix, Itel, Ulefone, Doogee, Blackview, Unihertz, budget OEMs (0x0E8D = 3725) -->
+    <usb-device vendor-id="3725" />
+    <!-- Qualcomm — Universal Snapdragon Android / Fastboot (0x05C6 = 1478) -->
+    <usb-device vendor-id="1478" />
+    <!-- Unisoc / Spreadtrum — Global budget Android (0x1782 = 6018) -->
+    <usb-device vendor-id="6018" />
+    <!-- Intel Android (0x8087 = 32903) -->
+    <usb-device vendor-id="32903" />
+    <!-- Universal Android ADB (0xFF / 0x42 / 0x01) & Fastboot (0xFF / 0x42 / 0x03) for ANY brand on Earth -->
     <usb-device class="255" subclass="66" protocol="1" />
     <usb-device class="255" subclass="66" protocol="3" />
 </resources>

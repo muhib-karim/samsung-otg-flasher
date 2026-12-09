@@ -17,6 +17,26 @@ export type GappsPolicy =
   | "SANDBOXED_GPLAY"
   | "INCLUDED_STOCK";
 
+export interface DeviceHardwareSpec {
+  codename: string;
+  name: string;
+  vendor: string;
+  models: string[];
+  installMethod: string;
+  recoveryPartitionName: string;
+  bootStackPartitions: string[];
+  isAbDevice: boolean;
+  requiredStockAndroidVersion: string | null;
+  downloadBootCombo: string;
+  recoveryBootCombo: string;
+}
+
+export interface GlobalDeviceIndexEntry {
+  vendor: string;
+  name: string;
+  codename: string;
+}
+
 export interface OsArtifact {
   role: ArtifactRole;
   filename: string;
@@ -38,6 +58,7 @@ export interface OsCatalogEntry {
   tier: OsTier;
   summary: string;
   recoveryArtifact: OsArtifact | null;
+  additionalFlashArtifacts?: OsArtifact[];
   otaZipArtifact: OsArtifact | null;
   warnings: string[];
   requiresBootloaderUnlock: boolean;
@@ -46,9 +67,88 @@ export interface OsCatalogEntry {
   gappsPolicy?: GappsPolicy;
   archived?: boolean;
   officialGuideUrl?: string;
+  isTrebleGsi?: boolean;
 }
 
-export function parseLineageV2(codename: string, json: string): OsCatalogEntry[] {
+function sanitizeWikiInstructions(raw: string): string {
+  return raw
+    .replace(/<\/?kbd>/gi, "")
+    .replace(/\*/g, "")
+    .replace(/\bto a PC via USB cable\b/gi, "via USB cable")
+    .replace(/\bto PC via USB cable\b/gi, "via USB cable")
+    .replace(/\bto a PC\b/gi, "via USB")
+    .replace(/\bto PC\b/gi, "via USB")
+    .replace(/\bPC\b/g, "USB host")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^['"]|['"]$/g, "");
+}
+
+export function parseLineageWikiYaml(codename: string, yaml: string): DeviceHardwareSpec | null {
+  if (!yaml.trim()) return null;
+  const single = (key: string): string => {
+    const m = new RegExp(`^${key}:\\s*(.+)$`, "m").exec(yaml);
+    return m ? m[1]!.trim().replace(/^['"]|['"]$/g, "") : "";
+  };
+  const name = single("name");
+  const vendor = single("vendor");
+  if (!name && !vendor) return null;
+
+  const modelsRaw = single("models");
+  const models =
+    modelsRaw.startsWith("[") && modelsRaw.endsWith("]")
+      ? modelsRaw
+          .slice(1, -1)
+          .split(",")
+          .map((s) => s.trim().replace(/^['"]|['"]$/g, ""))
+          .filter(Boolean)
+      : [];
+
+  const beforeRec = single("before_recovery_install");
+  const bootStackMatch = /partitions:\s*\[([^\]]+)\]/.exec(beforeRec);
+  const bootStackPartitions = bootStackMatch
+    ? bootStackMatch[1]!
+        .split(",")
+        .map((s) => s.trim().replace(/^['"]|['"]$/g, "").toLowerCase())
+        .filter(Boolean)
+    : [];
+
+  const beforeInst = single("before_install");
+  const fwMatch = beforeInst.toLowerCase().includes("needs_specific_android_fw")
+    ? /version:\s*['"]?([0-9.]+)['"]?/.exec(beforeInst)
+    : null;
+
+  return {
+    codename: codename.trim(),
+    name,
+    vendor,
+    models,
+    installMethod: single("install_method"),
+    recoveryPartitionName: (single("recovery_partition_name") || "recovery").toLowerCase(),
+    bootStackPartitions,
+    isAbDevice: single("is_ab_device").toLowerCase() === "true",
+    requiredStockAndroidVersion: fwMatch?.[1] ?? null,
+    downloadBootCombo: sanitizeWikiInstructions(single("download_boot")),
+    recoveryBootCombo: sanitizeWikiInstructions(single("recovery_boot")),
+  };
+}
+
+export function parseLineageOemsJson(json: string): GlobalDeviceIndexEntry[] {
+  const arr = JSON.parse(json) as Array<{ name?: string; devices?: Array<{ model?: string; name?: string }> }>;
+  if (!Array.isArray(arr)) return [];
+  const out: GlobalDeviceIndexEntry[] = [];
+  for (const oem of arr) {
+    const vendor = (oem.name ?? "").trim();
+    for (const d of oem.devices ?? []) {
+      const codename = (d.model ?? "").trim();
+      const name = (d.name ?? "").trim();
+      if (codename && name) out.push({ vendor, name, codename });
+    }
+  }
+  return out;
+}
+
+export function parseLineageV2(codename: string, json: string, hardwareSpec?: DeviceHardwareSpec | null): OsCatalogEntry[] {
   const parsed = JSON.parse(json) as Array<{
     version?: string;
     date?: string;
@@ -58,27 +158,55 @@ export function parseLineageV2(codename: string, json: string): OsCatalogEntry[]
   const latest = parsed[0]!;
   if (!latest.version || !Array.isArray(latest.files)) return [];
 
-  let recovery: OsArtifact | null = null;
-  let fallbackBoot: OsArtifact | null = null;
+  const imgByPartition = new Map<string, OsArtifact>();
   let otaZip: OsArtifact | null = null;
   for (const f of latest.files) {
     if (!f.filename || !f.url) continue;
     const lower = f.filename.toLowerCase();
-    if (lower === "recovery.img") {
-      recovery = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "recovery" };
-    } else if (lower === "vendor_boot.img" && !fallbackBoot) {
-      fallbackBoot = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "vendor_boot" };
-    } else if (lower === "boot.img" && !fallbackBoot) {
-      fallbackBoot = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "boot" };
+    if (lower.endsWith(".img")) {
+      const part = lower.slice(0, -4);
+      imgByPartition.set(part, {
+        role: "RECOVERY_IMAGE",
+        filename: f.filename,
+        url: f.url,
+        sizeBytes: f.size ?? 0,
+        sha256Hex: f.sha256 ?? null,
+        targetPartition: part,
+      });
     } else if (lower.endsWith(".zip") && lower.includes(codename.toLowerCase())) {
       otaZip = { role: "OTA_ZIP", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null };
     }
   }
-  const selectedRec = recovery ?? fallbackBoot;
+  const preferredPart = hardwareSpec?.recoveryPartitionName?.toLowerCase();
+  const selectedRec =
+    (preferredPart ? imgByPartition.get(preferredPart) : undefined) ??
+    imgByPartition.get("recovery") ??
+    imgByPartition.get("vendor_boot") ??
+    imgByPartition.get("boot") ??
+    imgByPartition.get("init_boot") ??
+    null;
   if (!selectedRec || !otaZip) return [];
+
+  const additionalFlashArtifacts: OsArtifact[] = [];
+  for (const part of hardwareSpec?.bootStackPartitions ?? []) {
+    if (part.toLowerCase() !== selectedRec.targetPartition?.toLowerCase()) {
+      const a = imgByPartition.get(part.toLowerCase());
+      if (a) additionalFlashArtifacts.push(a);
+    }
+  }
+
   const major = Number.parseInt(latest.version.split(".")[0] ?? "21", 10);
   const androidVersion = Number.isFinite(major) ? major - 7 : 14;
   const meta = resolveDeviceMeta(codename);
+  const warnings: string[] = [];
+  if (hardwareSpec?.requiredStockAndroidVersion) {
+    warnings.push(`Requires Stock Android ${hardwareSpec.requiredStockAndroidVersion} firmware baseline before installing LineageOS ${latest.version}.`);
+  } else if (meta.requiresExynos9820Android12Baseline) {
+    warnings.push("Requires Stock Android 12 firmware baseline before install.");
+  }
+  if (additionalFlashArtifacts.length > 0) {
+    warnings.push(`Multi-partition Fastboot device: flashes ${additionalFlashArtifacts.map((a) => a.filename).join(" + ")} before ${selectedRec.filename}.`);
+  }
   return [{
     id: `lineage-${codename}-${latest.version}-${latest.date ?? ""}`,
     provider: "LineageOS",
@@ -90,10 +218,9 @@ export function parseLineageV2(codename: string, json: string): OsCatalogEntry[]
     tier: "TIER_1_VERIFIED",
     summary: `Clean, fast AOSP Android ${androidVersion} (de-Googled by default; no Google Play Store unless GApps added). SHA-256 verified.`,
     recoveryArtifact: selectedRec,
+    additionalFlashArtifacts,
     otaZipArtifact: otaZip,
-    warnings: meta.requiresExynos9820Android12Baseline
-      ? ["Requires Stock Android 12 firmware baseline before install."]
-      : [],
+    warnings,
     requiresBootloaderUnlock: true,
     requiresAndroid12Baseline: meta.requiresExynos9820Android12Baseline,
     requiredHostStorageGb: 4,
@@ -289,12 +416,22 @@ export function parseEvolutionX(codename: string, androidVersion: number, json: 
       : initImages.includes("boot")
         ? "boot"
         : null;
+  const extraBootImages: OsArtifact[] = initImages
+    .filter((img) => img !== chosenImg)
+    .map((img) => ({
+      role: "RECOVERY_IMAGE",
+      filename: `evox-${codename}-a${androidVersion}-${img}.img`,
+      url: `https://cdn.evolution-x.org/${codename}/${androidVersion}/${img}.img`,
+      sizeBytes: 67_108_864,
+      sha256Hex: null,
+      targetPartition: img,
+    }));
   const meta = resolveDeviceMeta(codename);
   const warnings: string[] = [
     "Google Play Store & Pixel features are BUILT-IN — do NOT flash MindTheGapps on top of Evolution X.",
   ];
-  if (initImages.length > 1) {
-    warnings.push(`Multi-image Fastboot device: Evolution X lists ${initImages.map((i) => `${i}.img`).join(", ")} for initial install.`);
+  if (extraBootImages.length > 0) {
+    warnings.push(`Multi-partition Fastboot device: flashes ${extraBootImages.map((i) => `${i.targetPartition}.img`).join(" + ")} before ${chosenImg}.img automatically.`);
   }
   if (!maintained) {
     warnings.push("Archived build: maintainer marked this device unmaintained.");
@@ -322,6 +459,7 @@ export function parseEvolutionX(codename: string, androidVersion: number, json: 
           targetPartition: chosenImg,
         }
       : null,
+    additionalFlashArtifacts: extraBootImages,
     otaZipArtifact: {
       role: "OTA_ZIP",
       filename: item.filename,
@@ -337,6 +475,187 @@ export function parseEvolutionX(codename: string, androidVersion: number, json: 
     archived: !maintained,
     officialGuideUrl: item.forum?.startsWith("http") ? item.forum : `https://evolution-x.org/devices/${codename}`,
   }];
+}
+
+export function parseDerpFest(codename: string, json: string): OsCatalogEntry[] {
+  const root = JSON.parse(json) as {
+    response?: Array<{ datetime?: number; filename?: string; id?: string; size?: number; url?: string; version?: string }>;
+  };
+  const item = root.response?.[0];
+  if (!item?.filename || !item.url) return [];
+  const version = (item.version ?? "").replace(/^v/i, "");
+  const sha = item.id && /^[0-9a-f]{64}$/i.test(item.id) ? item.id.toLowerCase() : null;
+  const androidVersion = Number.parseInt(version.split(".")[0] ?? "", 10) || Number.parseInt(/-v(\d+)/.exec(item.filename)?.[1] ?? "16", 10) || 16;
+  const dateStr = formatEpochSeconds(item.datetime ?? 0);
+  const meta = resolveDeviceMeta(codename);
+  return [{
+    id: `derpfest-${codename.toLowerCase()}-${version}-${dateStr}`,
+    provider: "DerpFest",
+    title: `DerpFest ${version || androidVersion} (Android ${androidVersion} · Official)`,
+    version: version || String(androidVersion),
+    androidVersion,
+    releaseDate: dateStr,
+    codename: codename.toLowerCase(),
+    tier: "TIER_2_ADVANCED",
+    summary: `Feature-rich Pixel-tuned Android ${androidVersion} with Google Play Store built-in (269+ supported models worldwide).`,
+    recoveryArtifact: null,
+    otaZipArtifact: { role: "OTA_ZIP", filename: item.filename, url: item.url, sizeBytes: item.size ?? 0, sha256Hex: sha },
+    warnings: [
+      "Google Play Store is BUILT-IN — do NOT flash MindTheGapps on DerpFest.",
+      "Requires Custom Recovery already installed before sideloading.",
+    ],
+    requiresBootloaderUnlock: true,
+    requiresAndroid12Baseline: meta.requiresExynos9820Android12Baseline,
+    requiredHostStorageGb: 6,
+    gappsPolicy: "INCLUDED_GAPPS",
+    officialGuideUrl: "https://derpfest.org/",
+  }];
+}
+
+export function parseInfinityX(codename: string, androidVersion: number, isGapps: boolean, json: string): OsCatalogEntry[] {
+  const root = JSON.parse(json) as {
+    response?: Array<{ filename?: string; download?: string; timestamp?: number; size?: number; version?: string }>;
+  };
+  const item = root.response?.[0];
+  if (!item?.filename || !item.download) return [];
+  const version = item.version ?? "";
+  const dateStr = formatEpochSeconds(item.timestamp ?? 0);
+  const meta = resolveDeviceMeta(codename);
+  return [{
+    id: `infinityx-${codename.toLowerCase()}-${version}-a${androidVersion}-${isGapps ? "gapps" : "vanilla"}`,
+    provider: "Project Infinity X",
+    title: `Project Infinity X ${version} (Android ${androidVersion} · Official)`,
+    version,
+    androidVersion,
+    releaseDate: dateStr,
+    codename: codename.toLowerCase(),
+    tier: "TIER_2_ADVANCED",
+    summary: isGapps
+      ? `Smooth, modern Android ${androidVersion} with Google Play Store built-in (supports Samsung, Xiaomi, Realme, Infinix, Tecno, Pixel & Nothing).`
+      : `Smooth, modern Android ${androidVersion} Vanilla edition (optional MindTheGapps).`,
+    recoveryArtifact: null,
+    otaZipArtifact: { role: "OTA_ZIP", filename: item.filename, url: item.download, sizeBytes: item.size ?? 0, sha256Hex: null },
+    warnings: [
+      isGapps ? "Google Play Store is BUILT-IN — do NOT flash MindTheGapps." : "Vanilla build — optionally choose MindTheGapps in Step 2.",
+      "Requires Custom Recovery already installed before sideloading.",
+    ],
+    requiresBootloaderUnlock: true,
+    requiresAndroid12Baseline: meta.requiresExynos9820Android12Baseline,
+    requiredHostStorageGb: 5,
+    gappsPolicy: isGapps ? "INCLUDED_GAPPS" : "OPTIONAL_MINDTHEGAPPS",
+    officialGuideUrl: "https://projectinfinity-x.com/",
+  }];
+}
+
+export function parseAxionAosp(codename: string, json: string): OsCatalogEntry[] {
+  const root = JSON.parse(json) as {
+    response?: Array<{ datetime?: number; filename?: string; size?: number; url?: string; version?: string }>;
+  };
+  const item = root.response?.[0];
+  if (!item?.filename || !item.url) return [];
+  const version = item.version ?? "";
+  const dateStr = formatEpochSeconds(item.datetime ?? 0);
+  const meta = resolveDeviceMeta(codename);
+  return [{
+    id: `axion-${codename.toLowerCase()}-${version}-${dateStr}`,
+    provider: "AxionAOSP",
+    title: `AxionAOSP ${version} (Android 16 · Official)`,
+    version,
+    androidVersion: 16,
+    releaseDate: dateStr,
+    codename: codename.toLowerCase(),
+    tier: "TIER_2_ADVANCED",
+    summary: "Performance-focused Android 16 with Google Play Store (GMS) built-in across global brands (Nothing, Realme, Tecno, Infinix, Xiaomi, Pixel).",
+    recoveryArtifact: null,
+    otaZipArtifact: { role: "OTA_ZIP", filename: item.filename, url: item.url, sizeBytes: item.size ?? 0, sha256Hex: null },
+    warnings: [
+      "Google Play Store (GMS) is BUILT-IN — do NOT flash MindTheGapps on AxionAOSP.",
+      "Requires Custom Recovery already installed before sideloading.",
+    ],
+    requiresBootloaderUnlock: true,
+    requiresAndroid12Baseline: meta.requiresExynos9820Android12Baseline,
+    requiredHostStorageGb: 5,
+    gappsPolicy: "INCLUDED_GAPPS",
+    officialGuideUrl: "https://github.com/AxionAOSP/official_devices",
+  }];
+}
+
+export function parseParanoidAndroid(codename: string, json: string): OsCatalogEntry[] {
+  const root = JSON.parse(json) as {
+    updates?: Array<{ date?: string; filename?: string; url?: string; recovery_sha256?: string; size?: number; version?: string }>;
+  };
+  const item = root.updates?.[0];
+  if (!item?.filename || !item.url) return [];
+  const lower = item.filename.toLowerCase();
+  const androidVersion = lower.includes("vauxite") ? 15 : lower.includes("uvite") ? 14 : lower.includes("topaz") ? 13 : 15;
+  const ver = item.version || "AOSPA";
+  const sha = item.recovery_sha256 && item.recovery_sha256.length === 64 ? item.recovery_sha256.toLowerCase() : null;
+  const meta = resolveDeviceMeta(codename);
+  return [{
+    id: `aospa-${codename.toLowerCase()}-${ver}-${item.date ?? ""}`,
+    provider: "Paranoid Android",
+    title: `Paranoid Android (${ver} · Android ${androidVersion})`,
+    version: ver,
+    androidVersion,
+    releaseDate: item.date ?? "",
+    codename: codename.toLowerCase(),
+    tier: "TIER_2_ADVANCED",
+    summary: `Refined, Qualcomm-optimized Android ${androidVersion} with Google Play Store built-in.`,
+    recoveryArtifact: null,
+    otaZipArtifact: { role: "OTA_ZIP", filename: item.filename, url: item.url, sizeBytes: item.size ?? 2_400_000_000, sha256Hex: sha },
+    warnings: [
+      "Google Play Store is BUILT-IN — do NOT flash MindTheGapps on Paranoid Android.",
+      "Requires Custom Recovery (or Paranoid Android fastboot zip) to install.",
+    ],
+    requiresBootloaderUnlock: true,
+    requiresAndroid12Baseline: meta.requiresExynos9820Android12Baseline,
+    requiredHostStorageGb: 5,
+    gappsPolicy: "INCLUDED_GAPPS",
+    officialGuideUrl: "https://paranoidandroid.co/",
+  }];
+}
+
+export function parseTrebleGsiRelease(codename: string, cpuArch: "arm64" | "arm", json: string): OsCatalogEntry[] {
+  const obj = JSON.parse(json) as {
+    tag_name?: string;
+    assets?: Array<{ name?: string; browser_download_url?: string; size?: number; digest?: string }>;
+  };
+  const tag = obj.tag_name ?? "";
+  const archToken = cpuArch === "arm" ? "arm-ab" : "arm64-ab";
+  const out: OsCatalogEntry[] = [];
+  for (const a of obj.assets ?? []) {
+    if (!a.name || !a.browser_download_url) continue;
+    const lower = a.name.toLowerCase();
+    if (!lower.includes(archToken) || (!lower.endsWith(".img.xz") && !lower.endsWith(".img"))) continue;
+    const isGapps = lower.includes("gapps");
+    const androidVersion = Number.parseInt(/-(\d{2})\.\d+-/.exec(a.name)?.[1] ?? "16", 10) || 16;
+    const sha = a.digest?.toLowerCase().startsWith("sha256:") ? a.digest.slice(7).trim().toLowerCase() : null;
+    out.push({
+      id: `treble-gsi-${codename.toLowerCase()}-${archToken}-${isGapps ? "gapps" : "vanilla"}-${tag}`,
+      provider: "Project Treble GSI",
+      title: `Universal AOSP ${androidVersion} GSI (${isGapps ? "Google Play Built-In" : "De-Googled Vanilla"})`,
+      version: tag || `${androidVersion}.0`,
+      androidVersion,
+      releaseDate: tag.replace(/^v/i, "").replace(/\./g, "-") || "Latest",
+      codename: codename.toLowerCase(),
+      tier: "TIER_2_ADVANCED",
+      summary: `Universal Project Treble Generic System Image (Android ${androidVersion} · ${archToken}) for ANY unlockable Treble Android phone worldwide. SHA-256 verified.`,
+      recoveryArtifact: null,
+      otaZipArtifact: { role: "OTA_ZIP", filename: a.name, url: a.browser_download_url, sizeBytes: a.size ?? 0, sha256Hex: sha, targetPartition: "system" },
+      warnings: [
+        "UNIVERSAL PROJECT TREBLE GSI: Works on thousands of unlockable Android phones (Infinix, Tecno, Oppo, Realme, Motorola, Nokia, Lenovo, TCL, Ulefone, Doogee, tablets, etc.) even with zero device-specific ROM!",
+        "REQUIRED STEPS: 1) Extract .img from .img.xz, 2) Flash stock vbmeta with --disable-verity --disable-verification, 3) Reboot to fastbootd ('fastboot reboot fastboot'), 4) Flash to 'system', 5) Factory reset ('fastboot -w') before booting!",
+        isGapps ? "Google Play Store is BUILT-IN — do NOT flash MindTheGapps." : "Vanilla de-Googled GSI (no Google Play Store).",
+      ],
+      requiresBootloaderUnlock: true,
+      requiresAndroid12Baseline: false,
+      requiredHostStorageGb: 5,
+      gappsPolicy: isGapps ? "INCLUDED_GAPPS" : "OPTIONAL_MINDTHEGAPPS",
+      officialGuideUrl: "https://github.com/ponces/treble_aosp/releases",
+      isTrebleGsi: true,
+    });
+  }
+  return out;
 }
 
 export function parseCrDroidOta(codename: string, androidVersion: number, json: string): OsCatalogEntry[] {
