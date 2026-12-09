@@ -284,7 +284,7 @@ object OsCatalogParsers {
                 add("Keep target battery >=50% during first reboot.")
             }
             if (additionalArtifacts.isNotEmpty()) {
-                add("Multi-partition Fastboot device: OTG OS Flasher will automatically flash ${additionalArtifacts.joinToString(" + ") { it.filename }} before ${selectedRecovery.filename}.")
+                add("Multi-partition Fastboot device: Universal Android Flasher will automatically flash ${additionalArtifacts.joinToString(" + ") { it.filename }} before ${selectedRecovery.filename}.")
             }
         }
         return listOf(

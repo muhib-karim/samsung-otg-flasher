@@ -44,15 +44,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.6.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.7.0"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
           gh release create "$TAG" \
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
-            --title "OTG OS Flasher ${TAG} — Universal Earth-Wide Android Support (38 OEMs · 12 OS Ecosystems · Multi-Partition Fastboot · Treble GSI)" \
-            --notes "Major global expansion (${TAG}, permanent-key in-place update!): expands USB detection to 29 global Android OEM & chipset VIDs (including Vivo/iQOO, Huawei/Honor, LG, HTC, ZTE/Nubia/RedMagic, Nokia/HMD, TCL, Sharp, MediaTek Tecno/Infinix/Itel, Qualcomm, Unisoc); adds live LineageWiki YAML hardware spec fetching with automatic multi-partition Fastboot boot-stack flashing (boot + dtbo + vendor_kernel_boot + init_boot + vbmeta -> vendor_boot/recovery); adds built-in Motorola oem get_unlock_data & Sony/Motorola oem unlock key tools; adds live searchable 38-OEM / 370-device global directory; expands live parallel OS catalog to 12 ecosystems (LineageOS, microG, /e/OS, Evolution X, DerpFest, Project Infinity X, AxionAOSP, Paranoid Android, crDroid, PixelOS, GrapheneOS) + Universal Project Treble AOSP GSI fallback for thousands of unlockable Android phones worldwide!" \
+            --title "Universal Android Flasher ${TAG} — Rebrand, Visual Showcase & Production WebUSB Site" \
+            --notes "Production release (${TAG}, permanent-key in-place update!): rebrands the app and site to Universal Android Flasher (keeping package ID and release signing cert identical for seamless in-place updates), upgrades the WebUSB installer with a dark obsidian-navy product hero, live GitHub release/download telemetry, and full visual showcase artwork (hero banner, 4-step workflow poster, and 12-OS ecosystem poster) across 29 USB VIDs, 38+ OEMs, automatic multi-partition Fastboot boot-stacks, 12 live OS ecosystems, and Project Treble GSI." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

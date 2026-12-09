@@ -239,7 +239,7 @@ internal fun UniversalFlasherScreen(
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
-            title = { Text("OTG OS Flasher v${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold, color = FlasherPalette.InkDark) },
+            title = { Text("Universal Android Flasher v${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold, color = FlasherPalette.InkDark) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -312,7 +312,7 @@ internal fun UniversalFlasherScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "OTG OS Flasher",
+                            "Universal Android Flasher",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = FlasherPalette.InkDark,
@@ -1548,7 +1548,7 @@ internal fun UniversalFlasherScreen(
                         }
                         if (showAboutExpanded) {
                             Text(
-                                "OTG OS Flasher v${BuildConfig.VERSION_NAME} — Universal Android & Samsung OTG OS Installer by Muhib Karim.",
+                                "Universal Android Flasher v${BuildConfig.VERSION_NAME} — Phone-to-Phone USB OTG & WebUSB Android OS Installer by Muhib Karim.",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = FlasherPalette.InkDark,

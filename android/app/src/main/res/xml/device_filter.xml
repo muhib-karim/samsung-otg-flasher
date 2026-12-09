@@ -57,7 +57,7 @@
     <usb-device vendor-id="6018" />
     <!-- Intel Android (0x8087 = 32903) -->
     <usb-device vendor-id="32903" />
-    <!-- Universal Android ADB (0xFF / 0x42 / 0x01) & Fastboot (0xFF / 0x42 / 0x03) for ANY brand on Earth -->
+    <!-- Universal Android ADB (0xFF / 0x42 / 0x01) & Fastboot (0xFF / 0x42 / 0x03) for all compliant Android devices -->
     <usb-device class="255" subclass="66" protocol="1" />
     <usb-device class="255" subclass="66" protocol="3" />
 </resources>

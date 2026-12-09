@@ -1,85 +1,151 @@
-# OTG OS Flasher (`v0.6.0`)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner.png">
+    <img src="docs/assets/hero-banner.png" alt="Universal Android Flasher v0.7.0 — Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer" width="100%">
+  </picture>
+</p>
 
-**Universal Earth-Wide Android & Samsung OS Installer** — connect **any** unlockable Android phone across **38+ OEMs & 29 USB vendor/chipset IDs** and automatically discover every available official OS across **12 live OS ecosystems + Universal Project Treble GSI** (**LineageOS**, **LineageOS for microG**, **/e/OS**, **Evolution X**, **DerpFest**, **Project Infinity X**, **AxionAOSP**, **Paranoid Android**, **crDroid**, **PixelOS**, **GrapheneOS**, and **AOSP Treble GSI**), with automatic multi-partition Fastboot boot-stacks, per-OS Google Apps/MicroG rules, and global regional anti-brick guards — via **Web Flashing (Browser WebUSB · zero install)** OR **Phone-to-Phone Android OTG App**.
+<p align="center"><b>Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer — 38+ OEMs, 12 Live OS Ecosystems, Multi-Partition Fastboot, Samsung Odin &amp; Project Treble GSI.</b></p>
 
-### Two Ways to Flash (Choose Either!)
-- **Option A — Web Flashing (Browser WebUSB · Zero Install):** https://muhib-karim.github.io/samsung-otg-flasher/ *(Chrome, Edge, or Brave — supports all 12 OS catalogs + Treble GSI, live 38-OEM/370+ device search, multi-partition Fastboot, zero-RAM local streaming, live speed/ETA, Samsung Odin, Sideload & Google Apps!)*
-- **Option B — Android Phone-to-Phone OTG App (.apk):** https://github.com/muhib-karim/samsung-otg-flasher/releases/latest *(Zero browser CORS limits across all 12 catalogs + Treble GSI, Shizuku auto USB-C host switching, built-in Motorola/Sony unlock key tools, custom Download Folder & automatic in-app updates!)*
+<p align="center">
+  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases/latest"><img src="https://img.shields.io/badge/Download-v0.7.0%20APK-F6B13E?style=for-the-badge&logo=android&logoColor=071222&labelColor=0B192E" alt="Download v0.7.0 Signed APK"></a>
+  <a href="https://muhib-karim.github.io/samsung-otg-flasher/"><img src="https://img.shields.io/badge/WebUSB-Launch%20Web%20Flasher-34D399?style=for-the-badge&logo=googlechrome&logoColor=071222&labelColor=0B192E" alt="Launch Live WebUSB Flasher"></a>
+  <a href="SAFETY-AND-REGIONS.md"><img src="https://img.shields.io/badge/Guide-Safety%20%26%20Regions-3B82F6?style=for-the-badge&logo=shield&logoColor=white&labelColor=0B192E" alt="Regional and Brand Safety Manual"></a>
+</p>
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0_(Attribution_Required)-blue.svg)](LICENSE)
-[![Verified on Galaxy S10+](https://img.shields.io/badge/Verified_Hardware-Galaxy_S10%2B_(beyond2lte)-0E7A48.svg)](COMPATIBILITY.md)
-[![Live WebUSB Installer](https://img.shields.io/badge/WebUSB-Live_App-0B5FFF.svg)](https://muhib-karim.github.io/samsung-otg-flasher/)
-[![Latest Android APK](https://img.shields.io/badge/Android_OTG_APK-Latest_Release-0E7A48.svg)](https://github.com/muhib-karim/samsung-otg-flasher/releases/latest)
+<p align="center">
+  <img src="https://img.shields.io/badge/Status-Production-34D399?labelColor=0B192E" alt="Status: Production">
+  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases/latest"><img src="https://img.shields.io/github/v/release/muhib-karim/samsung-otg-flasher?color=F6B13E&labelColor=0B192E" alt="Latest release"></a>
+  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases"><img src="https://img.shields.io/github/downloads/muhib-karim/samsung-otg-flasher/total?label=Total%20Downloads&color=38BDF8&labelColor=0B192E" alt="Total Downloads"></a>
+  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases/latest"><img src="https://img.shields.io/github/downloads/muhib-karim/samsung-otg-flasher/latest/total?label=Latest%20Downloads&color=34D399&labelColor=0B192E" alt="Latest Release Downloads"></a>
+  <a href="https://github.com/muhib-karim/samsung-otg-flasher/stargazers"><img src="https://img.shields.io/github/stars/muhib-karim/samsung-otg-flasher?color=F6B13E&labelColor=0B192E" alt="GitHub Stars"></a>
+  <a href="https://github.com/muhib-karim/samsung-otg-flasher/actions/workflows/ci.yml"><img src="https://github.com/muhib-karim/samsung-otg-flasher/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/muhib-karim/samsung-otg-flasher/actions/workflows/deploy-pages.yml"><img src="https://github.com/muhib-karim/samsung-otg-flasher/actions/workflows/deploy-pages.yml/badge.svg" alt="WebUSB Site"></a>
+  <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/Hardware_Verified-Galaxy_S10%2B_(beyond2lte)-0E7A48?labelColor=0B192E" alt="Hardware Verified: Galaxy S10+"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/muhib-karim/samsung-otg-flasher?labelColor=0B192E" alt="License: Apache-2.0"></a>
+</p>
 
-- **Live WebUSB Installer:** https://muhib-karim.github.io/samsung-otg-flasher/
-- **Direct Android OTG App (Phone-to-Phone APK):** https://github.com/muhib-karim/samsung-otg-flasher/releases/latest
-- **Regional, Brand & OS Safety Manual:** [SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)
-- **Verified Hardware & Supported Models:** [COMPATIBILITY.md](COMPATIBILITY.md)
-- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
-- **Report a Bug / Request a Device / Share Feedback:** [GitHub Issues](https://github.com/muhib-karim/samsung-otg-flasher/issues)
+<p align="center">
+  <a href="#install--choose-your-mode"><b>Install</b></a> ·
+  <a href="#4-step-zero-brick-flashing-workflow"><b>Workflow</b></a> ·
+  <a href="#12-live-os-ecosystems--universal-treble-gsi"><b>OS Ecosystems</b></a> ·
+  <a href="#verified-real-world-hardware-test"><b>Hardware Test</b></a> ·
+  <a href="#regional-brand--anti-brick-safety-engine"><b>Safety Engine</b></a> ·
+  <a href="#architecture"><b>Architecture</b></a> ·
+  <a href="#license--mandatory-attribution"><b>License</b></a>
+</p>
+
+> **Production Release (`v0.7.0`):** Open-source universal Android OS installer supporting **Samsung Odin/LOKE v3/v4**, **Multi-Partition AOSP Fastboot & `fastbootd`**, and **USB ADB Sideload** with zero backend servers, zero telemetry, mandatory **SHA-256 verification**, and permanent-key **in-place Android app updates**.
 
 ---
 
 > [!CAUTION]
 > **DISCLAIMER & RISK NOTICE — USE CAREFULLY AT YOUR OWN RISK**
 >
-> Unlocking bootloaders and flashing custom operating systems carries inherent risk, including **permanent erasure of all user data**, **permanent tripping of Samsung Knox (`0x1`)**, and potential **software or hardware bricking** if interrupted, unplugged mid-flash, or used on unsupported/carrier-locked variants.
+> Unlocking bootloaders and flashing custom operating systems permanently **erases all user data**, permanently **trips Samsung Knox (`0x1`)**, and can cause software or hardware bricking if interrupted, unplugged mid-flash, or used on unsupported/carrier-locked variants.
 >
-> Always back up your important data before starting and read every on-screen warning carefully. This software is provided **"AS IS"**, without warranty of any kind. **Muhib Karim and contributors accept NO responsibility or liability** for any bricked devices, voided warranties, or data loss.
+> Always back up important data before starting and read every on-screen warning carefully. This software is provided **"AS IS"**, without warranty of any kind. **Muhib Karim and contributors accept NO responsibility or liability** for bricked devices, voided warranties, or data loss.
+
+---
+
+## Install & Choose Your Mode
+
+Flash any unlockable Android device using either mode — both share the same verified wire protocol engines, live 12-OS catalog, and safety guards:
+
+| Mode | Best For | Direct Link |
+| :--- | :--- | :--- |
+| **Android OTG App (`.apk`)** | **Phone-to-Phone over USB-C OTG** — zero browser CORS limits across all 12 catalogs (incl. LineageOS for microG), Shizuku auto USB-C host switching, custom Download Folder (SAF), per-OS cache Delete, & automatic SHA-256 in-app updates. | **[Download Signed APK (`v0.7.0`)](https://github.com/muhib-karim/samsung-otg-flasher/releases/latest)** |
+| **Web Flasher (WebUSB)** | **Zero App Install** directly in Chrome, Edge, or Brave — supports zero-RAM `File.slice()` local `.zip` streaming, live `% · MB/s · ETA` progress, hotplug reconnect, multi-partition Fastboot, Samsung Odin, Sideload & Google Apps. | **[Launch Live WebUSB Site](https://muhib-karim.github.io/samsung-otg-flasher/)** |
+
+---
+
+## 4-Step Zero-Brick Flashing Workflow
+
+<p align="center">
+  <img src="docs/assets/workflow-poster.png" alt="Universal Android Flasher — 4-Step Zero-Brick Flashing Workflow" width="100%">
+</p>
+
+```mermaid
+flowchart LR
+    S1["1. Connect USB\n29 OEM/Chipset VIDs\nAuto ADB / Fastboot / Odin"] --> S2["2. Choose OS + GApps\n12 Live Catalogs + Treble GSI\nLive LineageWiki Spec"]
+    S2 --> S3["3. Flash Recovery\nSHA-256 Verified\nOdin v3/v4 or Multi-Part Fastboot"]
+    S3 --> S4["4. Install OS + GApps\nUSB OTG / WebUSB Sideload\nLive MB/s & ETA"]
+    S4 --> OK["Status 0 Complete\nNever Re-Lock Guard"]
+```
+
+| Step | What Universal Android Flasher Automates |
+| :--- | :--- |
+| **Step 1 · Connect** | Detects model, exact case codename, CPU ABI (`arm64`/`arm`), A/B slots, Project Treble status, bootloader lock state, and live `LineageWiki` hardware spec (`boot` + `dtbo` + `vendor_kernel_boot` + `vendor_boot`, stock firmware baseline, and button combos). Includes built-in **Motorola `oem get_unlock_data` / Sony `oem unlock 0xKEY`** tools and **Shizuku** auto USB-C host switching. |
+| **Step 2 · Choose OS** | Searches **12 live official OS catalogs + Project Treble GSI** in parallel (plus live **38-OEM / 370+ device** search). Color-coded **Google Apps / MicroG** badges prevent double-flashing or missing Play Store before first boot, with **1-tap "Add Google Apps Only"** for already-flashed LineageOS phones. |
+| **Step 3 · Recovery** | Downloads and verifies **SHA-256** checksums with multi-mirror failover, flashes all required Fastboot boot-stack partitions in order (or Samsung `RECOVERY` using `samloader-rs`/`odin4`-compliant `(0x67, 0x00)` close framing), then collapses cleanly into `✓ Step 3 Complete` so only one green action button is visible at a time. |
+| **Step 4 · Install** | Guides Format Data → `Apply from ADB` (with plain-English reassurance for normal `47%` pauses and `[liblp]` dynamic partition creation), streams OS `.zip` + optional **MindTheGapps** (Stage 4B with A/B slot reboot prompt & signature prompt guidance), and shows live `% · MB/s · ETA` inline inside the active step. |
+
+---
+
+## 12 Live OS Ecosystems + Universal Treble GSI
+
+<p align="center">
+  <img src="docs/assets/ecosystems-poster.png" alt="Universal Android Flasher — 12 Live Official OS Ecosystems &amp; 38+ OEMs" width="100%">
+</p>
+
+Connect any supported phone — or browse our live **38-OEM / 370+ device** directory — to discover every compatible official build automatically:
+
+| # | OS Ecosystem | Google Apps Policy | Coverage & Verification |
+| :--- | :--- | :--- | :--- |
+| 1 | **LineageOS** | `Optional MindTheGapps` | 38 OEMs · 370+ official devices · SHA-256 verified + auto multi-part boot stack |
+| 2 | **LineageOS for microG** | `MicroG + F-Droid Built-In` | Official `.sha256sum` verified recovery + OS `.zip` |
+| 3 | **/e/OS** | `MicroG + App Lounge Built-In` | 298 official devices · SHA-256 verified · sorted Android version descending |
+| 4 | **Evolution X** | `Google Play Built-In` | Android 16/15 · live `recovery.img` / multi-image boot stack + SHA-256 `.zip` |
+| 5 | **DerpFest** | `Google Play Built-In` | 269+ devices (Nothing, Realme, Xiaomi, Pixel, OnePlus, Motorola, ASUS) |
+| 6 | **Project Infinity X** | `Google Play Built-In` | Android 17/16 across Infinix, Tecno, Realme, Samsung, Xiaomi, Pixel, Nothing |
+| 7 | **AxionAOSP** | `Google Play Built-In` | Android 16 GMS across Tecno, Infinix, Realme, Nothing, Xiaomi, Pixel, OnePlus |
+| 8 | **Paranoid Android** | `Google Play Built-In` | Official AOSPA updates API with `recovery_sha256` |
+| 9 | **crDroid** | `Optional MindTheGapps` | Android 16 & 15 official OTA feeds with SHA-256 |
+| 10 | **PixelOS** | `Google Play Built-In` | Official Android 16/15/archive builds clearly badged |
+| 11 | **GrapheneOS** | `Sandboxed Google Play` | Google Pixel exclusive · safe bootloader re-lock guidance |
+| 12 | **Project Treble AOSP GSI** | `GApps or Vanilla` | SHA-256 verified Android 16 GSI (`fastbootd` + AVB0 `--disable-verity`) for thousands of unlockable Treble Android 9–16 devices |
 
 ---
 
 ## Verified Real-World Hardware Test
 
-**End-to-end phone-to-phone flash verified on physical hardware (zero computer):**
+End-to-end phone-to-phone flash verified on physical hardware:
 
-- **Target Phone:** Samsung Galaxy S10+ (`SM-G975F` / `beyond2lte`)
-- **Host Phone:** Samsung Galaxy S23 Ultra running **OTG OS Flasher** (USB-C to USB-C cable)
-- **Migration:** Stock One UI 4.1 (Android 12, `G975FXXSGHWC1`) → **Official LineageOS 23.2 (Android 16, `2026-12-05`)**
-- **Measured Result:**
-  - `recovery.img` (`67.6 MB`) flashed cleanly over Odin/LOKE v3 in **~15 seconds**
-  - `lineage-23.2-20261205-nightly-beyond2lte-signed.zip` (`1.17 GB`) streamed over USB OTG `adb sideload` at **`5.4 MB/s`**
-  - Recovery signature verification: **`192.5 s (result 0)`** → dynamic partition table created → **`script succeeded: result was [1.000000]`** → **`Install completed with status 0.`**
+| Metric | Measured Result |
+| :--- | :--- |
+| **Target Device** | **Samsung Galaxy S10+** (`SM-G975F` / `beyond2lte`) |
+| **Host Device** | **Samsung Galaxy S23 Ultra** running **Universal Android Flasher** over USB-C OTG |
+| **Migration** | Stock One UI 4.1 (Android 12, `G975FXXSGHWC1`) → **Official LineageOS 23.2 (Android 16, `2026-12-05`)** |
+| **Recovery Flash** | `recovery.img` (`67.6 MB`) flashed over Odin/LOKE v3 in **`~15s`** |
+| **OS Sideload** | `lineage-23.2-20261205-nightly-beyond2lte-signed.zip` (`1.17 GB`) streamed at **`5.4 MB/s`** |
+| **On-Device Verification** | Signature verified **`192.5s (result 0)`** → dynamic partitions written → **`script succeeded: result was [1.000000]`** → **`Install completed with status 0`** |
 
-> Only `SM-G975F` (`beyond2lte`) has been physically flash-tested by the author so far. Support for **75+ mapped Samsung & Fastboot Android models** plus **200+ LineageOS & `/e/OS` devices** uses standard Odin/LOKE and AOSP Fastboot protocols — see [COMPATIBILITY.md](COMPATIBILITY.md) and please [submit a Device Test Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md) if you test another model!
-
----
-
-## Designed for Every Unlockable Android Phone on Earth (`v0.6.0`)
-
-1. **Auto-Discovers 12 Official Live OS Ecosystems + Universal Project Treble GSI:**
-   - Queries **12 live upstream OS catalogs in parallel** (with case-aware codename resolution for Nothing `Spacewar`/`Pacman`, Realme `RMX*`, Infinix `X6833B`, Tecno `LH7n`, ASUS `X00TD`!): **LineageOS** (38 OEMs / 370 devices), **LineageOS for microG**, **/e/OS** (298 devices), **Evolution X**, **DerpFest** (269+ devices), **Project Infinity X** (Infinix/Tecno/Realme/Samsung/Xiaomi/Pixel), **AxionAOSP**, **Paranoid Android**, **crDroid (16/15)**, **PixelOS**, **GrapheneOS** (Pixels), PLUS **Universal Project Treble AOSP GSI (`ponces/treble_aosp`)** for thousands of unlockable Treble phones worldwide without a dedicated ROM!
-2. **Live `LineageWiki` Hardware Specs & Automatic Multi-Partition Fastboot Boot-Stacks:**
-   - Live-fetches official device hardware specs (`_data/devices/{codename}.yml`) to automatically download, SHA-256 verify, and flash **multi-partition Fastboot boot-stacks** (`boot` + `dtbo` + `vendor_kernel_boot` + `init_boot` + `vbmeta` → `vendor_boot`/`recovery`) required by Google Pixel 6–9, Nothing, OnePlus, Motorola, Xiaomi, Fairphone, and Sony — plus `fastbootd` userspace GSI support, AVB0 `vbmeta --disable-verity`, and built-in **Motorola `oem get_unlock_data` & Sony/Motorola `oem unlock <KEY>`** tools!
-3. **29 Global USB OEM/Chipset VIDs & 25+ Manufacturer Regional Safety Rules ([SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)):**
-   - Auto-detects Samsung, Google, OnePlus, Motorola, Xiaomi/Redmi/POCO, Fairphone, Nothing/CMF, Sony, ASUS/ROG, Lenovo/ZUK, OPPO/Realme, Vivo/iQOO, Huawei/Honor, LG, HTC, ZTE/Nubia/RedMagic, Nokia/HMD, TCL, Sharp, Kyocera, Meizu, Razer, Nvidia, Amazon, **MediaTek (Tecno/Infinix/Itel/Ulefone/Doogee/Blackview/Unihertz)**, **Qualcomm**, **Unisoc**, and **Intel** — enforcing Samsung US/CA/Japan & One UI 8 blocks, Xiaomi HyperOS/China brick guards, OPPO/Realme Deep Testing notes, Vivo/Huawei/Honor/LG/ASUS lock notices, and universal **NEVER re-lock bootloader on unsigned Custom OSes** protection!
-4. **Explicit Google Apps / MicroG Policy Enforcement & Chronological Non-Technical UX:**
-   - Color-coded badges (`Google Play Built-In`, `Optional Google Apps`, `MicroG Built-In`, `Sandboxed GPlay`, `Universal Treble GSI`, `Auto N-Part Boot Stack`) with strict `Step 1 → Step 2 → Step 3 → Step 4 → Done` layout, inline `% · MB/s · ETA` progress, **1-tap "Add Google Apps Only"** shortcut, custom SAF Download Folder + Delete/Clear All, automatic SHA-256 in-app updates, and hard-denylisted critical partitions (`SBOOT`, `EFS`, `PIT`, `XBL`, `ABL`, `PRELOADER`, `LK`, `NVRAM`, `PROINFO`, etc.).
+> Full supported brand/model tables & community test submissions: **[COMPATIBILITY.md](COMPATIBILITY.md)** · **[Submit a Device Test Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md)**
 
 ---
 
-## Universal Android Device Support
+## Regional, Brand & Anti-Brick Safety Engine
 
-Even though this repository started as `samsung-otg-flasher`, the architecture is built for **all unlockable Android phones**:
+Every major regional lock and brick vector is enforced in code and documented in **[SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)**:
 
-- **Samsung Galaxy (Odin/LOKE v3/v4 + Recovery ADB Sideload):** Galaxy S8–S23, Note 8–20, A-series (`A34/A52/A52s/A53/A54/A71/A72`), Tab S5e/S6 Lite/S7/S7+ — automatically blocks North American (`U/U1/W`) & Japanese (`SC-/J/D`) carrier-locked variants and detects Samsung One UI 8 (Stock Android 16) bootloader lockdown.
-- **Standard Fastboot Android Brands (AOSP Fastboot + Recovery ADB Sideload):** Google Pixel (4a–9 series, Fold, Tablet), Fairphone (3/4/5), Nothing (1/2/2a), OnePlus (7–12, Nord), Xiaomi / POCO / Redmi, Motorola (Edge / Moto G), Sony Xperia (1/5 III–V), ASUS (Zenfone 8–10), plus **any generic ADB/Fastboot Android device** dynamically resolved against all **7 live official OS catalogs**!
-
-Full matrix & regional rules: **[COMPATIBILITY.md](COMPATIBILITY.md)** · **[SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)**
-
----
-
-## Monorepo Architecture
-
-- `packages/loke-protocol-ts` & `android/loke-protocol`: Samsung Odin/LOKE v3/v4 wire protocol (`0x64`–`0x67`), UFS/MMC PIT codec, anti-rollback validator, and controlled allowlisted partition writer.
-- `packages/mode-switcher-ts` & `android/mode-switcher`: Multi-vendor USB classifier (11+ vendor VIDs + universal Android ADB/Fastboot class filters), persisted AOSP 524-byte ADB RSA auth, ADB Device Inspector, AOSP Fastboot Client, Samsung CDC-ACM `AT+SUDDLMOD`, and `sideload-host` engine.
-- `packages/os-catalog-ts` & `android/os-catalog`: Universal `DeviceRegistry` (75+ mapped + dynamic pass-through), live LineageOS / `/e/OS` / crDroid / Samsung FOTA parsers, and consumer Pre-Flight Safety Engine.
-- `android/app`: Native Kotlin + Jetpack Compose Phone-to-Phone USB OTG APK with Shizuku auto USB-C host switching, SAF Download Folder manager, automatic SHA-256 in-app updater, and About/Feedback/License UI.
-- `apps/web-flasher`: React + Vite WebUSB Installer deployed to GitHub Pages.
+- **Hard-Denylisted Critical Partitions:** Blocks writes to `SBOOT`, `CM`, `PARAM`, `EFS`, `PIT`, `BOTA0-2`, `XBL`, `ABL`, `TZ`, `MODEM`, `PRELOADER`, `LK`, `NVRAM`, `NVDATA`, and `PROINFO` across Samsung Odin and Fastboot.
+- **Samsung Regional & Firmware Guards:** Hard-blocks North American (`U`/`U1`/`W`) & Japanese (`SC-`/`SCG`/`SCV`/`J`/`D`) carrier-locked models; detects **Samsung One UI 8 (Stock Android 16)** bootloader lockdown; warns HK/Taiwan/China Snapdragon (`0`) owners never to cross-flash Exynos (`F`/`B`/`N`); guides KG `Prenormal → Checking`, One UI 3+ USB-plugged Recovery combos, SW REV anti-rollback, and full `CSC_*` vs `HOME_CSC` stock restore.
+- **25+ Global OEM Rules:** Surfaces Xiaomi HyperOS Mi Community quotas & **never re-lock China hardware on Global ROM** hard-brick guard, OPPO/Realme Deep Testing, Motorola & Sony unlock portals, Fairphone IMEI unlock codes, Verizon/AT&T Pixel & carrier locks, Vivo/Huawei/Honor/LG/ASUS lock notices, A/B slot reboot rules, and the universal **NEVER re-lock bootloader on unsigned Custom OSes** rule.
 
 ---
 
-## Build & Verify Locally
+## Architecture
+
+| Module | Purpose |
+| :--- | :--- |
+| `packages/loke-protocol-ts` & `android/loke-protocol` | Samsung Odin/LOKE v3/v4 wire protocol (`0x64`–`0x67`), UFS (`4096 B`)/MMC (`512 B`) PIT codec, SW REV anti-rollback validator, and controlled allowlisted partition writer. |
+| `packages/mode-switcher-ts` & `android/mode-switcher` | 29-VID universal USB classifier, persisted AOSP 524-byte ADB RSA auth, ADB Device Inspector (CPU ABI, A/B, Treble, VNDK, dynamic partitions), multi-partition Fastboot + `fastbootd` + AVB0 `vbmeta` + OEM unlock key client, Samsung `AT+SUDDLMOD`, and `sideload-host` streaming engine. |
+| `packages/os-catalog-ts` & `android/os-catalog` | 25+ OEM `DeviceRegistry`, live `LineageWiki` YAML hardware spec parser, 38-OEM/370+ device directory, 12 live OS parsers + Project Treble GSI + MindTheGapps resolver, and Pre-Flight Safety Engine. |
+| `android/app` | Native Kotlin + Jetpack Compose Phone-to-Phone USB OTG APK with Shizuku auto USB-C host switching, SAF Download Folder manager, automatic SHA-256 in-app updater, and About/Feedback/License UI. |
+| `apps/web-flasher` | React + Vite WebUSB Installer deployed to GitHub Pages with zero-RAM local file streaming and live release download stats. |
+
+### Build & Test Locally
 
 ```bash
 npm install
@@ -88,7 +154,6 @@ npm run typecheck
 npm run test
 ```
 
-Android (Gradle 8.10.2 / JDK 17 — automated via GitHub Actions):
 ```bash
 cd android
 gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleRelease
@@ -96,11 +161,11 @@ gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUn
 
 ---
 
-## Feedback & Issues
+## Feedback, Bugs & Contributions
 
-- **Found a bug or UX confusion?** 👉 [Open a Bug Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=bug_report.md)
-- **Tested on a new phone model?** 👉 [Submit a Device Test Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md)
-- **Feature idea or general feedback?** 👉 [Start an Issue](https://github.com/muhib-karim/samsung-otg-flasher/issues/new)
+- **Report a Bug / Issue:** [Open a Bug Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=bug_report.md)
+- **Tested on Another Phone?** [Submit a Device Test Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md)
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md) · **Regional Safety Guide:** [SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)
 
 ---
 

@@ -1,9 +1,15 @@
 # Changelog
 
-All notable changes to **OTG OS Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
+All notable changes to **Universal Android Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
+
+## [v0.7.0] - 2026-12-09
+### Universal Android Flasher Rebrand, Visual Showcase & Production WebUSB Site
+- **Rebranded to Universal Android Flasher:** Updated Android launcher app name (`strings.xml`), foreground service notification title, Jetpack Compose UI, WebUSB PWA header/manifest/OpenGraph tags, `NOTICE`, and repository documentation — while keeping `applicationId` (`dev.muhibkarim.samsungotg.app`) and the permanent release signing certificate identical for seamless 1-tap in-place updates.
+- **Production Visual Showcase & Download Counters:** Added custom hero banner (`docs/assets/hero-banner.png`), 4-step flashing workflow poster (`docs/assets/workflow-poster.png`), and 12-OS ecosystems poster (`docs/assets/ecosystems-poster.png`), plus live Shields.io **Total Downloads**, **Latest Release Downloads**, **Release**, **Stars**, and **CI / Pages** badges in `README.md`.
+- **Upgraded Live WebUSB Site (`apps/web-flasher`):** Polished obsidian-navy hero showcase header with live GitHub release & download telemetry, responsive pill summary bar, custom hero artwork, and end-to-end verified production build.
 
 ## [v0.6.0] - 2026-12-09
-### Universal Earth-Wide Android Expansion (29 Global USB VIDs · 38 OEMs / 370+ Devices · 12 OS Ecosystems + Project Treble GSI · Multi-Partition Fastboot)
+### Universal Android Expansion (29 Global USB VIDs · 38 OEMs / 370+ Devices · 12 OS Ecosystems + Project Treble GSI · Multi-Partition Fastboot)
 - **29 Global Android OEM & Silicon Vendor USB VIDs:** Expanded `device_filter.xml`, Kotlin `ModeSwitcher`, TypeScript `mode-switcher-ts`, and WebUSB filters from 11 to **29 VIDs** (adding Vivo/iQOO, Huawei/Honor, LG, HTC, ZTE/Nubia/RedMagic, Nokia/HMD, TCL, Sharp, Kyocera, Meizu, Razer, Nvidia Shield, Amazon Fire, MediaTek Tecno/Infinix/Itel, Qualcomm, Unisoc/Spreadtrum, and Intel) alongside universal ADB (`0xFF/0x42/0x01`) and Fastboot (`0xFF/0x42/0x03`) class detection.
 - **Live `LineageWiki` Hardware Spec Fetcher & Automatic Multi-Partition Fastboot Boot-Stacks:**
   - Live-fetches `_data/devices/{codename}.yml` for 370+ models to obtain exact `before_recovery_install` boot-stack partitions (`boot`, `dtbo`, `vendor_kernel_boot`, `init_boot`, `vbmeta`), `recovery_partition_name`, A/B slot status, stock Android firmware baseline, and sanitized physical button combos.

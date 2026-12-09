@@ -338,10 +338,11 @@ export function App(): React.ReactElement {
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarFilename, setTarFilename] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([
-    `[${nowStamp()}] OTG OS Flasher v0.6.0 ready — universal Earth-wide Android & Samsung WebUSB installer (38 OEMs · 12 OS ecosystems + Treble GSI).`,
+    `[${nowStamp()}] Universal Android Flasher v0.7.0 ready — WebUSB & Phone-to-Phone OTG OS Installer (38+ OEMs · 12 OS ecosystems + Treble GSI).`,
   ]);
+  const [releaseStats, setReleaseStats] = useState<{ latestTag: string; totalDownloads: number } | null>(null);
 
-  // Load live 38-OEM / 370+ device directory silently on startup for universal search!
+  // Load live 38-OEM / 370+ device directory + GitHub release download stats silently on startup
   useEffect(() => {
     fetch("https://download.lineageos.org/api/v2/oems")
       .then(async (r) => (r.ok ? parseLineageOemsJson(await r.text()) : []))
@@ -350,6 +351,19 @@ export function App(): React.ReactElement {
       })
       .catch(() => {
         // Offline fallback uses built-in DeviceRegistry
+      });
+    fetch("https://api.github.com/repos/muhib-karim/samsung-otg-flasher/releases?per_page=30")
+      .then(async (r) => (r.ok ? ((await r.json()) as Array<{ tag_name?: string; assets?: Array<{ download_count?: number }> }>) : []))
+      .then((rels) => {
+        if (!Array.isArray(rels) || rels.length === 0) return;
+        const total = rels.reduce(
+          (sum, rel) => sum + (rel.assets ?? []).reduce((aSum, a) => aSum + (a.download_count ?? 0), 0),
+          0,
+        );
+        setReleaseStats({ latestTag: rels[0]?.tag_name ?? "v0.7.0", totalDownloads: total });
+      })
+      .catch(() => {
+        // Ignore GitHub rate limit
       });
   }, []);
 
@@ -1248,16 +1262,16 @@ export function App(): React.ReactElement {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
-            <div className="brand-mark">OS</div>
+            <div className="brand-mark">UAF</div>
             <div>
-              <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Earth-Wide Android &amp; Samsung WebUSB Installer · v0.6.0</div>
+              <h1>Universal Android Flasher</h1>
+              <div className="brand-sub">Browser WebUSB &amp; Phone-to-Phone OTG OS Installer · v0.7.0</div>
             </div>
           </div>
           <div className="actions-row">
             <span className={`badge ${conn.kind === "none" ? "badge-muted" : "badge-ok"}`}>{modeLabel()}</span>
             <a className="btn-link" href={RELEASES_URL} target="_blank" rel="noreferrer">
-              Android OTG App (.apk)
+              Download Android APK
             </a>
             {conn.kind !== "none" && (
               <button onClick={handleDisconnect} disabled={busy}>
@@ -1269,6 +1283,34 @@ export function App(): React.ReactElement {
       </header>
 
       <main className="wizard-shell">
+        <section className="hero-showcase" aria-label="Universal Android Flasher overview">
+          <img
+            className="hero-banner-img"
+            src="./assets/hero-banner.png"
+            alt="Universal Android Flasher — Phone-to-Phone USB OTG and Browser WebUSB OS Installer"
+          />
+          <div className="hero-bar">
+            <div className="hero-stats">
+              <span className="hero-pill">12 Live OS Ecosystems + Treble GSI</span>
+              <span className="hero-pill">38+ OEMs · 29 USB VIDs</span>
+              <span className="hero-pill hero-pill-ok">✓ SHA-256 Verified</span>
+              {releaseStats && (
+                <span className="hero-pill hero-pill-gold">
+                  {releaseStats.latestTag} · {releaseStats.totalDownloads.toLocaleString()} Downloads
+                </span>
+              )}
+            </div>
+            <div className="actions-row">
+              <a className="small-link" style={{ color: "#7dd3fc" }} href={GITHUB_SAFETY_GUIDE_URL} target="_blank" rel="noreferrer">
+                Safety &amp; Regions Guide
+              </a>
+              <a className="small-link" style={{ color: "#fcd34d" }} href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
+                GitHub Repo
+              </a>
+            </div>
+          </div>
+        </section>
+
         {!webUsbAvailable ? (
           <div className="banner banner-warn">
             <strong>Browser note:</strong> Web Flashing (WebUSB) works in <strong>Chrome, Edge, or Brave</strong> (Android, ChromeOS, Linux, macOS, Windows). Try <strong>Demo Mode</strong> below or install the native{" "}
@@ -1951,10 +1993,10 @@ export function App(): React.ReactElement {
           <summary className="advanced-summary">About, Disclaimer, License (Attribution Required) &amp; Feedback</summary>
           <div className="advanced-body">
             <p className="muted">
-              <strong>OTG OS Flasher v0.6.0</strong> — Universal Earth-Wide Android &amp; Samsung OTG / WebUSB OS Installer created by <strong>Muhib Karim</strong>.
+              <strong>Universal Android Flasher v0.7.0</strong> — Open-source Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer created by <strong>Muhib Karim</strong>.
             </p>
             <div className="banner banner-ok">
-              <strong>Global Coverage &amp; Hardware Verification:</strong> Confirmed end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Covers <strong>29 global USB OEM/chipset VIDs</strong>, <strong>38 OEMs / 370+ LineageOS + 298 /e/OS devices</strong>, <strong>12 live OS ecosystems</strong>, automatic multi-partition Fastboot boot-stacks, and <strong>Universal Project Treble AOSP GSI</strong> for thousands of unlockable Android phones worldwide!
+              <strong>Global Coverage &amp; Hardware Verification:</strong> Confirmed end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Covers <strong>29 USB OEM &amp; chipset VIDs</strong>, <strong>38+ OEMs / 370+ LineageOS + 298 /e/OS devices</strong>, <strong>12 live OS ecosystems</strong>, automatic multi-partition Fastboot boot-stacks, and <strong>Universal Project Treble AOSP GSI</strong>!
             </div>
             <div className="banner banner-danger">
               <strong>Disclaimer &amp; Limitation of Liability:</strong> Unlocking bootloaders and flashing custom OSes permanently erases data, permanently trips Samsung Knox (0x1), and can soft-brick or brick a device if interrupted or misused. Provided AS-IS with NO warranty; Muhib Karim and contributors accept NO responsibility for any damage or data loss.

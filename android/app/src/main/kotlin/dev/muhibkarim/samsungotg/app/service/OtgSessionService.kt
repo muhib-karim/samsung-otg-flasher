@@ -62,7 +62,7 @@ class OtgSessionService : Service() {
     private fun buildNotification(text: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_otg_launcher)
-            .setContentTitle("Samsung OTG Flasher")
+            .setContentTitle("Universal Android Flasher")
             .setContentText(text)
             .setOngoing(true)
             .build()

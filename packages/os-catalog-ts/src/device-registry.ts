@@ -356,7 +356,7 @@ function vendorRulesForFastboot(vendor: string): {
         vendorUnlockNote: "Transsion (Tecno / Infinix / Itel) models with 'OEM unlocking' enabled unlock via Fastboot ('fastboot flashing unlock'); some newer HiOS/XOS builds restrict unlocking.",
         regionalWarnings: [
           "Many Infinix & Tecno devices run MediaTek chipsets and support Project Infinity X, AxionAOSP, or universal Project Treble GSIs via fastbootd + vbmeta --disable-verity!",
-          "NEVER flash critical MediaTek partitions (preloader, lk, nvram, proinfo) — OTG OS Flasher hard-blocks them automatically.",
+          "NEVER flash critical MediaTek partitions (preloader, lk, nvram, proinfo) — Universal Android Flasher hard-blocks them automatically.",
         ],
       };
     case "htc":

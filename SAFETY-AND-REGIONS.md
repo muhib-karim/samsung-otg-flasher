@@ -1,7 +1,7 @@
 # Universal Android & Samsung Safety, Regional & OS Field Manual
 
 > [!CAUTION]
-> **READ BEFORE FLASHING:** Unlocking bootloaders and installing custom operating systems permanently erases all user data, permanently trips Samsung Knox (`0x1`), and can brick a device if regional locks, chipset variants, or bootloader re-lock rules are ignored. **OTG OS Flasher** enforces these protections automatically in code — this guide explains every rule across brands, regions, and operating systems so no user gets trapped.
+> **READ BEFORE FLASHING:** Unlocking bootloaders and installing custom operating systems permanently erases all user data, permanently trips Samsung Knox (`0x1`), and can brick a device if regional locks, chipset variants, or bootloader re-lock rules are ignored. **Universal Android Flasher** enforces these protections automatically in code — this guide explains every rule across brands, regions, and operating systems so no user gets trapped.
 
 ---
 
@@ -15,7 +15,7 @@
   2. **GrapheneOS** on a supported **Google Pixel** (which flashes custom Verified Boot AVB keys via the official GrapheneOS Web Installer).
 
 ### 1.2 Google Apps (Play Store / MicroG) Rules Per Operating System
-Installing the wrong GApps package — or installing it *after* booting — causes Google Play Services crashes or bootloops. **OTG OS Flasher** detects and enforces each OS's exact policy automatically:
+Installing the wrong GApps package — or installing it *after* booting — causes Google Play Services crashes or bootloops. **Universal Android Flasher** detects and enforces each OS's exact policy automatically:
 
 | Operating System | Google Apps Policy | What You Should Do |
 | :--- | :--- | :--- |
@@ -28,7 +28,7 @@ Installing the wrong GApps package — or installing it *after* booting — caus
 | **GrapheneOS** *(Pixel Only)* | `SANDBOXED_GPLAY` | **NEVER** flash MindTheGapps! Install official **Sandboxed Google Play** cleanly inside the GrapheneOS Apps store *after* booting. |
 
 **Important MindTheGapps Recovery Notes:**
-- **CPU Architecture Match:** Always match target CPU ABI (`arm64` vs `arm`) and exact Android version (11–17). OTG OS Flasher reads `ro.product.cpu.abi` and fetches the exact official MindTheGapps release automatically.
+- **CPU Architecture Match:** Always match target CPU ABI (`arm64` vs `arm`) and exact Android version (11–17). Universal Android Flasher reads `ro.product.cpu.abi` and fetches the exact official MindTheGapps release automatically.
 - **"Signature verification failed — Install anyway?"** Tap **YES**! This prompt is **100% normal** for MindTheGapps because Google Apps are signed separately from LineageOS.
 - **Already booted without Google Apps?** Because Android caches system permissions on first boot, adding Google Apps later requires **Factory reset -> Format data** in Recovery before sideloading MindTheGapps.
 
@@ -52,17 +52,17 @@ Installing the wrong GApps package — or installing it *after* booting — caus
 | **`N`** | South Korea | **Yes** *(pre-One UI 8)* | Generally shares Exynos codename with `F`/`B` on S10/Note 10 (verify exact codename). |
 | **`E` / `M`** | India / Latin America / Middle East | **Yes** *(pre-One UI 8)* | Verify exact chipset codename (`q` vs `lte`/`s`). |
 | **`0`** *(e.g. `SM-G9750`, `SM-S9180`)* | Hong Kong / Taiwan / China Open (Snapdragon) | **Yes** *(pre-One UI 8)* | **DIFFERENT CHIPSET & CODENAME** from Global Exynos `F` (`beyond2qlte` ≠ `beyond2lte`)! **NEVER cross-flash Exynos builds onto `0` models!** |
-| **`U` / `U1` / `W`** | USA Carriers / USA Unlocked / Canada | **NO (PERMANENTLY LOCKED)** | Hard-blocked by OTG OS Flasher. No `OEM unlocking` toggle exists in hardware. |
-| **`J` / `D` / `SC-*` / `SCG*` / `SCV*`** | Japan Carriers (DoCoMo / au / SoftBank) | **NO (PERMANENTLY LOCKED)** | Hard-blocked by OTG OS Flasher. Bootloader cannot be unlocked. |
+| **`U` / `U1` / `W`** | USA Carriers / USA Unlocked / Canada | **NO (PERMANENTLY LOCKED)** | Hard-blocked by Universal Android Flasher. No `OEM unlocking` toggle exists in hardware. |
+| **`J` / `D` / `SC-*` / `SCG*` / `SCV*`** | Japan Carriers (DoCoMo / au / SoftBank) | **NO (PERMANENTLY LOCKED)** | Hard-blocked by Universal Android Flasher. Bootloader cannot be unlocked. |
 
 ### 2.2 Samsung One UI 8 (Stock Android 16) Global Bootloader Lockdown
 - Starting with **One UI 8 (Stock Android 16)** in 2025–2026, Samsung permanently removed the `OEM unlocking` toggle and stripped bootloader-unlock support globally across Stock One UI 8 devices and updates.
-- OTG OS Flasher automatically detects locked Stock Samsung phones running Android 16+ and blocks unlock attempts with a clear explanation instead of failing mysteriously. Pre-One UI 8 stock Samsung models remain unlockable.
+- Universal Android Flasher automatically detects locked Stock Samsung phones running Android 16+ and blocks unlock attempts with a clear explanation instead of failing mysteriously. Pre-One UI 8 stock Samsung models remain unlockable.
 
 ### 2.3 Samsung Knox Guard (`KG STATUS: Prenormal`), Anti-Rollback & Stock Restore
 - **Knox Guard (`Prenormal` → `Checking`):** Right after unlocking or factory-resetting a Samsung phone, Samsung briefly sets `KG STATUS: PRENORMAL`, which blocks custom recoveries. Connect the phone to **Wi-Fi** on the Welcome screen for ~1 minute (you can skip signing into accounts!) so Samsung's server flips KG to `CHECKING`.
 - **One UI 3+ USB Cable Requirement for Recovery:** On modern Samsung bootloaders, holding Recovery buttons (`Vol Up + Bixby + Power` or `Vol Up + Power`) **only enters Recovery while a USB cable is plugged in**. Without USB connected, Samsung boots straight into normal Android and overwrites Custom Recovery!
-- **Exynos 9820/9825 Android 12 Firmware Baseline:** Galaxy S10e/S10/S10+/S10 5G and Note 10/10+/10+ 5G MUST be updated to official Stock Android 12 firmware before installing Android 13–16 custom OSes (enforced automatically by OTG OS Flasher's Pre-Flight Safety Engine).
+- **Exynos 9820/9825 Android 12 Firmware Baseline:** Galaxy S10e/S10/S10+/S10 5G and Note 10/10+/10+ 5G MUST be updated to official Stock Android 12 firmware before installing Android 13–16 custom OSes (enforced automatically by Universal Android Flasher's Pre-Flight Safety Engine).
 - **Anti-Rollback (`SW REV. CHECK FAIL`):** Samsung's binary revision bit (5th character from the right in PDA/BL, e.g. `G` in `G975FXXSGHWC1`) is burned into hardware eFuses and can **never** be downgraded to a lower revision.
 - **Returning to Official Samsung Stock (`CSC` vs `HOME_CSC`):** When reverting from a Custom OS back to Stock Samsung firmware, **ALWAYS** flash full **`CSC_*`** (never `HOME_CSC_*`). Flashing `HOME_CSC` leaves custom dynamic partitions / `/omr` / `/metadata` mismatched and causes an instant bootloop!
 
@@ -74,7 +74,7 @@ Installing the wrong GApps package — or installing it *after* booting — caus
 - **Global / Google Store Unlocked:** Gold standard — direct `fastboot flashing unlock` with no waiting period or unlock portal.
 - **Verizon & Carrier-Locked AT&T Pixels:** `OEM unlocking` is permanently greyed out in hardware — even after carrier SIM unlock.
 - **GrapheneOS:** Exclusive to Google Pixels; use the official [GrapheneOS Web Installer](https://grapheneos.org/install/web) for initial installation so custom Verified Boot (AVB) keys allow safely re-locking the bootloader.
-- **Multi-Image Initial Flashes:** Modern Tensor Pixels (Pixel 6–9) often require multiple initial partitions (`boot`, `dtbo`, `vendor_kernel_boot`, `vendor_boot`) on some ROMs like Evolution X. OTG OS Flasher inspects `initial_installation_images` and warns clearly whenever more than one partition is required.
+- **Multi-Image Initial Flashes:** Modern Tensor Pixels (Pixel 6–9) often require multiple initial partitions (`boot`, `dtbo`, `vendor_kernel_boot`, `vendor_boot`) on some ROMs like Evolution X. Universal Android Flasher inspects `initial_installation_images` and warns clearly whenever more than one partition is required.
 
 ### Xiaomi / Redmi / POCO
 - **Global Models:** Require binding a Mi Account in Settings (`Mi Unlock status`) + requesting unlock permission inside the **Xiaomi Community** app + waiting **7–30 days** before Fastboot unlock is permitted.
@@ -122,12 +122,12 @@ Installing the wrong GApps package — or installing it *after* booting — caus
 
 ### ZTE / Nubia / RedMagic & Transsion (Tecno / Infinix / Itel)
 - **Nubia / RedMagic:** Select global gaming models unlock directly via Fastboot after enabling `OEM unlocking`; carrier ZTE variants are locked.
-- **Transsion (Tecno / Infinix / Itel):** MediaTek models that expose `OEM unlocking` unlock via `fastboot flashing unlock`. Many Infinix & Tecno devices have active **Project Infinity X** & **AxionAOSP** builds or support **Universal Project Treble AOSP GSI** via `fastbootd`! OTG OS Flasher hard-blocks critical MediaTek partitions (`preloader`, `lk`, `nvram`, `nvdata`, `proinfo`) automatically.
+- **Transsion (Tecno / Infinix / Itel):** MediaTek models that expose `OEM unlocking` unlock via `fastboot flashing unlock`. Many Infinix & Tecno devices have active **Project Infinity X** & **AxionAOSP** builds or support **Universal Project Treble AOSP GSI** via `fastbootd`! Universal Android Flasher hard-blocks critical MediaTek partitions (`preloader`, `lk`, `nvram`, `nvdata`, `proinfo`) automatically.
 
 ### Universal Project Treble GSI (Thousands of Unlockable Android 9–16 Phones Worldwide)
 Even if a phone has **zero** device-specific custom ROMs (e.g. budget MediaTek/Unisoc/Qualcomm phones, tablets, Ulefone, Doogee, Blackview, Unihertz, TCL, Sharp, Infinix, Tecno, Realme, Lenovo, Nokia), **Project Treble (`ro.treble.enabled=true`)** allows installing **Official AOSP 16 GSI** (`ponces/treble_aosp`, GApps or Vanilla, SHA-256 verified):
 1. Verify unlocked bootloader and matching stock `vbmeta.img`.
-2. Disable AVB verity/verification on `vbmeta` (`AVB0` flags `0x03`, built into OTG OS Flasher's `FastbootClient.flashVbmetaDisabled`).
+2. Disable AVB verity/verification on `vbmeta` (`AVB0` flags `0x03`, built into Universal Android Flasher's `FastbootClient.flashVbmetaDisabled`).
 3. Transition to userspace **`fastbootd`** (`fastboot reboot fastboot` — required for dynamic `super` partitions!).
 4. Flash extracted `.img` to logical `system` partition inside `fastbootd`.
 5. Wipe userdata (`fastboot erase userdata` / `fastboot -w`) before first boot.
@@ -136,7 +136,7 @@ Even if a phone has **zero** device-specific custom ROMs (e.g. budget MediaTek/U
 
 ## 4. All 12 Live Official OS Ecosystems + Project Treble GSI Auto-Queried Per Model
 
-When you connect ANY phone (or search our live **38-OEM / 370+ device** directory), **OTG OS Flasher** fetches your live hardware spec from **`LineageOS/lineage_wiki`** AND queries **12 live upstream OS catalogs + Project Treble GSI in parallel**:
+When you connect ANY phone (or search our live **38-OEM / 370+ device** directory), **Universal Android Flasher** fetches your live hardware spec from **`LineageOS/lineage_wiki`** AND queries **12 live upstream OS catalogs + Project Treble GSI in parallel**:
 
 1. **LineageOS (Official v2 API — 38 OEMs, 370 devices)** — `OPTIONAL_MINDTHEGAPPS`, SHA-256 verified + automatic multi-partition Fastboot boot-stack (`boot` + `dtbo` + `vendor_kernel_boot` + `init_boot` + `vbmeta` → `vendor_boot`/`recovery`)!
 2. **LineageOS for microG (Official)** — `BUILT_IN_MICROG`, `.sha256sum` verified on recovery & zip.

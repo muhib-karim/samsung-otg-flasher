@@ -1,9 +1,9 @@
 {
-  "name": "OTG OS Flasher",
-  "short_name": "OTG Flasher",
-  "description": "Universal WebUSB Android & Samsung OS Installer (Odin/Loke, Fastboot, ADB Sideload, Live LineageOS & /e/OS Catalog)",
+  "name": "Universal Android Flasher",
+  "short_name": "Android Flasher",
+  "description": "Universal WebUSB & Phone-to-Phone USB OTG Android OS Installer supporting 38+ OEMs, 12 live OS ecosystems, Samsung Odin, Multi-Partition Fastboot, ADB Sideload & Project Treble GSI.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f4f6f8",
-  "theme_color": "#0f1c2e"
+  "background_color": "#071222",
+  "theme_color": "#071222"
 }

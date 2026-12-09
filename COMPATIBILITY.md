@@ -6,17 +6,17 @@
 
 ## 1. End-to-End Hardware Verified Devices
 
-Devices listed here have been **physically flashed from Stock Android to a Custom OS end-to-end** using **OTG OS Flasher** (Phone-to-Phone USB-C OTG, zero computer involved):
+Devices listed here have been **physically flashed from Stock Android to a Custom OS end-to-end** using **Universal Android Flasher** (Phone-to-Phone USB-C OTG):
 
 | Target Device | Model / Codename | Protocol | Starting OS | Installed OS | Host Device | Observed Performance & Result |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Samsung Galaxy S10+** | `SM-G975F` (`beyond2lte`) | Samsung Odin/LOKE v3 + Recovery ADB Sideload | Stock One UI 4.1 (Android 12, `G975FXXSGHWC1`) | **Official LineageOS 23.2 (Android 16, `2026-12-05`)** | Samsung Galaxy S23 Ultra (`OTG OS Flasher`) | **100% PASS** — `recovery.img` (`67.6 MB`) flashed in `15s`; `1.17 GB` OS streamed at `5.4 MB/s`; ZIP signature verified `192.5s (result 0)`; dynamic partition table created; `script succeeded: result was [1.000000]`; `Install completed with status 0`. |
+| **Samsung Galaxy S10+** | `SM-G975F` (`beyond2lte`) | Samsung Odin/LOKE v3 + Recovery ADB Sideload | Stock One UI 4.1 (Android 12, `G975FXXSGHWC1`) | **Official LineageOS 23.2 (Android 16, `2026-12-05`)** | Samsung Galaxy S23 Ultra (`Universal Android Flasher`) | **100% PASS** — `recovery.img` (`67.6 MB`) flashed in `15s`; `1.17 GB` OS streamed at `5.4 MB/s`; ZIP signature verified `192.5s (result 0)`; dynamic partition table created; `script succeeded: result was [1.000000]`; `Install completed with status 0`. |
 
 ---
 
 ## 2. Supported Device Families (Protocol Ready · Community Testing Welcome)
 
-**OTG OS Flasher** covers **every unlockable Android manufacturer and chipset on Earth**:
+**Universal Android Flasher** covers unlockable Android manufacturers and chipsets across global markets:
 
 - **29 Global USB OEM & Chipset Vendor IDs + Universal Android ADB/Fastboot Classes:** Instant USB detection for Samsung, Google, OnePlus, Motorola, Xiaomi/Redmi/POCO, Fairphone, Nothing/CMF, Sony, ASUS/ROG, Lenovo/ZUK, OPPO/Realme, Vivo/iQOO, Huawei/Honor, LG, HTC, ZTE/Nubia/RedMagic, Nokia/HMD, TCL/Alcatel, Sharp, Kyocera, Meizu, Razer, Nvidia Shield, Amazon Fire, **MediaTek** (Tecno/Infinix/Itel/Ulefone/Doogee/Blackview/Unihertz), **Qualcomm**, **Unisoc/Spreadtrum**, and **Intel**!
 - **Live 38-OEM / 370+ Device Directory + 298 `/e/OS` Models + Live `LineageWiki` Hardware Specs:** Automatically fetches each model's exact boot-stack partitions (`boot` + `dtbo` + `vendor_kernel_boot` + `init_boot` + `vbmeta` → `vendor_boot`/`recovery`), A/B slot flag, stock firmware baseline, and hardware button combos at runtime!
@@ -49,6 +49,6 @@ Additionally, **75+ popular models** are explicitly mapped with friendly market 
 
 ## 3. Tested on Another Phone? Help Expand This List!
 
-If you test **OTG OS Flasher** on another Android or Samsung phone, please submit a quick test report so we can mark it **Verified on Hardware**!
+If you test **Universal Android Flasher** on another Android or Samsung phone, please submit a quick test report so we can mark it **Verified on Hardware**!
 
 👉 **[Submit a Device Test Report on GitHub](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md)**
