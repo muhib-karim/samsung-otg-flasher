@@ -299,8 +299,15 @@ class MainActivity : ComponentActivity() {
                     activeDevice = null
                     attemptedAutoInspectDeviceName = null
                     permissionRequestedFor = null
+                    if (uiState.value.pipelineStage == AutoPipelineStage.IDLE) {
+                        activeRunSeq++
+                        closeActiveTransport()
+                        activeJob?.cancel()
+                    }
                     uiState.update {
                         it.copy(
+                            busy = if (it.pipelineStage == AutoPipelineStage.IDLE) false else it.busy,
+                            transferBanner = if (it.pipelineStage == AutoPipelineStage.IDLE) null else it.transferBanner,
                             deviceSummary = "Phone unplugged — plug it back in whenever ready.",
                             modeLabel = "DISCONNECTED",
                             demoMode = false,
@@ -1094,12 +1101,17 @@ class MainActivity : ComponentActivity() {
                 if (uiState.value.recoverySha256 == null) {
                     os.recoveryArtifact?.let { rec ->
                         val eta = TransferEtaTracker(rec.sizeBytes)
-                        val verified = ArtifactDownloader.downloadAndVerify(applicationContext, rec) { prog ->
+                        val verified = ArtifactDownloader.downloadAndVerify(
+                            context = applicationContext,
+                            artifact = rec,
+                            onMirrorLog = { appendLog(it) },
+                        ) { prog ->
                             val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
                             uiState.update {
                                 it.copy(
                                     transferBanner = ActiveTransferBanner(
                                         title = if (prog.verifyingSha256) "Verifying Recovery file..." else "Downloading Recovery (${rec.sizeBytes / (1024 * 1024)} MB)",
+                                        subtitle = prog.activeMirrorHost?.let { h -> "Mirror: $h" },
                                         percent = stats.percent,
                                         speedLabel = stats.formatSpeed(),
                                         etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
@@ -1116,12 +1128,17 @@ class MainActivity : ComponentActivity() {
                 if (uiState.value.otaZipSha256 == null) {
                     os.otaZipArtifact?.let { ota ->
                         val eta = TransferEtaTracker(ota.sizeBytes)
-                        val verified = ArtifactDownloader.downloadAndVerify(applicationContext, ota) { prog ->
+                        val verified = ArtifactDownloader.downloadAndVerify(
+                            context = applicationContext,
+                            artifact = ota,
+                            onMirrorLog = { appendLog(it) },
+                        ) { prog ->
                             val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
                             uiState.update {
                                 it.copy(
                                     transferBanner = ActiveTransferBanner(
                                         title = if (prog.verifyingSha256) "Verifying OS file..." else "Downloading ${os.provider} ${os.version}",
+                                        subtitle = prog.activeMirrorHost?.let { h -> "Mirror: $h" },
                                         percent = stats.percent,
                                         speedLabel = stats.formatSpeed(),
                                         etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),

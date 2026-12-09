@@ -210,4 +210,32 @@ class OsCatalogAndSafetyTest {
         assertEquals("5ebd47e411613aae8588bd39a253a6828ff67481134e7a96b4aa89d29f39aee2", sha)
         assertNull(AppUpdateChecker.parseSha256Text("not-a-sha"))
     }
+
+    @Test
+    fun `MirrorFailover extracts unique HTTPS mirrors from MirrorBits HTML and skips failed hosts`() {
+        val sampleHtml = """
+            <ul>
+              <li><a href="https://mirrors.ocf.berkeley.edu/lineageos/full/beyond2lte/20261205/recovery.img">berkeley</a></li>
+              <li><a href="https://mirror.accum.se/mirror/lineageos/full/beyond2lte/20261205/recovery.img">accum-1</a></li>
+              <li><a href="https://mirror.accum.se/mirror/lineageos/full/beyond2lte/20261205/recovery.img">accum-dup</a></li>
+              <li><a href="http://insecure.example.com/recovery.img">http-ignored</a></li>
+              <li><a href="https://ftp.fau.de/lineageos/full/beyond2lte/20261205/recovery.img">fau</a></li>
+              <li><a href="https://mirrorbits.lineageos.org/full/beyond2lte/20261205/recovery.img">self</a></li>
+            </ul>
+        """.trimIndent()
+        val parsed = MirrorFailover.parseMirrorBitsHtml(sampleHtml, "recovery.img")
+        assertEquals(3, parsed.size)
+        assertTrue(parsed[0].contains("mirrors.ocf.berkeley.edu"))
+        assertTrue(parsed[1].contains("mirror.accum.se"))
+        assertTrue(parsed[2].contains("ftp.fau.de"))
+
+        val filtered = MirrorFailover.buildCandidateUrls(
+            primaryUrl = "https://mirrorbits.lineageos.org/full/beyond2lte/20261205/recovery.img",
+            mirrorListUrls = parsed,
+            failedHosts = setOf("mirrors.ocf.berkeley.edu"),
+        )
+        assertEquals(3, filtered.size)
+        assertFalse(filtered.any { it.contains("berkeley.edu") })
+        assertTrue(filtered[1].contains("mirror.accum.se"))
+    }
 }
