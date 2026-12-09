@@ -71,18 +71,17 @@ class AndroidUsbBulkTransport(
         val safeLen = maxOf(length, inEndpoint.maxPacketSize, 512)
         val buf = ByteArray(safeLen)
         val deadline = System.currentTimeMillis() + maxOf(timeoutMs, 1).toLong()
-        while (true) {
+        var lastRead = -1
+        do {
             currentCoroutineContext().ensureActive()
             if (closed) throw CancellationException("USB transport closed")
             val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
             val slice = minOf(remaining, 1000L).toInt()
-            val read = connection.bulkTransfer(inEndpoint, buf, safeLen, slice)
-            if (read > 0) return@withContext buf.copyOf(read)
+            lastRead = connection.bulkTransfer(inEndpoint, buf, safeLen, slice)
+            if (lastRead > 0) return@withContext buf.copyOf(lastRead)
             if (closed) throw CancellationException("USB transport closed")
-            if (System.currentTimeMillis() >= deadline) {
-                error("Android USB bulkIn timed out after ${timeoutMs}ms (ret=$read, requested=$safeLen)")
-            }
-        }
+        } while (System.currentTimeMillis() < deadline)
+        error("Android USB bulkIn timed out after ${timeoutMs}ms (ret=$lastRead, requested=$safeLen)")
     }
 
     override suspend fun drainInput(timeoutMs: Int) {
