@@ -22,9 +22,14 @@ import {
 import {
   evaluatePreFlightSafety,
   inferSamsungCodenameFromModel,
+  parseCrDroidOta,
   parseEosV2,
+  parseEvolutionX,
+  parseGrapheneOsChannel,
+  parseLineageMicroG,
   parseLineageV2,
   parseMindTheGappsRelease,
+  parsePixelOs,
   resolveDeviceMeta,
   resolveDeviceQuery,
   type DeviceProfileMeta,
@@ -50,6 +55,7 @@ const GITHUB_REPO_URL = "https://github.com/muhib-karim/samsung-otg-flasher";
 const GITHUB_BUG_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=bug_report.md";
 const GITHUB_FEEDBACK_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md";
 const GITHUB_COMPAT_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/COMPATIBILITY.md";
+const GITHUB_SAFETY_GUIDE_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/SAFETY-AND-REGIONS.md";
 const GITHUB_LICENSE_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/LICENSE";
 
 type ActiveConnection =
@@ -134,19 +140,102 @@ function downloadBlob(bytes: Uint8Array, filename: string, mime: string): void {
 async function fetchLiveCatalog(codename: string, log: (m: string) => void): Promise<OsCatalogEntry[]> {
   const code = codename.trim().toLowerCase();
   if (!code || code === "unknown") return [];
-  const found: OsCatalogEntry[] = [];
-  try {
-    const linRes = await fetch(`https://download.lineageos.org/api/v2/devices/${encodeURIComponent(code)}/builds`);
-    if (linRes.ok) found.push(...parseLineageV2(code, await linRes.text()));
-  } catch (e) {
-    log(`LineageOS lookup note: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  try {
-    const eosRes = await fetch(`https://images.ecloud.global/api/v2/devices/${encodeURIComponent(code)}/downloads`);
-    if (eosRes.ok) found.push(...parseEosV2(code, await eosRes.text()));
-  } catch (e) {
-    log(`/e/OS lookup note: ${e instanceof Error ? e.message : String(e)}`);
-  }
+  const meta = resolveDeviceMeta(code);
+  const enc = encodeURIComponent(code);
+
+  const tasks: Array<Promise<OsCatalogEntry[]>> = [
+    // 1. Official LineageOS v2
+    fetch(`https://download.lineageos.org/api/v2/devices/${enc}/builds`)
+      .then(async (r) => (r.ok ? parseLineageV2(code, await r.text()) : []))
+      .catch((e) => {
+        log(`LineageOS note: ${e instanceof Error ? e.message : String(e)}`);
+        return [];
+      }),
+    // 2. LineageOS for microG (works when CORS allows; native Android OTG always resolves full SHA-256)
+    fetch(`https://download.lineage.microg.org/${enc}/`, { headers: { Accept: "application/json" } })
+      .then(async (r) => (r.ok ? parseLineageMicroG(code, await r.text()) : []))
+      .catch(() => []),
+    // 3. Official /e/OS v2
+    fetch(`https://images.ecloud.global/api/v2/devices/${enc}/downloads`)
+      .then(async (r) => (r.ok ? parseEosV2(code, await r.text()) : []))
+      .catch((e) => {
+        log(`/e/OS note: ${e instanceof Error ? e.message : String(e)}`);
+        return [];
+      }),
+    // 4. Evolution X (Android 16 bka -> fallback Android 15 vic)
+    (async () => {
+      try {
+        const r16 = await fetch(`https://raw.githubusercontent.com/Evolution-X/OTA/bka/builds/${enc}.json`);
+        if (r16.ok) {
+          const parsed = parseEvolutionX(code, 16, await r16.text());
+          if (parsed.length > 0) return parsed;
+        }
+      } catch {
+        // try Android 15 fallback
+      }
+      try {
+        const r15 = await fetch(`https://raw.githubusercontent.com/Evolution-X/OTA/vic/builds/${enc}.json`);
+        if (r15.ok) return parseEvolutionX(code, 15, await r15.text());
+      } catch {
+        // not maintained on Evolution X
+      }
+      return [];
+    })(),
+    // 5. crDroid (Android 16 -> fallback Android 15)
+    (async () => {
+      try {
+        const r16 = await fetch(`https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/16.0/${enc}.json`);
+        if (r16.ok) {
+          const parsed = parseCrDroidOta(code, 16, await r16.text());
+          if (parsed.length > 0) return parsed;
+        }
+      } catch {
+        // fallback 15
+      }
+      try {
+        const r15 = await fetch(`https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/15.0/${enc}.json`);
+        if (r15.ok) return parseCrDroidOta(code, 15, await r15.text());
+      } catch {
+        // none
+      }
+      return [];
+    })(),
+    // 6. PixelOS (Android 16 -> fallback Android 15/archive)
+    (async () => {
+      try {
+        const r16 = await fetch(`https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/sixteen/API/devices/${enc}.json`);
+        if (r16.ok) {
+          const parsed = parsePixelOs(code, await r16.text());
+          if (parsed.length > 0) return parsed;
+        }
+      } catch {
+        // fallback 15
+      }
+      try {
+        const r15 = await fetch(`https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/fifteen/API/devices/${enc}.json`);
+        if (r15.ok) return parsePixelOs(code, await r15.text());
+      } catch {
+        // none
+      }
+      return [];
+    })(),
+    // 7. GrapheneOS (Google Pixel exclusive)
+    meta.isGooglePixel
+      ? fetch(`https://releases.grapheneos.org/${enc}-stable`)
+          .then(async (r) => (r.ok ? parseGrapheneOsChannel(code, await r.text()) : []))
+          .catch(() => [])
+      : Promise.resolve([]),
+  ];
+
+  const results = await Promise.all(tasks);
+  const found = results.flat();
+  const rank = (e: OsCatalogEntry): number => {
+    if (e.tier === "STOCK_RECOVERY_ANCHOR") return 4;
+    if (e.archived) return 3;
+    if (e.tier === "TIER_1_VERIFIED") return 0;
+    return e.recoveryArtifact ? 1 : 2;
+  };
+  found.sort((a, b) => rank(a) - rank(b) || b.androidVersion - a.androidVersion);
   return found;
 }
 
@@ -198,7 +287,7 @@ export function App(): React.ReactElement {
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarFilename, setTarFilename] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([
-    `[${nowStamp()}] OTG OS Flasher v0.4.1 ready — universal Android & Samsung WebUSB installer.`,
+    `[${nowStamp()}] OTG OS Flasher v0.5.0 ready — universal multi-OS Android & Samsung WebUSB installer.`,
   ]);
 
   const log = (msg: string) => {
@@ -330,12 +419,12 @@ export function App(): React.ReactElement {
     const clean = codename.trim().toLowerCase();
     if (!clean || clean === "unknown") return;
     setCatalogLoading(true);
-    log(`Checking official LineageOS & /e/OS catalogs for '${clean}'...`);
+    log(`Searching 7 official OS catalogs for '${clean}' (LineageOS, microG, /e/OS, Evolution X, crDroid, PixelOS, GrapheneOS)...`);
     const entries = await fetchLiveCatalog(clean, log);
     setCatalogEntries(entries);
     setSelectedOsId(entries[0]?.id ?? null);
     setCatalogLoading(false);
-    log(`Found ${entries.length} verified OS release(s) for '${clean}'.`);
+    log(`Found ${entries.length} compatible OS option(s) for '${clean}'.`);
   };
 
   const handleManualBrowse = async (query: string) => {
@@ -1055,7 +1144,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Android &amp; Samsung WebUSB Installer · v0.4.1</div>
+              <div className="brand-sub">Universal Multi-OS Android &amp; Samsung WebUSB Installer · v0.5.0</div>
             </div>
           </div>
           <div className="actions-row">
@@ -1159,11 +1248,48 @@ export function App(): React.ReactElement {
             </>
           )}
 
-          {/* Contextual Carrier Lock Notice */}
+          {/* Contextual Carrier Lock, Regional Chipset & Brand Safety Rules */}
           {deviceMeta?.isLockedCarrierVariant && (
             <div className="banner banner-danger">
-              <strong>Carrier-Locked Device:</strong> {deviceMeta.displayName} ({profile?.model}) is a North American carrier-locked Samsung model whose bootloader cannot be unlocked.
+              <strong>Carrier-Locked Device:</strong> {deviceMeta.displayName} ({profile?.model}) is a permanently carrier-locked Samsung variant (North America U/U1/W or Japan SC-/J/D) whose bootloader cannot be unlocked.
             </div>
+          )}
+          {deviceMeta?.isChinaHkSnapdragonSamsung && !deviceMeta.isLockedCarrierVariant && (
+            <div className="banner banner-warn">
+              <strong>Regional Chipset Warning ({profile?.model}):</strong> Hong Kong / Taiwan / China Open Snapdragon Samsung models (&apos;0&apos; suffix) are unlockable, but use a DIFFERENT Snapdragon chipset &amp; codename than Global Exynos (&apos;F&apos;/&apos;B&apos;/&apos;N&apos;). NEVER cross-flash Exynos builds!
+            </div>
+          )}
+          {deviceMeta && deviceMeta.regionalWarnings.length > 0 && (
+            <details
+              className="visual-checks"
+              style={{ marginTop: 8, background: "#fffbeb", borderColor: "#d97706" }}
+              open={
+                deviceMeta.isChinaHkSnapdragonSamsung ||
+                deviceMeta.unlockMethod === "XIAOMI_WAIT_PERIOD" ||
+                deviceMeta.unlockMethod === "OEM_PORTAL_KEY" ||
+                deviceMeta.unlockMethod === "CARRIER_OR_VENDOR_LOCKED"
+              }
+            >
+              <summary className="visual-title" style={{ cursor: "pointer", color: "#92400e" }}>
+                ⚠ {deviceMeta.vendor} Regional &amp; Bootloader Safety Rules
+              </summary>
+              <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 6 }}>
+                {deviceMeta.vendorUnlockNote && (
+                  <div className="muted" style={{ color: "#78350f", fontWeight: 600 }}>{deviceMeta.vendorUnlockNote}</div>
+                )}
+                <ul className="clean-list" style={{ color: "#78350f" }}>
+                  {deviceMeta.regionalWarnings.map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+                <div className="banner banner-danger" style={{ marginTop: 4 }}>
+                  {deviceMeta.neverRelockWarning}
+                </div>
+                <a className="small-link" href={GITHUB_SAFETY_GUIDE_URL} target="_blank" rel="noreferrer">
+                  Read Full Regional &amp; Brand Safety Guide (SAFETY-AND-REGIONS.md) →
+                </a>
+              </div>
+            </details>
           )}
 
           {/* Contextual One-Time Unlock Card */}
@@ -1211,7 +1337,7 @@ export function App(): React.ReactElement {
           {catalogEntries.length === 0 ? (
             <div className="empty-catalog">
               <p className="muted">
-                Connect a phone above to auto-load compatible <strong>LineageOS</strong> &amp; <strong>/e/OS</strong> builds — or preview any device codename right now:
+                Connect a phone above to auto-list every compatible OS across <strong>LineageOS</strong>, <strong>LineageOS for microG</strong>, <strong>/e/OS</strong>, <strong>Evolution X</strong>, <strong>crDroid</strong>, <strong>PixelOS</strong>, and <strong>GrapheneOS</strong> — or preview any model right now:
               </p>
               <div className="inline-search">
                 <input
@@ -1233,6 +1359,14 @@ export function App(): React.ReactElement {
               <div className="os-grid">
                 {catalogEntries.map((os) => {
                   const active = selectedOs?.id === os.id;
+                  const gappsBadge =
+                    os.gappsPolicy === "INCLUDED_GAPPS"
+                      ? { label: "Google Play Built-In", cls: "badge-ok" }
+                      : os.gappsPolicy === "BUILT_IN_MICROG"
+                        ? { label: "MicroG Built-In", cls: "badge-muted" }
+                        : os.gappsPolicy === "SANDBOXED_GPLAY"
+                          ? { label: "Sandboxed GPlay", cls: "badge-muted" }
+                          : { label: "Optional Google Apps", cls: "badge-muted" };
                   return (
                     <button
                       type="button"
@@ -1245,24 +1379,43 @@ export function App(): React.ReactElement {
                     >
                       <div className="os-card-top">
                         <strong>{os.title}</strong>
-                        <span className="badge badge-ok">Official SHA-256</span>
+                        <span className={`badge ${os.archived ? "badge-muted" : os.tier === "TIER_1_VERIFIED" ? "badge-ok" : "badge-muted"}`}>
+                          {os.archived ? "Archived" : os.tier === "TIER_1_VERIFIED" ? "✓ Verified" : "Official"}
+                        </span>
+                      </div>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "4px 0" }}>
+                        <span className={`badge ${gappsBadge.cls}`} style={{ fontSize: 11 }}>{gappsBadge.label}</span>
+                        {!os.recoveryArtifact && os.provider !== "GrapheneOS" && (
+                          <span className="badge badge-muted" style={{ fontSize: 11 }}>Needs Custom Recovery</span>
+                        )}
                       </div>
                       <p className="muted">{os.summary}</p>
                       <div className="os-card-meta">
                         Android {os.androidVersion} · {os.releaseDate}
-                        {os.otaZipArtifact ? ` · ${formatBytes(os.otaZipArtifact.sizeBytes)}` : ""}
+                        {os.otaZipArtifact && os.otaZipArtifact.sizeBytes > 0 ? ` · ${formatBytes(os.otaZipArtifact.sizeBytes)}` : ""}
                       </div>
                     </button>
                   );
                 })}
               </div>
 
-              {/* GOOGLE APPS (MINDTHEGAPPS / MICROG) EXPLICIT CHOICE */}
+              {/* GOOGLE APPS (MINDTHEGAPPS / INCLUDED / MICROG / SANDBOXED) EXPLICIT POLICY */}
               {selectedOs && selectedOs.tier !== "STOCK_RECOVERY_ANCHOR" && (
                 <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
-                  {selectedOs.gappsPolicy === "BUILT_IN_MICROG" ? (
+                  {selectedOs.gappsPolicy === "INCLUDED_GAPPS" ? (
+                    <div className="banner banner-ok">
+                      <strong>✓ Google Play Store Built-In ({selectedOs.provider}):</strong> {selectedOs.provider} already includes Google Play Store &amp; Google Services out of the box. Do <strong>NOT</strong> flash MindTheGapps on top!
+                    </div>
+                  ) : selectedOs.gappsPolicy === "BUILT_IN_MICROG" ? (
                     <div className="banner banner-info">
-                      <strong>Google Apps Compatibility Built-In (MicroG + App Lounge):</strong> {selectedOs.provider} includes MicroG &amp; App Lounge to run most Play Store apps without Google tracking. Do NOT flash MindTheGapps on {selectedOs.provider}.
+                      <strong>Google Apps Compatibility Built-In (MicroG):</strong> {selectedOs.provider} includes open-source MicroG to run most Play Store apps without Google tracking. Do <strong>NOT</strong> flash MindTheGapps on {selectedOs.provider}.
+                    </div>
+                  ) : selectedOs.gappsPolicy === "SANDBOXED_GPLAY" ? (
+                    <div className="banner banner-info">
+                      <strong>Sandboxed Google Play (Pixel Exclusive · Bootloader Re-Lockable):</strong> NEVER flash MindTheGapps on GrapheneOS! Install official Sandboxed Google Play cleanly from GrapheneOS Apps after booting. For first-time install with custom Verified Boot (AVB) keys, use the{" "}
+                      <a href={selectedOs.officialGuideUrl ?? "https://grapheneos.org/install/web"} target="_blank" rel="noreferrer">
+                        Official GrapheneOS Web Installer
+                      </a>.
                     </div>
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -1305,6 +1458,22 @@ export function App(): React.ReactElement {
                             Already on {selectedOs.provider}? Add Google Apps Only (Skip Re-Flashing OS)
                           </button>
                         </div>
+                      )}
+                    </div>
+                  )}
+
+                  {selectedOs.warnings.length > 0 && (selectedOs.tier === "TIER_2_ADVANCED" || selectedOs.archived) && (
+                    <div className="banner banner-warn" style={{ marginTop: 8 }}>
+                      <strong>{selectedOs.provider} Notes:</strong>
+                      <ul className="clean-list">
+                        {selectedOs.warnings.map((w, i) => (
+                          <li key={i}>{w}</li>
+                        ))}
+                      </ul>
+                      {selectedOs.officialGuideUrl && (
+                        <a className="small-link" href={selectedOs.officialGuideUrl} target="_blank" rel="noreferrer">
+                          Open Official {selectedOs.provider} Page →
+                        </a>
                       )}
                     </div>
                   )}
@@ -1580,10 +1749,10 @@ export function App(): React.ReactElement {
           <summary className="advanced-summary">About, Disclaimer, License (Attribution Required) &amp; Feedback</summary>
           <div className="advanced-body">
             <p className="muted">
-              <strong>OTG OS Flasher v0.4.1</strong> — Universal Android &amp; Samsung OTG / WebUSB OS Installer created by <strong>Muhib Karim</strong>.
+              <strong>OTG OS Flasher v0.5.0</strong> — Universal Multi-OS Android &amp; Samsung OTG / WebUSB OS Installer created by <strong>Muhib Karim</strong>.
             </p>
             <div className="banner banner-ok">
-              <strong>Hardware Verification:</strong> Confirmed end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Built for 75+ mapped Samsung &amp; Fastboot Android models + 200+ LineageOS &amp; /e/OS devices.
+              <strong>Hardware Verification:</strong> Confirmed end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Auto-lists 7 live OS catalogs (LineageOS, LineageOS for microG, /e/OS, Evolution X, crDroid, PixelOS, GrapheneOS) across 75+ mapped Samsung &amp; Fastboot Android models + 200+ devices.
             </div>
             <div className="banner banner-danger">
               <strong>Disclaimer &amp; Limitation of Liability:</strong> Unlocking bootloaders and flashing custom OSes permanently erases data, permanently trips Samsung Knox (0x1), and can soft-brick or brick a device if interrupted or misused. Provided AS-IS with NO warranty; Muhib Karim and contributors accept NO responsibility for any damage or data loss.
@@ -1594,6 +1763,7 @@ export function App(): React.ReactElement {
             <div className="actions-row">
               <a className="btn-link" href={GITHUB_BUG_URL} target="_blank" rel="noreferrer">Report Bug / Issue</a>
               <a className="btn-link" href={GITHUB_FEEDBACK_URL} target="_blank" rel="noreferrer">Send Feedback / Device Test</a>
+              <a className="btn-link" href={GITHUB_SAFETY_GUIDE_URL} target="_blank" rel="noreferrer">Regional Safety Guide</a>
               <a className="btn-link" href={GITHUB_COMPAT_URL} target="_blank" rel="noreferrer">Tested Devices</a>
               <a className="btn-link" href={GITHUB_LICENSE_URL} target="_blank" rel="noreferrer">View License</a>
               <a className="btn-link" href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">GitHub Repo</a>
@@ -1746,11 +1916,15 @@ export function App(): React.ReactElement {
               Use at your own risk — provided AS-IS with no warranty.
             </div>
             <p className="muted" style={{ marginTop: 8 }}>
-              {selectedOs.gappsPolicy === "BUILT_IN_MICROG"
-                ? `This will install ${selectedOs.title} (MicroG + App Lounge built-in).`
-                : includeGapps
-                  ? `This will install ${selectedOs.title} + Google Apps (MindTheGapps — Play Store, Gmail, Maps) in Recovery BEFORE first boot.`
-                  : `This will install pure de-Googled ${selectedOs.title} WITHOUT Google Play Store. (Want Google Play Store? Click Cancel and pick 'Include Google Apps' in Step 2!)`}
+              {selectedOs.gappsPolicy === "INCLUDED_GAPPS"
+                ? `This will install ${selectedOs.title} (Google Play Store BUILT-IN — no separate GApps needed!).`
+                : selectedOs.gappsPolicy === "BUILT_IN_MICROG"
+                  ? `This will install ${selectedOs.title} (open-source MicroG built-in — do NOT flash MindTheGapps).`
+                  : selectedOs.gappsPolicy === "SANDBOXED_GPLAY"
+                    ? `GrapheneOS uses Sandboxed Google Play (installed inside OS after boot). For initial install with bootloader re-locking, use graphenos.org/install/web.`
+                    : includeGapps
+                      ? `This will install ${selectedOs.title} + Google Apps (MindTheGapps — Play Store, Gmail, Maps) in Recovery BEFORE first boot.`
+                      : `This will install pure de-Googled ${selectedOs.title} WITHOUT Google Play Store. (Want Google Play Store? Click Cancel and pick 'Include Google Apps' in Step 2!)`}
             </p>
             <div className="actions-row" style={{ justifyContent: "flex-end", marginTop: 14 }}>
               <button onClick={() => setShowConfirmModal(false)}>Cancel</button>

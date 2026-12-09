@@ -1446,7 +1446,11 @@ class MainActivity : ComponentActivity() {
         val st = uiState.value
         val os = st.selectedOs ?: return
         if (os.tier == OsTier.STOCK_RECOVERY_ANCHOR) {
-            uiState.update { it.copy(pipelineMessage = "Pick LineageOS or /e/OS above for 1-tap phone-to-phone install.", isWarningMessage = true) }
+            uiState.update { it.copy(pipelineMessage = "Pick an installable custom OS above for 1-tap phone-to-phone install.", isWarningMessage = true) }
+            return
+        }
+        if (os.otaZipArtifact == null) {
+            uiState.update { it.copy(pipelineMessage = "${os.title} hosts its files on an external archive folder. Open the official ${os.provider} link in Step 2 or pick a directly downloadable OS above.", isWarningMessage = true) }
             return
         }
         closeActiveTransport()
@@ -1560,6 +1564,62 @@ class MainActivity : ComponentActivity() {
                         visual = latest.visualConfirmations,
                     ),
                 )
+                if (os.recoveryArtifact == null) {
+                    if (!safety.canStartSideload) {
+                        val reason = safety.blockingReasons.firstOrNull() ?: "Complete the required checks first."
+                        uiState.update { it.copy(pipelineMessage = "Files downloaded & verified! Before installing: $reason", isWarningMessage = true) }
+                        return@launch
+                    }
+                    val dev = activeDevice
+                    val mode = dev?.let { AndroidUsbHelper.classify(it) }
+                    if (mode is SamsungUsbMode.RecoveryAdb) {
+                        uiState.update {
+                            it.copy(
+                                pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                                pipelineMessage = "✓ ${os.title} is ready! On your phone tap Factory reset -> Format data -> Apply update -> Apply from ADB, then tap Install in Step 4.",
+                                isWarningMessage = false,
+                            )
+                        }
+                        return@launch
+                    }
+                    if (dev != null && mode is SamsungUsbMode.Adb && latest.inspectedDevice?.isCustomOs == true) {
+                        val opened = runCatching { AndroidUsbHelper.open(usbManager, dev) }.getOrNull()
+                        if (opened != null) {
+                            try {
+                                activeTransport = opened.transport
+                                val adb = AdbRebootClient(
+                                    transport = opened.transport,
+                                    signToken = { AdbRsaSigner.signToken(applicationContext, it) },
+                                    getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
+                                    onStatus = { appendLog("Recovery Reboot: $it") },
+                                    timeoutMs = 10_000,
+                                )
+                                adb.reboot(RebootTarget.RECOVERY)
+                                uiState.update {
+                                    it.copy(
+                                        pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                                        pipelineMessage = "Rebooting into your Custom Recovery for ${os.title}! Once Recovery opens, tap Format data -> Apply from ADB -> Install in Step 4.",
+                                        isWarningMessage = false,
+                                        transferBanner = ActiveTransferBanner("Waiting for Custom Recovery...", "Keep USB plugged in (~10s)", indeterminate = true, cancellable = true, placement = BannerPlacement.STEP_4_SIDELOAD),
+                                    )
+                                }
+                                watchForUsbMode(WatchTarget.RECOVERY_ADB)
+                                return@launch
+                            } finally {
+                                if (activeTransport === opened.transport) activeTransport = null
+                                opened.transport.close()
+                            }
+                        }
+                    }
+                    uiState.update {
+                        it.copy(
+                            pipelineMessage = "✓ ${os.title} downloaded & verified! ${os.provider} does not bundle a direct recovery .img — install LineageOS Recovery first (or boot into your existing Custom Recovery) to sideload it in Step 4.",
+                            isWarningMessage = true,
+                        )
+                    }
+                    return@launch
+                }
+
                 if (!safety.canFlashRecovery) {
                     val reason = safety.blockingReasons.firstOrNull() ?: "Complete the required checks first."
                     uiState.update { it.copy(pipelineMessage = "Files downloaded & verified! Before flashing: $reason", isWarningMessage = true) }
@@ -2307,7 +2367,7 @@ class MainActivity : ComponentActivity() {
         val st = uiState.value
         val os = st.selectedOs ?: return
         val recPath = st.recoveryFilePath
-        val expectedSha = os.recoveryArtifact?.sha256Hex
+        val expectedSha = os.recoveryArtifact?.sha256Hex ?: st.recoverySha256
         if (recPath == null || expectedSha == null) {
             uiState.update { it.copy(pipelineMessage = "Tap 'Install' to download verified Recovery first.", isWarningMessage = true) }
             return

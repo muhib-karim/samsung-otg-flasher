@@ -1,7 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
   parseLineageV2,
+  parseLineageMicroG,
   parseEosV2,
+  parseEvolutionX,
+  parseCrDroidOta,
+  parsePixelOs,
+  parseGrapheneOsChannel,
   parseSamsungFotaXml,
   evaluatePreFlightSafety,
   resolveDeviceMeta,
@@ -137,5 +142,98 @@ describe("Live internet OS catalog parsers & 9-gate safety engine", () => {
     )[0]!;
     expect(pixelOs.recoveryArtifact?.targetPartition).toBe("vendor_boot");
     expect(pixelOs.requiresAndroid12Baseline).toBe(false);
+  });
+
+  it("parses LineageOS for microG, Evolution X, crDroid, PixelOS, GrapheneOS & regional vendor/One UI 8 rules", () => {
+    const mg = parseLineageMicroG(
+      "beyond2lte",
+      JSON.stringify([
+        { name: "lineage-23.2-20261122-microG-beyond2lte-recovery.img", size: 67633152 },
+        { name: "lineage-23.2-20261122-microG-beyond2lte.zip", size: 1269256933 },
+      ]),
+      {
+        "lineage-23.2-20261122-microG-beyond2lte-recovery.img": "a".repeat(64),
+        "lineage-23.2-20261122-microG-beyond2lte.zip": "b".repeat(64),
+      },
+    );
+    expect(mg).toHaveLength(1);
+    expect(mg[0]?.tier).toBe("TIER_1_VERIFIED");
+    expect(mg[0]?.gappsPolicy).toBe("BUILT_IN_MICROG");
+
+    const evox = parseEvolutionX(
+      "beyond2lte",
+      16,
+      JSON.stringify({
+        response: [
+          {
+            currently_maintained: true,
+            filename: "EvolutionX-16.0-20260917-beyond2lte-11.11-Official.zip",
+            download: "https://cdn.evolution-x.org/beyond2lte/16/EvolutionX-16.0-20260917-beyond2lte-11.11-Official.zip/download",
+            sha256: "0cdd",
+            size: 3059834400,
+            version: "11.11",
+            timestamp: 1789624000,
+            initial_installation_images: ["recovery"],
+          },
+        ],
+      }),
+    );
+    expect(evox).toHaveLength(1);
+    expect(evox[0]?.gappsPolicy).toBe("INCLUDED_GAPPS");
+    expect(evox[0]?.recoveryArtifact?.url).toBe("https://cdn.evolution-x.org/beyond2lte/16/recovery.img");
+
+    const crd = parseCrDroidOta(
+      "beyond2lte",
+      16,
+      JSON.stringify({ response: [{ filename: "crDroidAndroid-16.0-20260426-beyond2lte-v12.9.zip", download: "https://sf/cr.zip", sha256: "abc", size: 1400000000, version: "12.9" }] }),
+    );
+    expect(crd).toHaveLength(1);
+    expect(crd[0]?.gappsPolicy).toBe("OPTIONAL_MINDTHEGAPPS");
+
+    const pos = parsePixelOs(
+      "beyond2lte",
+      JSON.stringify({ active: false, version: "fourteen", last_updated: "19 October 2024", download_link: "https://sf/pixelos" }),
+    );
+    expect(pos[0]?.archived).toBe(true);
+    expect(pos[0]?.gappsPolicy).toBe("INCLUDED_GAPPS");
+
+    const gph = parseGrapheneOsChannel("shiba", "2026120600 1796535492 shiba stable");
+    expect(gph[0]?.gappsPolicy).toBe("SANDBOXED_GPLAY");
+
+    // Regional locks & vendor unlock rules
+    expect(resolveDeviceMeta("beyond2q", "SC-04L", "samsung").isLockedCarrierVariant).toBe(true);
+    expect(resolveDeviceMeta("beyond2q", "SM-G975J", "samsung").isLockedCarrierVariant).toBe(true);
+    expect(resolveDeviceMeta("beyond2qlte", "SM-G9750", "samsung").isChinaHkSnapdragonSamsung).toBe(true);
+    expect(resolveDeviceMeta("beyond2qlte", "SM-G9750", "samsung").isLockedCarrierVariant).toBe(false);
+    expect(resolveDeviceMeta("marble", "23049PCD8G", "Xiaomi").unlockMethod).toBe("XIAOMI_WAIT_PERIOD");
+    expect(resolveDeviceMeta("ai2302", "ASUS_AI2302", "ASUS").unlockMethod).toBe("CARRIER_OR_VENDOR_LOCKED");
+
+    // Samsung One UI 8 (Stock Android 16) lockdown guard
+    const oneUi8 = evaluatePreFlightSafety({
+      device: {
+        codename: "dm3q",
+        model: "SM-S918B",
+        manufacturer: "samsung",
+        bootloaderVersion: "S918BXXU8EYI1",
+        androidRelease: "16",
+        salesCode: "XSA",
+        flashLocked: true,
+        knoxWarrantyBit: 0,
+        batteryPercent: 85,
+        detectedAccountsCount: 0,
+        hasDeviceOwner: false,
+        isCustomOs: false,
+        inspectedViaAdb: true,
+        deviceBanner: "device::dm3q",
+      },
+      selectedOs: { ...evox[0]!, codename: "dm3q" },
+      hostBatteryPercent: 80,
+      hostFreeStorageGb: 30,
+      recoveryVerifiedSha256: true,
+      otaZipVerifiedSha256: true,
+      visual: { confirmedKgChecking: true, confirmedOemLockOff: true, confirmedFrpLockOff: true, confirmedKnoxAndWipeConsent: true },
+    });
+    expect(oneUi8.canFlashRecovery).toBe(false);
+    expect(oneUi8.blockingReasons.some((r) => r.includes("One UI 8"))).toBe(true);
   });
 });

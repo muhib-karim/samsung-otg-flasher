@@ -293,4 +293,85 @@ class OsCatalogAndSafetyTest {
         assertFalse(filtered.any { it.contains("berkeley.edu") })
         assertTrue(filtered[1].contains("mirror.accum.se"))
     }
+
+    @Test
+    fun `parses LineageOS for microG, Evolution X, PixelOS, GrapheneOS and regional vendor rules`() {
+        val microgJson = """
+            [
+              {"name":"lineage-23.2-20261122-microG-beyond2lte-recovery.img","size":67633152},
+              {"name":"lineage-23.2-20261122-microG-beyond2lte-recovery.img.sha256sum","size":115},
+              {"name":"lineage-23.2-20261122-microG-beyond2lte.zip","size":1269256933},
+              {"name":"lineage-23.2-20261122-microG-beyond2lte.zip.sha256sum","size":106}
+            ]
+        """.trimIndent()
+        val (mgEntries, shaFiles) = OsCatalogParsers.parseLineageMicroG("beyond2lte", microgJson)
+        assertEquals(1, mgEntries.size)
+        assertEquals(2, shaFiles.size)
+        assertEquals(GappsPolicy.BUILT_IN_MICROG, mgEntries[0].gappsPolicy)
+        assertEquals(16, mgEntries[0].androidVersion)
+
+        val (mgVerified, _) = OsCatalogParsers.parseLineageMicroG(
+            "beyond2lte",
+            microgJson,
+            mapOf(
+                "lineage-23.2-20261122-microG-beyond2lte-recovery.img" to "a".repeat(64),
+                "lineage-23.2-20261122-microG-beyond2lte.zip" to "b".repeat(64),
+            ),
+        )
+        assertEquals(OsTier.TIER_1_VERIFIED, mgVerified[0].tier)
+
+        val evoXJson = """
+            {"response":[{"currently_maintained":true,"filename":"EvolutionX-16.0-20260917-beyond2lte-11.11-Official.zip","download":"https://cdn.evolution-x.org/beyond2lte/16/EvolutionX-16.0-20260917-beyond2lte-11.11-Official.zip/download","sha256":"0cdd","size":3059834400,"version":"11.11","timestamp":1789624000,"initial_installation_images":["recovery"]}]}
+        """.trimIndent()
+        val evoX = OsCatalogParsers.parseEvolutionX("beyond2lte", 16, evoXJson)
+        assertEquals(1, evoX.size)
+        assertEquals(GappsPolicy.INCLUDED_GAPPS, evoX[0].gappsPolicy)
+        assertEquals("https://cdn.evolution-x.org/beyond2lte/16/recovery.img", evoX[0].recoveryArtifact?.url)
+        assertFalse(evoX[0].archived)
+
+        val pixelOsJson = """{"active":false,"version":"fourteen","last_updated":"19 October 2024","download_link":"https://sourceforge.net/projects/pixelos-releases/files/fourteen/beyond2lte/"}"""
+        val pos = OsCatalogParsers.parsePixelOs("beyond2lte", pixelOsJson)
+        assertEquals(1, pos.size)
+        assertTrue(pos[0].archived)
+        assertEquals(14, pos[0].androidVersion)
+        assertEquals(GappsPolicy.INCLUDED_GAPPS, pos[0].gappsPolicy)
+
+        val graphene = OsCatalogParsers.parseGrapheneOsChannel("shiba", "2026120600 1796535492 shiba stable")
+        assertEquals(1, graphene.size)
+        assertEquals(GappsPolicy.SANDBOXED_GPLAY, graphene[0].gappsPolicy)
+        assertTrue(graphene[0].otaZipArtifact!!.url.contains("shiba-ota_update-2026120600.zip"))
+
+        // Regional & vendor guards: Japan Samsung carrier lock, HK Snapdragon warning, Xiaomi wait, One UI 8 stock lockdown
+        assertTrue(DeviceRegistry.resolve("beyond2q", "SC-04L", "samsung").isLockedCarrierVariant)
+        assertTrue(DeviceRegistry.resolve("beyond2q", "SM-G975J", "samsung").isLockedCarrierVariant)
+        val hkSnap = DeviceRegistry.resolve("beyond2qlte", "SM-G9750", "samsung")
+        assertFalse(hkSnap.isLockedCarrierVariant)
+        assertTrue(hkSnap.isChinaHkSnapdragonSamsung)
+        assertEquals(UnlockMethodType.XIAOMI_WAIT_PERIOD, DeviceRegistry.resolve("marble", "23049PCD8G", "Xiaomi").unlockMethod)
+        assertEquals(UnlockMethodType.OEM_PORTAL_KEY, DeviceRegistry.resolve("pdx234", "XQ-DQ54", "Sony").unlockMethod)
+        assertEquals(UnlockMethodType.CARRIER_OR_VENDOR_LOCKED, DeviceRegistry.resolve("ai2302", "ASUS_AI2302", "ASUS").unlockMethod)
+
+        // Samsung One UI 8 (Stock Android 16) locked bootloader guard
+        val oneUi8Locked = InspectedDeviceProfile(
+            codename = "dm3q",
+            model = "SM-S918B",
+            manufacturer = "samsung",
+            bootloaderVersion = "S918BXXU8EYI1",
+            androidRelease = "16",
+            salesCode = "XSA",
+            flashLocked = true,
+            knoxWarrantyBit = 0,
+            batteryPercent = 85,
+            detectedAccountsCount = 0,
+            hasDeviceOwner = false,
+            isCustomOs = false,
+            deviceBanner = "device::dm3q",
+        )
+        val oneUi8Os = evoX[0].copy(codename = "dm3q")
+        val oneUi8Report = PreFlightSafetyEngine.evaluate(
+            PreFlightContext(oneUi8Locked, oneUi8Os, hostBatteryPercent = 80, hostFreeStorageGb = 30.0, recoveryVerifiedSha256 = true, otaZipVerifiedSha256 = true),
+        )
+        assertFalse(oneUi8Report.canFlashRecovery)
+        assertTrue(oneUi8Report.blockingReasons.any { it.contains("One UI 8", ignoreCase = true) })
+    }
 }

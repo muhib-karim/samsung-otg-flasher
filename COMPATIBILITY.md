@@ -16,7 +16,9 @@ Devices listed here have been **physically flashed from Stock Android to a Custo
 
 ## 2. Supported Device Families (Protocol Ready · Community Testing Welcome)
 
-**OTG OS Flasher** dynamically detects **any** connected Android phone via `ro.product.device` (ADB), `getvar product` (Fastboot), or `DVIF` (Samsung Download Mode), then fetches official SHA-256 verified builds directly from the **LineageOS v2** and **/e/OS v2** APIs — supporting **200+ officially maintained Android models** automatically.
+**OTG OS Flasher** dynamically detects **any** connected Android phone via `ro.product.device` (ADB), `getvar product` (Fastboot), or `DVIF` (Samsung Download Mode), then queries **7 live official OS catalogs in parallel** (**LineageOS**, **LineageOS for microG**, **/e/OS**, **Evolution X**, **crDroid**, **PixelOS**, and **GrapheneOS**) — supporting **200+ officially maintained Android models** automatically.
+
+> See **[SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)** for full regional/carrier bootloader lock tables (Samsung US/CA/Japan/HK/One UI 8, Xiaomi China vs Global, Motorola/Sony/Fairphone portals, Pixel Verizon, OnePlus ColorOS/T-Mobile, ASUS).
 
 Additionally, **75+ popular models** are explicitly mapped with friendly market names, verified protocol routing, and series-accurate hardware button combos:
 
@@ -26,7 +28,7 @@ Additionally, **75+ popular models** are explicitly mapped with friendly market 
 - **Galaxy Note 10 Family (Exynos 9820/9825):** `N970F` (`d1`), `N975F` (`d2s`), `N976B` (`d2x`)
 - **Galaxy S20 / Note 20 / S21 / S22 / S23:** `G980F`, `G981B`, `G985F`, `G986B`, `G988B`, `G780G`, `G781B`, `N980F`, `N985F`, `G991B`, `G996B`, `G998B`, `G990B`, `S901B`, `S906B`, `S908B`, `S911B`, `S916B`, `S918B`
 - **Galaxy A & Tab S Series:** `A346B` (`a34x`), `A525F` (`a52q`), `A528B` (`a52sxq`), `A715F` (`a71`), `A725F` (`a72q`), `A536B` (`a53x`), `A546B` (`a54x`), `T720/T725` (Tab S5e), `P610/P615` (Tab S6 Lite), `T870/T970` (Tab S7/S7+)
-- **Carrier-Locked Blocklist:** North American Snapdragon Samsung models (`SM-G975U/U1/W`, `SM-S918U/U1/W`, etc.) are automatically detected and blocked before any destructive step because their bootloaders cannot be unlocked.
+- **Carrier-Locked Blocklist:** North American (`SM-G975U/U1/W`, `SM-S918U/U1/W`) AND Japanese (`SC-*`, `SCG*`, `SCV*`, `SM-G975J/D`) carrier-locked Samsung variants are automatically blocked; Samsung One UI 8 (Stock Android 16) bootloader lockdown is detected and blocked; Hong Kong / Taiwan / China Open Snapdragon (`0` suffix, e.g. `SM-G9750`) displays an explicit chipset non-cross-flash warning.
 
 ### Standard Fastboot Android Phones (AOSP Fastboot + ADB Sideload)
 - **Google Pixel:** Pixel 4a, 4a 5G, 5, 5a, 6, 6 Pro, 6a, 7, 7 Pro, 7a, 8, 8 Pro, 8a, 9, 9 Pro, 9 Pro XL, 9 Pro Fold, Pixel Fold, Pixel Tablet *(auto-selects `recovery.img`, `vendor_boot.img`, or `boot.img`)*

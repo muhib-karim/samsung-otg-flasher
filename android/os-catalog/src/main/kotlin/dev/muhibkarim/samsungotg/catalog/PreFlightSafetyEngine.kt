@@ -76,7 +76,7 @@ object PreFlightSafetyEngine {
                     "DEVICE_IDENTITY",
                     "Carrier Bootloader Lock",
                     GateStatus.BLOCK,
-                    "$deviceLabel (${dev.model}) is a North American carrier-locked Samsung variant whose bootloader cannot be unlocked for custom OS installs.",
+                    "$deviceLabel (${dev.model}) is a permanently carrier-locked Samsung variant (North America U/U1/W or Japan SC-/J/D) whose bootloader cannot be unlocked for custom OS installs.",
                 )
                 os == null -> PreFlightGate("DEVICE_IDENTITY", "Operating System", GateStatus.BLOCK, "Choose a compatible Android version below.")
                 !dev.codename.equals(os.codename, ignoreCase = true) &&
@@ -121,16 +121,36 @@ object PreFlightSafetyEngine {
             },
         )
 
-        // Gate 3: Bootloader Unlock State
+        // Gate 3: Bootloader Unlock State (including Samsung One UI 8 / Android 16 stock lockdown & vendor unlock gates!)
+        val stockAndroidMajor = dev?.androidRelease?.substringBefore('.')?.toIntOrNull() ?: 0
+        val isSamsungOneUi8StockLockdown = meta?.protocol == FlashProtocol.SAMSUNG_ODIN &&
+            dev?.isCustomOs == false &&
+            dev.flashLocked == true &&
+            stockAndroidMajor >= 16
         gates.add(
             when {
                 os == null -> PreFlightGate("BOOTLOADER_LOCK", "Bootloader Status", GateStatus.BLOCK, "Choose an OS first.")
                 !os.requiresBootloaderUnlock -> PreFlightGate("BOOTLOADER_LOCK", "Bootloader Status", GateStatus.PASS, "Official stock firmware works on locked bootloaders.")
+                isSamsungOneUi8StockLockdown -> PreFlightGate(
+                    "BOOTLOADER_LOCK",
+                    "One UI 8 Bootloader Lock",
+                    GateStatus.BLOCK,
+                    "Samsung One UI 8 (Stock Android $stockAndroidMajor) permanently removed OEM Bootloader Unlocking globally. Stock One UI 8 Samsung phones cannot be unlocked for custom OS installs.",
+                )
                 dev?.flashLocked == true -> PreFlightGate(
                     "BOOTLOADER_LOCK",
                     "Bootloader Locked",
                     GateStatus.BLOCK,
-                    "$deviceLabel bootloader is still locked. Tap 'Unlock Bootloader' below to unlock it once before installing.",
+                    when (meta?.unlockMethod) {
+                        UnlockMethodType.XIAOMI_WAIT_PERIOD ->
+                            "$deviceLabel bootloader is locked. Xiaomi/Redmi/POCO require Xiaomi Community app unlock permission + Mi Account bind (7–30 day wait) before unlocking."
+                        UnlockMethodType.OEM_PORTAL_KEY ->
+                            "$deviceLabel bootloader is locked. ${meta.vendorUnlockNote}"
+                        UnlockMethodType.CARRIER_OR_VENDOR_LOCKED ->
+                            "$deviceLabel bootloader is locked. ${meta.vendorUnlockNote}"
+                        else ->
+                            "$deviceLabel bootloader is still locked. Tap 'Unlock Bootloader' below to unlock it once before installing."
+                    },
                 )
                 needsSamsungVisualCheck && (!ctx.visual.confirmedKgChecking || !ctx.visual.confirmedOemLockOff) -> PreFlightGate(
                     "BOOTLOADER_LOCK",

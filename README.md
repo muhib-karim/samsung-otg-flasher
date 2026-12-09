@@ -1,10 +1,10 @@
-# OTG OS Flasher (`v0.4.1`)
+# OTG OS Flasher (`v0.5.0`)
 
-**Universal Open-Source Android & Samsung OS Installer** — flash official **LineageOS** (+ optional **Google Apps / MindTheGapps**) & **/e/OS** (MicroG built-in) directly via **Web Browser (WebUSB — zero app install)** OR **Phone-to-Phone Android OTG App**.
+**Universal Multi-OS Android & Samsung Installer** — connect any supported phone and automatically discover **every available official OS** across **7 live OS ecosystems** (**LineageOS**, **LineageOS for microG**, **/e/OS**, **Evolution X**, **crDroid**, **PixelOS**, and **GrapheneOS**), complete with per-OS **Google Apps / MicroG** handling and regional/brand anti-brick safety guards — via **Web Flashing (Browser WebUSB · zero install)** OR **Phone-to-Phone Android OTG App**.
 
 ### Two Ways to Flash (Choose Either!)
-- **Option A — Web Flashing (Browser WebUSB · Zero Install):** https://muhib-karim.github.io/samsung-otg-flasher/ *(Chrome, Edge, or Brave on Android, ChromeOS, Linux, macOS, or Windows — supports zero-RAM local file streaming, live speed/ETA, Samsung Odin, Fastboot, Sideload & Google Apps!)*
-- **Option B — Android Phone-to-Phone OTG App (.apk):** https://github.com/muhib-karim/samsung-otg-flasher/releases/latest *(Zero browser CORS limits, Shizuku auto USB-C host switching, custom Download Folder & automatic in-app updates!)*
+- **Option A — Web Flashing (Browser WebUSB · Zero Install):** https://muhib-karim.github.io/samsung-otg-flasher/ *(Chrome, Edge, or Brave — supports all 7 OS catalogs, zero-RAM local file streaming, live speed/ETA, Samsung Odin, Fastboot, Sideload & Google Apps!)*
+- **Option B — Android Phone-to-Phone OTG App (.apk):** https://github.com/muhib-karim/samsung-otg-flasher/releases/latest *(Zero browser CORS limits across all 7 catalogs including LineageOS for microG, Shizuku auto USB-C host switching, custom Download Folder & automatic in-app updates!)*
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0_(Attribution_Required)-blue.svg)](LICENSE)
 [![Verified on Galaxy S10+](https://img.shields.io/badge/Verified_Hardware-Galaxy_S10%2B_(beyond2lte)-0E7A48.svg)](COMPATIBILITY.md)
@@ -13,6 +13,7 @@
 
 - **Live WebUSB Installer:** https://muhib-karim.github.io/samsung-otg-flasher/
 - **Direct Android OTG App (Phone-to-Phone APK):** https://github.com/muhib-karim/samsung-otg-flasher/releases/latest
+- **Regional, Brand & OS Safety Manual:** [SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)
 - **Verified Hardware & Supported Models:** [COMPATIBILITY.md](COMPATIBILITY.md)
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 - **Report a Bug / Request a Device / Share Feedback:** [GitHub Issues](https://github.com/muhib-karim/samsung-otg-flasher/issues)
@@ -44,25 +45,22 @@
 
 ---
 
-## Designed for First-Time, Non-Technical Users (`v0.4.1`)
+## Designed for First-Time, Non-Technical Users (`v0.5.0`)
 
-1. **Explicit Google Apps Choice for Every OS, Variant & Device (`v0.4.1`):**
-   - **LineageOS / crDroid:** Clearly lets users choose **`Include Google Apps (MindTheGapps — Play Store, Gmail, Maps)`** or **`No Google Apps (Pure De-Googled)`** right in Step 2, auto-resolves the exact official `MindTheGapps` package matching the OS's Android version (11–17) and device CPU architecture (`arm64` / `arm`) with **SHA-256 verification**, warns users BEFORE first boot, automatically guides **Step 4B (OS → MindTheGapps)** with A/B vs non-A/B slot instructions and `"Signature verification failed -> Tap YES"` reassurance, and includes a **1-tap "Add Google Apps Only"** shortcut if you're already running LineageOS!
-   - **/e/OS:** Clearly labeled **`Built-In MicroG + App Lounge`** and automatically blocks flashing incompatible MindTheGapps on top.
-2. **Strict Chronological Step-by-Step Flow (`Step 1 → Step 2 → Step 3 → Step 4 → Done`):**
-   - **Step 1 — Connect Target Phone:** Auto-detects model, protocol (`Samsung Odin` or `Android Fastboot`), bootloader lock state, and hardware test badge; includes Shizuku automatic USB-C Host + Power Source switching on Android and contextual guided Bootloader Unlock if locked.
-   - **Step 2 — Choose Operating System & Storage:** Live official **LineageOS** & **/e/OS** releases with mandatory **SHA-256 verification**, automatic multi-mirror failover, custom Download Folder picker (SAF), and per-OS **Delete** / **Clear All** storage management.
-   - **Step 3 — Install Custom Recovery:** Collapses cleanly into `✓ Step 3 Complete` the moment Step 4 starts — **only one active green primary button** is ever shown at a time.
-   - **Step 4 — Finish Installing OS in Custom Recovery:** Step-by-step guided handoff (with explicit Samsung hardware button-hold warnings + `--no-reboot` manual fallback + plain-English reassurance for normal `[liblp]` and `47%` verification pauses) and **live progress/ETA directly inside the step that triggered it**.
-2. **High-Contrast Color Coding:**
-   - **Red** = irreversible warnings, data wipe, disclaimer, errors, carrier-locked blocks, Delete/Cancel.
-   - **Amber** = cautions, locked bootloader unlock flow, hardware button holds, untested-model notice.
-   - **Blue** = active progress bars, step instructions, normal-log reassurance.
-   - **Green** = verified status, completed steps, single primary action button, success!
-3. **Zero-Brick Hardware Protections:**
-   - Hard-denylists critical bootloader/modem/EFS/PIT partitions (`SBOOT`, `CM`, `PARAM`, `EFS`, `PIT`, `BOTA0-2`, etc.) on both Samsung Odin and Fastboot.
-   - Enforces exact UFS (`4096 B`) / MMC (`512 B`) PIT capacity checks, `samloader-rs` / `odin4` compliant `(0x67, 0x00)` session-close before reboot, per-slice `(0x66, 0x00)` framing, and mandatory on-disk SHA-256 verification.
-   - Built-in automatic **in-app updates** verified via SHA-256 and signed with a permanent release certificate.
+1. **Auto-Discovers ALL 7 Official OS Ecosystems Per Model (Not Just LineageOS!):**
+   - Queries **7 live upstream OS catalogs in parallel** for your connected phone's exact codename: **LineageOS**, **LineageOS for microG**, **/e/OS**, **Evolution X** *(Google Play Store & Pixel features built-in!)*, **crDroid (Android 16 & 15)**, **PixelOS**, and **GrapheneOS** *(Google Pixels only)* — plus **Samsung Official Stock FUS/FOTA** return-to-stock info.
+   - Each OS card displays clear color-coded ecosystem badges (**`Google Play Built-In`**, **`Optional Google Apps`**, **`MicroG Built-In`**, **`Sandboxed GPlay`**, **`✓ Verified`**, **`Archived`**) so first-time users know exactly what comes installed.
+2. **Explicit Google Apps / MicroG Policy Enforcement:**
+   - **LineageOS / crDroid:** Step 2 lets users choose **`Include Google Apps (MindTheGapps)`** or **`No Google Apps`**, auto-resolves CPU ABI (`arm64`/`arm`) + matching Android version (11–17) with SHA-256 verification, warns BEFORE first boot, guides **Step 4 → Step 4B** (with A/B vs non-A/B slot rules & `"Signature verification failed -> Tap YES"` reassurance), and includes a **1-tap "Add Google Apps Only"** shortcut!
+   - **Evolution X / PixelOS:** Clearly marked **`Google Play Built-In`** — automatically prevents double-flashing MindTheGapps.
+   - **/e/OS / LineageOS for microG:** Clearly marked **`MicroG Built-In`** — automatically prevents incompatible GApps flashes.
+   - **GrapheneOS (Pixel):** Clearly marked **`Sandboxed Google Play`** with direct link to the official GrapheneOS Web Installer for bootloader-relockable AVB installs.
+3. **Comprehensive Regional, Chipset & Brand Anti-Brick Guards ([SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)):**
+   - **Samsung:** Hard-blocks permanently locked **North American (`U`/`U1`/`W`)** AND **Japanese (`SC-`/`SCG`/`SCV`/`J`/`D`)** carrier models; detects **Samsung One UI 8 (Stock Android 16)** global bootloader lockdown; warns **HK/Taiwan/China Snapdragon (`0`)** owners never to cross-flash Exynos (`F`/`B`/`N`) images; explains **KG Prenormal Wi-Fi unlock**, **One UI 3+ USB Recovery requirement**, **Exynos 9820 Android 12 baseline**, and **`CSC` vs `HOME_CSC`** stock restore!
+   - **Xiaomi / Redmi / POCO:** Surfaces Global **Mi Community 7–30 day unlock wait**, China Mainland HyperOS limits, and **CRITICAL NEVER-RELOCK China-hardware on Global ROM brick warning**.
+   - **Motorola / Sony / Fairphone / OnePlus / Pixel / ASUS:** Surfaces exact vendor unlock portals (Motorola, Sony IMEI, Fairphone unlock code), carrier locks (Verizon/AT&T Pixels, Japan Xperia, T-Mobile/Verizon OnePlus), ASUS unlock server shutdown, and the universal **NEVER re-lock bootloader on Custom ROMs** rule.
+4. **Strict Chronological Step-by-Step UX & Zero-Brick Wire Safety:**
+   - Strict `Step 1 → Step 2 → Step 3 → Step 4 → Done` layout with inline step-scoped `% · MB/s · ETA` progress, **only one active green primary button at a time** (Step 3 collapses when Step 4 activates), high-contrast Red/Amber/Blue/Green color coding, custom SAF Download Folder + per-OS Delete / Clear All storage management, automatic SHA-256 in-app updates, and hard-denylisted critical partitions (`SBOOT`, `CM`, `PARAM`, `EFS`, `PIT`, etc.).
 
 ---
 
@@ -70,10 +68,10 @@
 
 Even though this repository started as `samsung-otg-flasher`, the architecture is built for **all unlockable Android phones**:
 
-- **Samsung Galaxy (Odin/LOKE v3/v4 + Recovery ADB Sideload):** Galaxy S8–S23, Note 8–20, A-series (`A34/A52/A52s/A53/A54/A71/A72`), Tab S5e/S6 Lite/S7/S7+ — automatically blocks North American carrier-locked Snapdragon variants (`U/U1/W`).
-- **Standard Fastboot Android Brands (AOSP Fastboot + Recovery ADB Sideload):** Google Pixel (4a–9 series, Fold, Tablet), Fairphone (3/4/5), Nothing (1/2/2a), OnePlus (7–12, Nord), Xiaomi / POCO / Redmi, Motorola (Edge / Moto G), Sony Xperia (1/5 III–V), ASUS (Zenfone 8–10), plus **any generic ADB/Fastboot Android device** dynamically resolved against official LineageOS & `/e/OS` APIs!
+- **Samsung Galaxy (Odin/LOKE v3/v4 + Recovery ADB Sideload):** Galaxy S8–S23, Note 8–20, A-series (`A34/A52/A52s/A53/A54/A71/A72`), Tab S5e/S6 Lite/S7/S7+ — automatically blocks North American (`U/U1/W`) & Japanese (`SC-/J/D`) carrier-locked variants and detects Samsung One UI 8 (Stock Android 16) bootloader lockdown.
+- **Standard Fastboot Android Brands (AOSP Fastboot + Recovery ADB Sideload):** Google Pixel (4a–9 series, Fold, Tablet), Fairphone (3/4/5), Nothing (1/2/2a), OnePlus (7–12, Nord), Xiaomi / POCO / Redmi, Motorola (Edge / Moto G), Sony Xperia (1/5 III–V), ASUS (Zenfone 8–10), plus **any generic ADB/Fastboot Android device** dynamically resolved against all **7 live official OS catalogs**!
 
-Full list & verified status: **[COMPATIBILITY.md](COMPATIBILITY.md)**
+Full matrix & regional rules: **[COMPATIBILITY.md](COMPATIBILITY.md)** · **[SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)**
 
 ---
 

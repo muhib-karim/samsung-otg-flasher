@@ -58,6 +58,7 @@ private const val WEB_FLASHER_URL = "https://muhib-karim.github.io/samsung-otg-f
 private const val GITHUB_BUG_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=bug_report.md"
 private const val GITHUB_FEEDBACK_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md"
 private const val GITHUB_COMPAT_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/COMPATIBILITY.md"
+private const val GITHUB_SAFETY_GUIDE_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/SAFETY-AND-REGIONS.md"
 private const val GITHUB_LICENSE_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/LICENSE"
 
 @Composable
@@ -128,6 +129,19 @@ internal fun UniversalFlasherScreen(
     var showInstallConfirmDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showAboutExpanded by remember { mutableStateOf(false) }
+    var showRegionalAdvisory by remember(state.inspectedDevice?.codename, state.inspectedDevice?.model) {
+        val m = state.inspectedDevice?.let { d ->
+            DeviceRegistry.resolve(d.codename, d.model, d.manufacturer, d.brand, d.marketName)
+        }
+        mutableStateOf(
+            m != null && (
+                m.isChinaHkSnapdragonSamsung ||
+                    m.unlockMethod == UnlockMethodType.XIAOMI_WAIT_PERIOD ||
+                    m.unlockMethod == UnlockMethodType.OEM_PORTAL_KEY ||
+                    m.unlockMethod == UnlockMethodType.CARRIER_OR_VENDOR_LOCKED
+                ),
+        )
+    }
     val listState = rememberLazyListState()
 
     val isConnected = state.modeLabel != "DISCONNECTED"
@@ -147,7 +161,10 @@ internal fun UniversalFlasherScreen(
         state.installCompletedOsTitle != null
 
     val step1Done = isConnected && state.inspectedDevice != null && state.inspectedDevice.flashLocked != true
-    val step2Done = state.selectedOs != null && state.recoverySha256 != null && state.otaZipSha256 != null
+    val step2Done = state.selectedOs != null &&
+        state.selectedOs?.otaZipArtifact != null &&
+        (state.selectedOs?.recoveryArtifact == null || state.recoverySha256 != null) &&
+        state.otaZipSha256 != null
     val step3Done = step4Active
 
     // Smoothly auto-scroll chronologically down whenever Step 4 or Done appears
@@ -181,8 +198,12 @@ internal fun UniversalFlasherScreen(
                     }
                     Text(
                         when {
+                            os.gappsPolicy == GappsPolicy.INCLUDED_GAPPS ->
+                                "Next: Downloads & verifies ${os.title} (Google Play Store BUILT-IN — no extra GApps needed!), then prepares Custom Recovery on $targetName."
                             os.gappsPolicy == GappsPolicy.BUILT_IN_MICROG ->
-                                "Next: Downloads & SHA-256 verifies ${os.title} (MicroG + App Lounge built-in), then flashes Custom Recovery to $targetName."
+                                "Next: Downloads & SHA-256 verifies ${os.title} (MicroG built-in — no MindTheGapps needed!), then flashes Custom Recovery to $targetName."
+                            os.gappsPolicy == GappsPolicy.SANDBOXED_GPLAY ->
+                                "Next: GrapheneOS uses Sandboxed Google Play (installed inside OS after boot). First-time installs should use the official GrapheneOS Web Installer to preserve bootloader re-locking."
                             state.includeGapps ->
                                 "Next: Downloads & SHA-256 verifies ${os.title} + Google Apps (MindTheGapps), flashes Custom Recovery, and installs BOTH in Recovery before first boot."
                             else ->
@@ -226,7 +247,7 @@ internal fun UniversalFlasherScreen(
                     )
                     Surface(color = FlasherPalette.GreenBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.GreenBorder)) {
                         Text(
-                            "Verified Live on Hardware: Samsung Galaxy S10+ (SM-G975F / beyond2lte) — Stock Android 12 -> LineageOS 23.2 (Android 16) via Galaxy S23 Ultra OTG. Supports 75+ mapped Samsung & Fastboot models + 200+ LineageOS & /e/OS Android devices.",
+                            "Verified Live on Hardware: Samsung Galaxy S10+ (SM-G975F / beyond2lte) — Stock Android 12 -> LineageOS 23.2 (Android 16) via Galaxy S23 Ultra OTG. Auto-lists 7 live OS ecosystems (LineageOS, LineageOS for microG, /e/OS, Evolution X, crDroid, PixelOS, GrapheneOS) across 75+ mapped Samsung & Fastboot models + 200+ Android devices.",
                             fontSize = 11.sp,
                             color = FlasherPalette.GreenTitle,
                             modifier = Modifier.padding(8.dp),
@@ -435,12 +456,91 @@ internal fun UniversalFlasherScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
-                                        "BLOCKED — CARRIER-LOCKED MODEL: ${meta.displayName} (${d.model}) is a North American carrier-locked Samsung variant whose bootloader cannot be unlocked. Flashing custom OSes is permanently blocked by hardware.",
+                                        "BLOCKED — CARRIER-LOCKED MODEL: ${meta.displayName} (${d.model}) is a permanently carrier-locked Samsung variant (North America U/U1/W or Japan SC-/J/D) whose bootloader cannot be unlocked. Flashing custom OSes is permanently blocked by hardware.",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = FlasherPalette.RedTitle,
                                         modifier = Modifier.padding(10.dp),
                                     )
+                                }
+                            } else if (meta.isChinaHkSnapdragonSamsung) {
+                                Surface(
+                                    color = FlasherPalette.AmberBg,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.5.dp, FlasherPalette.AmberBorder),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        "REGIONAL CHIPSET NOTE (${d.model}): Hong Kong / Taiwan / China Open Snapdragon Samsung models are unlockable, but use a DIFFERENT chipset & codename than Global Exynos ('F'/'B'/'N'). NEVER cross-flash Exynos images onto a '0' Snapdragon device!",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FlasherPalette.AmberTitle,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            }
+
+                            if (meta.regionalWarnings.isNotEmpty()) {
+                                Surface(
+                                    color = FlasherPalette.AmberBg,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, FlasherPalette.AmberBorder),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                "${meta.vendor} Regional & Safety Rules",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = FlasherPalette.AmberTitle,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            TextButton(
+                                                onClick = { showRegionalAdvisory = !showRegionalAdvisory },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                            ) {
+                                                Text(
+                                                    if (showRegionalAdvisory) "Hide ▲" else "Read ▼",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = FlasherPalette.AmberTitle,
+                                                )
+                                            }
+                                        }
+                                        if (showRegionalAdvisory) {
+                                            if (meta.vendorUnlockNote.isNotBlank()) {
+                                                Text(meta.vendorUnlockNote, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.AmberText)
+                                            }
+                                            meta.regionalWarnings.forEach { warn ->
+                                                Text("• $warn", fontSize = 11.sp, color = FlasherPalette.AmberText)
+                                            }
+                                            Surface(
+                                                color = FlasherPalette.RedBg,
+                                                shape = RoundedCornerShape(6.dp),
+                                                border = BorderStroke(1.dp, FlasherPalette.RedBorder),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    meta.neverRelockWarning,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = FlasherPalette.RedTitle,
+                                                    modifier = Modifier.padding(8.dp),
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { onOpenUrl(GITHUB_SAFETY_GUIDE_URL) },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                            ) {
+                                                Text("Open Full Safety & Regions Guide ->", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.BlueBorder)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -524,58 +624,84 @@ internal fun UniversalFlasherScreen(
             if (state.inspectedDevice?.flashLocked == true && deviceMeta?.isLockedCarrierVariant != true) {
                 item {
                     val meta = deviceMeta!!
+                    val dev = state.inspectedDevice
                     val isFastboot = meta.protocol == FlashProtocol.FASTBOOT
+                    val stockMajor = dev.androidRelease.substringBefore('.').toIntOrNull() ?: 0
+                    val isOneUi8Locked = !isFastboot && !dev.isCustomOs && stockMajor >= 16
+                    val isVendorBlocked = meta.unlockMethod == UnlockMethodType.CARRIER_OR_VENDOR_LOCKED || isOneUi8Locked
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = FlasherPalette.AmberBg),
-                        border = BorderStroke(2.dp, FlasherPalette.AmberBorder),
+                        colors = CardDefaults.cardColors(containerColor = if (isVendorBlocked) FlasherPalette.RedBg else FlasherPalette.AmberBg),
+                        border = BorderStroke(2.dp, if (isVendorBlocked) FlasherPalette.RedBorder else FlasherPalette.AmberBorder),
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                "Action Needed: One-Time Bootloader Unlock",
+                                if (isVendorBlocked) "Bootloader Unlock Unavailable on This Firmware" else "Action Needed: One-Time Bootloader Unlock",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
-                                color = FlasherPalette.AmberTitle,
+                                color = if (isVendorBlocked) FlasherPalette.RedTitle else FlasherPalette.AmberTitle,
                             )
-                            Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.5.dp, FlasherPalette.RedBorder), modifier = Modifier.fillMaxWidth()) {
+                            if (isOneUi8Locked) {
                                 Text(
-                                    "WARNING: Unlocking the bootloader permanently erases ALL photos, apps, and data on ${meta.displayName}. Back up anything important first!",
+                                    "Samsung One UI 8 (Stock Android $stockMajor) permanently removed OEM Bootloader Unlocking globally. Stock One UI 8 Samsung phones cannot unlock their bootloader for custom OS installation.",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = FlasherPalette.RedTitle,
-                                    modifier = Modifier.padding(10.dp),
+                                    color = FlasherPalette.RedText,
                                 )
-                            }
-                            Text(
-                                "Turning on 'OEM unlocking' in Settings only gives permission — ${meta.displayName} stays locked until you confirm once on the hardware screen.",
-                                fontSize = 12.sp,
-                                color = FlasherPalette.AmberText,
-                            )
-                            Button(
-                                onClick = onPrepareUnlock,
-                                enabled = !state.busy && isConnected,
-                                colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.AmberBorder),
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                            ) {
+                            } else if (meta.unlockMethod == UnlockMethodType.CARRIER_OR_VENDOR_LOCKED) {
+                                Text(meta.vendorUnlockNote, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.RedText)
+                            } else {
+                                Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.5.dp, FlasherPalette.RedBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "WARNING: Unlocking the bootloader permanently erases ALL photos, apps, and data on ${meta.displayName}. Back up anything important first!",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FlasherPalette.RedTitle,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                                if (meta.unlockMethod == UnlockMethodType.XIAOMI_WAIT_PERIOD || meta.unlockMethod == UnlockMethodType.OEM_PORTAL_KEY) {
+                                    Surface(color = Color.White, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.AmberBorder), modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            "Manufacturer Prerequisite (${meta.vendor}): ${meta.vendorUnlockNote}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = FlasherPalette.AmberTitle,
+                                            modifier = Modifier.padding(10.dp),
+                                        )
+                                    }
+                                }
                                 Text(
-                                    if (isFastboot) "Reboot & Unlock Bootloader (1-Tap)"
-                                    else "Reboot ${meta.displayName} into Unlock Screen",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    "Turning on 'OEM unlocking' in Settings only gives permission — ${meta.displayName} stays locked until you confirm once on the hardware screen.",
+                                    fontSize = 12.sp,
+                                    color = FlasherPalette.AmberText,
+                                )
+                                Button(
+                                    onClick = onPrepareUnlock,
+                                    enabled = !state.busy && isConnected,
+                                    colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.AmberBorder),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                ) {
+                                    Text(
+                                        if (isFastboot) "Reboot & Unlock Bootloader (1-Tap)"
+                                        else "Reboot ${meta.displayName} into Unlock Screen",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    if (isFastboot) {
+                                        "Next: ${meta.unlockButtonCombo()}. The phone will erase everything and reboot unlocked."
+                                    } else {
+                                        "1. Keep USB plugged in and tap the amber button above.\n" +
+                                            "2. The instant it restarts, ${meta.unlockButtonCombo()} -> tap Volume Up to confirm (erases all data).\n" +
+                                            "3. After it boots to Welcome: connect Wi-Fi briefly (clears Samsung KG Prenormal lock), skip accounts, and plug back in.\n" +
+                                            "4. Re-enable Developer options (Settings -> About phone -> tap Build number 7x -> USB debugging ON) or tap 'Continue in Download Mode'."
+                                    },
+                                    fontSize = 12.sp,
+                                    color = FlasherPalette.AmberText,
                                 )
                             }
-                            Text(
-                                if (isFastboot) {
-                                    "Next: ${meta.unlockButtonCombo()}. The phone will erase everything and reboot unlocked."
-                                } else {
-                                    "1. Keep USB plugged in and tap the amber button above.\n" +
-                                        "2. The instant it restarts, ${meta.unlockButtonCombo()} -> tap Volume Up to confirm (erases all data).\n" +
-                                        "3. After it boots to Welcome: connect Wi-Fi briefly (clears Samsung lock), skip accounts, and plug back in.\n" +
-                                        "4. Re-enable Developer options (Settings -> About phone -> tap Build number 7x -> USB debugging ON) or tap 'Continue in Download Mode'."
-                                },
-                                fontSize = 12.sp,
-                                color = FlasherPalette.AmberText,
-                            )
                         }
                     }
                 }
@@ -597,15 +723,15 @@ internal fun UniversalFlasherScreen(
                         )
                         if (state.catalogLoading) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Text("Finding official Android builds online...", fontSize = 13.sp, color = FlasherPalette.InkBody)
+                            Text("Searching 7 official OS catalogs (LineageOS, microG, /e/OS, Evolution X, crDroid, PixelOS, GrapheneOS)...", fontSize = 13.sp, color = FlasherPalette.InkBody)
                         } else if (installableEntries.isEmpty()) {
                             Text(
                                 if (state.inspectedDevice != null) {
-                                    "No official LineageOS / /e/OS / crDroid builds found online for '${deviceMeta?.canonicalCodename ?: state.inspectedDevice.codename}'."
+                                    "No official LineageOS / microG / /e/OS / Evolution X / crDroid / PixelOS / GrapheneOS builds found online for '${deviceMeta?.canonicalCodename ?: state.inspectedDevice.codename}'."
                                 } else if (state.modeLabel == "DOWNLOAD_MODE") {
-                                    "Enter your Samsung model (e.g. SM-G975F, S10+, beyond2lte, or a52sxq) to load verified OS builds:"
+                                    "Enter your Samsung model (e.g. SM-G975F, S10+, beyond2lte, or a52sxq) to load all compatible OS builds:"
                                 } else {
-                                    "Connect any supported Android or Samsung phone in Step 1 to automatically load compatible OS versions."
+                                    "Connect any supported Android or Samsung phone in Step 1 to automatically list every compatible OS available for that exact model."
                                 },
                                 fontSize = 13.sp,
                                 color = FlasherPalette.InkMuted,
@@ -629,9 +755,22 @@ internal fun UniversalFlasherScreen(
                                 }
                             }
                         } else {
+                            Text(
+                                "Found ${installableEntries.size} compatible OS option(s) for ${deviceMeta?.displayName ?: "this phone"}:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FlasherPalette.InkMuted,
+                            )
                             installableEntries.forEach { entry ->
                                 val selected = entry.id == state.selectedOsId
                                 val cachedBytes = state.cachedBytesByOsId[entry.id] ?: 0L
+                                val gappsPill = when (entry.gappsPolicy) {
+                                    GappsPolicy.INCLUDED_GAPPS -> "Google Play Built-In" to (FlasherPalette.GreenBg to FlasherPalette.GreenTitle)
+                                    GappsPolicy.BUILT_IN_MICROG -> "MicroG Built-In" to (FlasherPalette.BlueBg to FlasherPalette.BlueTitle)
+                                    GappsPolicy.SANDBOXED_GPLAY -> "Sandboxed GPlay" to (FlasherPalette.BlueBg to FlasherPalette.BlueTitle)
+                                    GappsPolicy.OPTIONAL_MINDTHEGAPPS -> "Optional Google Apps" to (FlasherPalette.AmberBg to FlasherPalette.AmberTitle)
+                                    GappsPolicy.INCLUDED_STOCK -> "Stock Google Apps" to (FlasherPalette.SlateBg to FlasherPalette.InkBody)
+                                }
                                 Surface(
                                     onClick = { if (!state.busy && !step4Active) onSelectOs(entry) },
                                     shape = RoundedCornerShape(10.dp),
@@ -639,19 +778,37 @@ internal fun UniversalFlasherScreen(
                                     border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) FlasherPalette.BlueBorder else FlasherPalette.SlateBorder),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                             Text(entry.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = FlasherPalette.InkDark, modifier = Modifier.weight(1f))
-                                            val isVerified = entry.tier == OsTier.TIER_1_VERIFIED
-                                            Text(
-                                                if (isVerified) "✓ Official" else "Advanced",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isVerified) FlasherPalette.GreenBorder else FlasherPalette.AmberBorder,
-                                            )
+                                            val badgeLabel = when {
+                                                entry.archived -> "Archived"
+                                                entry.tier == OsTier.TIER_1_VERIFIED -> "✓ Verified"
+                                                else -> "Official"
+                                            }
+                                            val badgeColor = when {
+                                                entry.archived -> FlasherPalette.InkMuted
+                                                entry.tier == OsTier.TIER_1_VERIFIED -> FlasherPalette.GreenBorder
+                                                else -> FlasherPalette.AmberBorder
+                                            }
+                                            Text(badgeLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = badgeColor)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Surface(color = gappsPill.second.first, shape = RoundedCornerShape(999.dp)) {
+                                                Text(
+                                                    gappsPill.first,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = gappsPill.second.second,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            if (entry.recoveryArtifact == null && entry.provider != "GrapheneOS") {
+                                                Text("Needs Custom Recovery", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.AmberTitle)
+                                            }
                                         }
                                         Text(entry.summary, fontSize = 12.sp, color = FlasherPalette.InkBody)
-                                        val gb = entry.otaZipArtifact?.sizeBytes?.let { "${"%.2f".format(it / (1024.0 * 1024.0 * 1024.0))} GB" } ?: ""
+                                        val gb = entry.otaZipArtifact?.sizeBytes?.takeIf { it > 0 }?.let { "${"%.2f".format(it / (1024.0 * 1024.0 * 1024.0))} GB" } ?: ""
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -686,95 +843,162 @@ internal fun UniversalFlasherScreen(
                             }
                         }
 
-                        // Google Apps (Play Store / MicroG) Clear Per-OS Selection inside Step 2!
+                        // Google Apps (Play Store / MicroG / Sandboxed) Clear Per-OS Selection inside Step 2!
                         state.selectedOs?.takeIf { it.tier != OsTier.STOCK_RECOVERY_ANCHOR }?.let { selOs ->
                             HorizontalDivider()
-                            if (selOs.gappsPolicy == GappsPolicy.BUILT_IN_MICROG) {
-                                Surface(
-                                    color = FlasherPalette.BlueBg,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, FlasherPalette.BlueBorder),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Column(Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text("Google Apps Compatibility: Built-In MicroG + App Lounge", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.BlueTitle)
-                                        Text(
-                                            "${selOs.provider} includes MicroG & App Lounge to run most Play Store apps without Google tracking. Do NOT flash MindTheGapps on ${selOs.provider}.",
-                                            fontSize = 11.sp,
-                                            color = FlasherPalette.BlueText,
-                                        )
-                                    }
-                                }
-                            } else if (selOs.gappsPolicy == GappsPolicy.OPTIONAL_MINDTHEGAPPS) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Google Apps (Play Store, Gmail, Maps)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FlasherPalette.InkDark)
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Surface(
-                                            onClick = { if (!state.busy && !step4Active) onSetIncludeGapps(true) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (state.includeGapps) FlasherPalette.GreenBg else FlasherPalette.SlateBg,
-                                            border = BorderStroke(if (state.includeGapps) 2.dp else 1.dp, if (state.includeGapps) FlasherPalette.GreenBorder else FlasherPalette.SlateBorder),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Text(
-                                                    if (state.includeGapps) "✓ Include Google Apps" else "Include Google Apps",
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 12.sp,
-                                                    color = if (state.includeGapps) FlasherPalette.GreenTitle else FlasherPalette.InkDark,
-                                                )
-                                                val gSize = state.gappsArtifact?.let { "MindTheGapps · ${it.sizeBytes / (1024 * 1024)} MB" }
-                                                    ?: if (state.gappsLoading) "Checking MindTheGapps..." else "Play Store + Services"
-                                                Text(gSize, fontSize = 11.sp, color = if (state.includeGapps) FlasherPalette.GreenText else FlasherPalette.InkMuted)
-                                            }
-                                        }
-                                        Surface(
-                                            onClick = { if (!state.busy && !step4Active) onSetIncludeGapps(false) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (!state.includeGapps) FlasherPalette.BlueBg else FlasherPalette.SlateBg,
-                                            border = BorderStroke(if (!state.includeGapps) 2.dp else 1.dp, if (!state.includeGapps) FlasherPalette.BlueBorder else FlasherPalette.SlateBorder),
-                                            modifier = Modifier.weight(1f),
-                                        ) {
-                                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Text(
-                                                    if (!state.includeGapps) "✓ No Google Apps" else "No Google Apps",
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 12.sp,
-                                                    color = if (!state.includeGapps) FlasherPalette.BlueTitle else FlasherPalette.InkDark,
-                                                )
-                                                Text("Pure de-Googled AOSP", fontSize = 11.sp, color = if (!state.includeGapps) FlasherPalette.BlueText else FlasherPalette.InkMuted)
-                                            }
-                                        }
-                                    }
+                            when (selOs.gappsPolicy) {
+                                GappsPolicy.INCLUDED_GAPPS -> {
                                     Surface(
-                                        color = FlasherPalette.AmberBg,
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, FlasherPalette.AmberBorder),
+                                        color = FlasherPalette.GreenBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, FlasherPalette.GreenBorder),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Text(
-                                            "IMPORTANT: Google Apps MUST be installed in Recovery BEFORE booting your new OS for the first time. If you boot first without Google Apps, you must factory reset to add them later.",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = FlasherPalette.AmberTitle,
-                                            modifier = Modifier.padding(9.dp),
-                                        )
+                                        Column(Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text("✓ Google Play Store Built-In (${selOs.provider})", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.GreenTitle)
+                                            Text(
+                                                "${selOs.provider} already includes Google Play Store & Google Services out of the box. Do NOT flash MindTheGapps on top!",
+                                                fontSize = 11.sp,
+                                                color = FlasherPalette.GreenText,
+                                            )
+                                        }
                                     }
-                                    if (state.includeGapps && (state.inspectedDevice?.isCustomOs == true || state.modeLabel == "RECOVERY_ADB")) {
-                                        OutlinedButton(
-                                            onClick = onAddGappsOnly,
-                                            enabled = !state.busy,
-                                            border = BorderStroke(1.5.dp, FlasherPalette.GreenBorder),
+                                }
+                                GappsPolicy.BUILT_IN_MICROG -> {
+                                    Surface(
+                                        color = FlasherPalette.BlueBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, FlasherPalette.BlueBorder),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text("Google Apps Compatibility: Built-In MicroG", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.BlueTitle)
+                                            Text(
+                                                "${selOs.provider} includes open-source MicroG to run most Play Store apps without Google tracking. Do NOT flash MindTheGapps on ${selOs.provider}.",
+                                                fontSize = 11.sp,
+                                                color = FlasherPalette.BlueText,
+                                            )
+                                        }
+                                    }
+                                }
+                                GappsPolicy.SANDBOXED_GPLAY -> {
+                                    Surface(
+                                        color = FlasherPalette.BlueBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, FlasherPalette.BlueBorder),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text("Sandboxed Google Play (Pixel Exclusive · Bootloader Re-Lockable)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.BlueTitle)
+                                            Text(
+                                                "NEVER flash MindTheGapps on GrapheneOS! Install official Sandboxed Google Play cleanly from GrapheneOS Apps AFTER booting. First-time installs should use the official GrapheneOS Web Installer so custom Verified Boot keys let you safely re-lock your Pixel bootloader.",
+                                                fontSize = 11.sp,
+                                                color = FlasherPalette.BlueText,
+                                            )
+                                            selOs.officialGuideUrl?.let { url ->
+                                                OutlinedButton(onClick = { onOpenUrl(url) }, modifier = Modifier.fillMaxWidth()) {
+                                                    Text("Open Official GrapheneOS Web Installer", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                GappsPolicy.OPTIONAL_MINDTHEGAPPS -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("Google Apps (Play Store, Gmail, Maps)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FlasherPalette.InkDark)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Surface(
+                                                onClick = { if (!state.busy && !step4Active) onSetIncludeGapps(true) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (state.includeGapps) FlasherPalette.GreenBg else FlasherPalette.SlateBg,
+                                                border = BorderStroke(if (state.includeGapps) 2.dp else 1.dp, if (state.includeGapps) FlasherPalette.GreenBorder else FlasherPalette.SlateBorder),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        if (state.includeGapps) "✓ Include Google Apps" else "Include Google Apps",
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp,
+                                                        color = if (state.includeGapps) FlasherPalette.GreenTitle else FlasherPalette.InkDark,
+                                                    )
+                                                    val gSize = state.gappsArtifact?.let { "MindTheGapps · ${it.sizeBytes / (1024 * 1024)} MB" }
+                                                        ?: if (state.gappsLoading) "Checking MindTheGapps..." else "Play Store + Services"
+                                                    Text(gSize, fontSize = 11.sp, color = if (state.includeGapps) FlasherPalette.GreenText else FlasherPalette.InkMuted)
+                                                }
+                                            }
+                                            Surface(
+                                                onClick = { if (!state.busy && !step4Active) onSetIncludeGapps(false) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (!state.includeGapps) FlasherPalette.BlueBg else FlasherPalette.SlateBg,
+                                                border = BorderStroke(if (!state.includeGapps) 2.dp else 1.dp, if (!state.includeGapps) FlasherPalette.BlueBorder else FlasherPalette.SlateBorder),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        if (!state.includeGapps) "✓ No Google Apps" else "No Google Apps",
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp,
+                                                        color = if (!state.includeGapps) FlasherPalette.BlueTitle else FlasherPalette.InkDark,
+                                                    )
+                                                    Text("Pure de-Googled AOSP", fontSize = 11.sp, color = if (!state.includeGapps) FlasherPalette.BlueText else FlasherPalette.InkMuted)
+                                                }
+                                            }
+                                        }
+                                        Surface(
+                                            color = FlasherPalette.AmberBg,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, FlasherPalette.AmberBorder),
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
                                             Text(
-                                                "Already on ${selOs.provider}? Add Google Apps Only (~2 min)",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = FlasherPalette.GreenTitle,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                                "IMPORTANT: Google Apps MUST be installed in Recovery BEFORE booting your new OS for the first time. If you boot first without Google Apps, you must factory reset to add them later.",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = FlasherPalette.AmberTitle,
+                                                modifier = Modifier.padding(9.dp),
                                             )
+                                        }
+                                        if (state.includeGapps && (state.inspectedDevice?.isCustomOs == true || state.modeLabel == "RECOVERY_ADB")) {
+                                            OutlinedButton(
+                                                onClick = onAddGappsOnly,
+                                                enabled = !state.busy,
+                                                border = BorderStroke(1.5.dp, FlasherPalette.GreenBorder),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    "Already on ${selOs.provider}? Add Google Apps Only (~2 min)",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = FlasherPalette.GreenTitle,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                GappsPolicy.INCLUDED_STOCK -> Unit
+                            }
+
+                            if (selOs.warnings.isNotEmpty() && (selOs.tier == OsTier.TIER_2_ADVANCED || selOs.archived)) {
+                                Surface(
+                                    color = FlasherPalette.AmberBg,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, FlasherPalette.AmberBorder),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("${selOs.provider} Notes:", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = FlasherPalette.AmberTitle)
+                                        selOs.warnings.forEach { w ->
+                                            Text("• $w", fontSize = 11.sp, color = FlasherPalette.AmberText)
+                                        }
+                                        if (selOs.otaZipArtifact == null && selOs.officialGuideUrl != null) {
+                                            TextButton(
+                                                onClick = { onOpenUrl(selOs.officialGuideUrl!!) },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                            ) {
+                                                Text("Open Official ${selOs.provider} Download Page ->", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.BlueBorder)
+                                            }
                                         }
                                     }
                                 }
@@ -892,9 +1116,12 @@ internal fun UniversalFlasherScreen(
                             val canTapInstall = !state.busy &&
                                 state.selectedOs != null &&
                                 state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR &&
+                                state.selectedOs?.otaZipArtifact != null &&
                                 realBlockers.isEmpty() &&
                                 !missingDownloadModeVisual
-                            val filesAlreadyCached = state.recoverySha256 != null && state.otaZipSha256 != null
+                            val filesAlreadyCached = state.selectedOs != null &&
+                                (state.selectedOs?.recoveryArtifact == null || state.recoverySha256 != null) &&
+                                state.otaZipSha256 != null
 
                             if (filesAlreadyCached && state.selectedOs != null) {
                                 Surface(color = FlasherPalette.GreenBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.GreenBorder), modifier = Modifier.fillMaxWidth()) {
@@ -935,7 +1162,13 @@ internal fun UniversalFlasherScreen(
                             ) {
                                 Text(
                                     state.selectedOs?.let {
-                                        if (filesAlreadyCached) "Flash Recovery for ${it.provider} ${it.version}" else "Download & Start ${it.provider} ${it.version} Install"
+                                        when {
+                                            it.otaZipArtifact == null -> "Open Official ${it.provider} Page in Step 2"
+                                            it.recoveryArtifact == null && filesAlreadyCached -> "Open Recovery & Install ${it.provider} ${it.version}"
+                                            it.recoveryArtifact == null -> "Download ${it.provider} ${it.version} Zip"
+                                            filesAlreadyCached -> "Flash Recovery for ${it.provider} ${it.version}"
+                                            else -> "Download & Start ${it.provider} ${it.version} Install"
+                                        }
                                     } ?: "Select an OS in Step 2",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp,
@@ -1267,10 +1500,13 @@ internal fun UniversalFlasherScreen(
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { onOpenUrl(WEB_FLASHER_URL) }, modifier = Modifier.weight(1f)) {
-                                    Text("Open Web Flasher", fontSize = 11.sp, maxLines = 1)
+                                    Text("Web Flasher", fontSize = 11.sp, maxLines = 1)
+                                }
+                                OutlinedButton(onClick = { onOpenUrl(GITHUB_SAFETY_GUIDE_URL) }, modifier = Modifier.weight(1f)) {
+                                    Text("Safety Guide", fontSize = 11.sp, maxLines = 1)
                                 }
                                 OutlinedButton(onClick = { onOpenUrl(GITHUB_COMPAT_URL) }, modifier = Modifier.weight(1f)) {
-                                    Text("Tested Devices", fontSize = 11.sp, maxLines = 1)
+                                    Text("Devices", fontSize = 11.sp, maxLines = 1)
                                 }
                                 OutlinedButton(onClick = { onOpenUrl(GITHUB_LICENSE_URL) }, modifier = Modifier.weight(1f)) {
                                     Text("License", fontSize = 11.sp, maxLines = 1)

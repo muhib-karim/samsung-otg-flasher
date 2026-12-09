@@ -3,9 +3,15 @@ package dev.muhibkarim.samsungotg.catalog
 import com.google.gson.JsonParser
 import dev.muhibkarim.samsungotg.loke.SamsungSafetyValidator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 enum class OsTier {
     /** Official direct CDN with SHA-256 on BOTH recovery.img and signed OTA .zip. */
@@ -27,8 +33,12 @@ enum class ArtifactRole {
 enum class GappsPolicy {
     /** AOSP without Google Apps by default — user may optionally include MindTheGapps in Recovery BEFORE first boot. */
     OPTIONAL_MINDTHEGAPPS,
-    /** Built-in MicroG + App Lounge (e.g. /e/OS) — DO NOT flash MindTheGapps on top! */
+    /** Google Play Store + Google Services ALREADY built-in (e.g. Evolution X, PixelOS) — DO NOT flash MindTheGapps on top! */
+    INCLUDED_GAPPS,
+    /** Built-in open-source MicroG (e.g. /e/OS, LineageOS for microG) — DO NOT flash MindTheGapps on top! */
     BUILT_IN_MICROG,
+    /** GrapheneOS on Pixel: Sandboxed Google Play installs cleanly inside OS via GrapheneOS App Store AFTER boot — NEVER flash MindTheGapps! */
+    SANDBOXED_GPLAY,
     /** Official manufacturer Stock OS with Google Apps pre-installed. */
     INCLUDED_STOCK,
 }
@@ -60,6 +70,8 @@ data class OsCatalogEntry(
     val requiresAndroid12Baseline: Boolean = true,
     val requiredHostStorageGb: Int = 4,
     val gappsPolicy: GappsPolicy = GappsPolicy.OPTIONAL_MINDTHEGAPPS,
+    val archived: Boolean = false,
+    val officialGuideUrl: String? = null,
 )
 
 data class CatalogFetchResult(
@@ -69,11 +81,32 @@ data class CatalogFetchResult(
 
 object OsCatalogParsers {
     private data class EosCandidate(val androidVer: Int, val datetime: Long, val entry: OsCatalogEntry)
+    private data class MicroGFile(val name: String, val size: Long)
 
     private fun lineageVersionToAndroid(version: String): Int {
         val major = version.substringBefore('.').toIntOrNull() ?: return 14
         return major - 7 // LineageOS 21=A14, 22=A15, 23=A16
     }
+
+    private fun formatEpochSeconds(epochSeconds: Long): String {
+        if (epochSeconds <= 0L) return ""
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        sdf.timeZone = TimeZone.getTimeZone("UTC")
+        return sdf.format(Date(epochSeconds * 1000L))
+    }
+
+    private fun parseWordAndroidVersion(raw: String): Int = when (raw.trim().lowercase()) {
+        "seventeen", "17" -> 17
+        "sixteen", "16" -> 16
+        "fifteen", "15" -> 15
+        "fourteen", "14" -> 14
+        "thirteen", "13" -> 13
+        "twelve", "12" -> 12
+        else -> raw.trim().toIntOrNull() ?: 14
+    }
+
+    fun parseSha256SumText(text: String): String? =
+        text.trim().split(Regex("\\s+")).firstOrNull()?.takeIf { it.matches(Regex("^[0-9a-fA-F]{64}$")) }?.lowercase()
 
     fun parseLineageV2(codename: String, json: String): List<OsCatalogEntry> {
         val root = JsonParser.parseString(json)
@@ -221,32 +254,306 @@ object OsCatalogParsers {
         val filename = item.get("filename")?.asString ?: return emptyList()
         val url = item.get("download")?.asString ?: return emptyList()
         val size = item.get("size")?.asLong ?: 0L
-        val sha = item.get("sha256")?.asString
+        val sha = item.get("sha256")?.asString?.takeIf { it.isNotBlank() }
         val version = item.get("version")?.asString.orEmpty()
+        val recoveryUrl = item.get("recovery")?.asString?.trim().orEmpty()
+        val forumUrl = item.get("forum")?.asString?.trim()?.takeIf { it.startsWith("http") }
         val date = Regex("20\\d{6}").find(filename)?.value?.let {
             "${it.substring(0, 4)}-${it.substring(4, 6)}-${it.substring(6, 8)}"
         }.orEmpty()
 
+        val directRecArtifact = if (recoveryUrl.startsWith("http") && recoveryUrl.lowercase().endsWith(".img")) {
+            val recName = recoveryUrl.substringAfterLast('/').ifBlank { "recovery.img" }
+            val partition = when {
+                recName.contains("vendor_boot", ignoreCase = true) -> "vendor_boot"
+                recName.contains("boot", ignoreCase = true) && !recName.contains("recovery", ignoreCase = true) -> "boot"
+                else -> "recovery"
+            }
+            OsArtifact(ArtifactRole.RECOVERY_IMAGE, recName, recoveryUrl, 67_108_864L, null, targetPartition = partition)
+        } else {
+            null
+        }
+
         val deviceMeta = DeviceRegistry.resolve(codename)
+        val warnings = buildList {
+            if (directRecArtifact == null) {
+                add("crDroid ships a SHA-256 verified OS zip without a direct .img recovery link. Install LineageOS Recovery (or compatible Custom Recovery) first, then sideload crDroid in Recovery.")
+            } else {
+                add("Advanced build: recovery image lacks upstream JSON SHA-256; OS zip is SHA-256 verified.")
+            }
+            if (deviceMeta.requiresExynos9820Android12Baseline) {
+                add("Requires Stock Android 12 firmware baseline before install.")
+            }
+        }
         return listOf(
             OsCatalogEntry(
                 id = "crdroid-$codename-$version-a$androidVersion",
                 provider = "crDroid",
-                title = "crDroid $version (Android $androidVersion · Advanced)",
+                title = "crDroid $version (Android $androidVersion · Official)",
                 version = version,
                 androidVersion = androidVersion,
                 releaseDate = date,
                 codename = codename,
                 tier = OsTier.TIER_2_ADVANCED,
-                summary = "Highly customizable LineageOS-based Android $androidVersion.",
-                recoveryArtifact = null,
+                summary = "Feature-rich, highly customizable LineageOS-based Android $androidVersion (no Google Apps by default; optional MindTheGapps supported).",
+                recoveryArtifact = directRecArtifact,
                 otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, filename, url, size, sha),
-                warnings = listOf(
-                    "Advanced build: recovery image is not listed with SHA-256 in crDroid OTA metadata.",
-                ),
+                warnings = warnings,
                 requiresBootloaderUnlock = true,
                 requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
                 requiredHostStorageGb = 4,
+                gappsPolicy = GappsPolicy.OPTIONAL_MINDTHEGAPPS,
+                officialGuideUrl = forumUrl ?: "https://crdroid.net/$codename/$androidVersion",
+            ),
+        )
+    }
+
+    /**
+     * Parses LineageOS for microG Caddy directory JSON (`https://download.lineage.microg.org/{codename}/` with `Accept: application/json`).
+     * Optionally accepts pre-fetched `.sha256sum` values keyed by filename so both recovery and OS zip achieve TIER_1_VERIFIED!
+     */
+    fun parseLineageMicroG(
+        codename: String,
+        caddyJson: String,
+        shaByFilename: Map<String, String> = emptyMap(),
+    ): Pair<List<OsCatalogEntry>, List<String>> {
+        val root = JsonParser.parseString(caddyJson)
+        if (!root.isJsonArray) return emptyList<OsCatalogEntry>() to emptyList()
+        val files = root.asJsonArray.mapNotNull { el ->
+            if (!el.isJsonObject) return@mapNotNull null
+            val o = el.asJsonObject
+            val name = o.get("name")?.asString ?: return@mapNotNull null
+            val size = o.get("size")?.asLong ?: 0L
+            MicroGFile(name, size)
+        }
+        val zipRegex = Regex("^lineage-([0-9.]+)-(\\d{8})-microG-${Regex.escape(codename)}\\.zip$", RegexOption.IGNORE_CASE)
+        val newestZip = files
+            .mapNotNull { f -> zipRegex.matchEntire(f.name)?.let { m -> Triple(f, m.groupValues[1], m.groupValues[2]) } }
+            .maxByOrNull { it.third }
+            ?: return emptyList<OsCatalogEntry>() to emptyList()
+
+        val (zipFile, version, yyyymmdd) = newestZip
+        val prefix = "lineage-$version-$yyyymmdd-microG-$codename-"
+        val recFile = files.firstOrNull { it.name.equals("${prefix}recovery.img", ignoreCase = true) }
+            ?: files.firstOrNull { it.name.equals("${prefix}vendor_boot.img", ignoreCase = true) }
+            ?: files.firstOrNull { it.name.equals("${prefix}boot.img", ignoreCase = true) }
+            ?: return emptyList<OsCatalogEntry>() to emptyList()
+
+        val partition = when {
+            recFile.name.endsWith("-recovery.img", ignoreCase = true) -> "recovery"
+            recFile.name.endsWith("-vendor_boot.img", ignoreCase = true) -> "vendor_boot"
+            else -> "boot"
+        }
+        val baseUrl = "https://download.lineage.microg.org/$codename/"
+        val recSha = shaByFilename[recFile.name]
+        val zipSha = shaByFilename[zipFile.name]
+        val neededShaSums = buildList {
+            if (recSha == null && files.any { it.name == "${recFile.name}.sha256sum" }) add("${recFile.name}.sha256sum")
+            if (zipSha == null && files.any { it.name == "${zipFile.name}.sha256sum" }) add("${zipFile.name}.sha256sum")
+        }
+        val androidVer = lineageVersionToAndroid(version)
+        val dateStr = "${yyyymmdd.substring(0, 4)}-${yyyymmdd.substring(4, 6)}-${yyyymmdd.substring(6, 8)}"
+        val deviceMeta = DeviceRegistry.resolve(codename)
+        val entry = OsCatalogEntry(
+            id = "lineage-microg-$codename-$version-$dateStr",
+            provider = "LineageOS for microG",
+            title = "LineageOS for microG $version (Official)",
+            version = version,
+            androidVersion = androidVer,
+            releaseDate = dateStr,
+            codename = codename,
+            tier = if (recSha != null && zipSha != null) OsTier.TIER_1_VERIFIED else OsTier.TIER_2_ADVANCED,
+            summary = "Official LineageOS Android $androidVer with open-source microG + F-Droid pre-installed (no Google bloat; most Play apps work via Aurora Store).",
+            recoveryArtifact = OsArtifact(ArtifactRole.RECOVERY_IMAGE, recFile.name, "$baseUrl${recFile.name}", recFile.size, recSha, targetPartition = partition),
+            otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, zipFile.name, "$baseUrl${zipFile.name}", zipFile.size, zipSha),
+            warnings = buildList {
+                if (deviceMeta.requiresExynos9820Android12Baseline) {
+                    add("Requires Stock Android 12 firmware baseline before install.")
+                }
+            },
+            requiresBootloaderUnlock = true,
+            requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
+            requiredHostStorageGb = 4,
+            gappsPolicy = GappsPolicy.BUILT_IN_MICROG,
+            officialGuideUrl = "https://lineage.microg.org/",
+        )
+        return listOf(entry) to neededShaSums
+    }
+
+    /**
+     * Parses Evolution X Official OTA JSON (`https://raw.githubusercontent.com/Evolution-X/OTA/{bka|vic}/builds/{codename}.json`).
+     * Evolution X ships with Google Play Store & Pixel features BUILT-IN (`INCLUDED_GAPPS`)!
+     */
+    fun parseEvolutionX(codename: String, androidVersion: Int, json: String): List<OsCatalogEntry> {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return emptyList()
+        val arr = root.asJsonObject.getAsJsonArray("response") ?: return emptyList()
+        if (arr.size() == 0) return emptyList()
+        val item = arr[0].asJsonObject
+        val filename = item.get("filename")?.asString ?: return emptyList()
+        val downloadUrl = item.get("download")?.asString ?: return emptyList()
+        val size = item.get("size")?.asLong ?: 0L
+        val sha = item.get("sha256")?.asString?.takeIf { it.isNotBlank() }
+        val version = item.get("version")?.asString.orEmpty()
+        val maintained = item.get("currently_maintained")?.asBoolean ?: true
+        val timestamp = item.get("timestamp")?.asLong ?: 0L
+        val forumUrl = item.get("forum")?.asString?.trim()?.takeIf { it.startsWith("http") }
+        val date = formatEpochSeconds(timestamp).ifBlank {
+            Regex("20\\d{6}").find(filename)?.value?.let {
+                "${it.substring(0, 4)}-${it.substring(4, 6)}-${it.substring(6, 8)}"
+            }.orEmpty()
+        }
+
+        val initImages = item.getAsJsonArray("initial_installation_images")
+            ?.mapNotNull { it.asString?.trim()?.lowercase()?.takeIf { s -> s.isNotEmpty() } }
+            .orEmpty()
+        val chosenImg = when {
+            "recovery" in initImages -> "recovery"
+            "vendor_boot" in initImages -> "vendor_boot"
+            "boot" in initImages -> "boot"
+            else -> null
+        }
+        val recArtifact = chosenImg?.let { img ->
+            OsArtifact(
+                role = ArtifactRole.RECOVERY_IMAGE,
+                filename = "evox-$codename-a$androidVersion-$img.img",
+                url = "https://cdn.evolution-x.org/$codename/$androidVersion/$img.img",
+                sizeBytes = 67_108_864L,
+                sha256Hex = null,
+                targetPartition = img,
+            )
+        }
+
+        val deviceMeta = DeviceRegistry.resolve(codename)
+        val warnings = buildList {
+            add("Google Play Store & Pixel features are BUILT-IN — do NOT flash MindTheGapps on top of Evolution X.")
+            if (initImages.size > 1) {
+                add("Multi-image Fastboot device: Evolution X lists ${initImages.joinToString(", ") { "$it.img" }} for initial install. Verify all required images on the device thread before flashing.")
+            }
+            if (!maintained) {
+                add("Archived build: maintainer marked this device unmaintained; security patches may be older.")
+            }
+            if (deviceMeta.requiresExynos9820Android12Baseline) {
+                add("Requires Stock Android 12 firmware baseline before install.")
+            }
+        }
+        return listOf(
+            OsCatalogEntry(
+                id = "evox-$codename-$version-a$androidVersion",
+                provider = "Evolution X",
+                title = "Evolution X $version (Android $androidVersion${if (maintained) " · Official" else " · Archived"})",
+                version = version,
+                androidVersion = androidVersion,
+                releaseDate = date,
+                codename = codename,
+                tier = OsTier.TIER_2_ADVANCED,
+                summary = "Pixel-like Android $androidVersion with Google Play Store & customization built-in (no separate GApps zip needed!).",
+                recoveryArtifact = recArtifact,
+                otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, filename, downloadUrl, size, sha),
+                warnings = warnings,
+                requiresBootloaderUnlock = true,
+                requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
+                requiredHostStorageGb = 6,
+                gappsPolicy = GappsPolicy.INCLUDED_GAPPS,
+                archived = !maintained,
+                officialGuideUrl = forumUrl ?: "https://evolution-x.org/devices/$codename",
+            ),
+        )
+    }
+
+    /**
+     * Parses PixelOS Official Devices JSON (`https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/{sixteen|fifteen}/API/devices/{codename}.json`).
+     * Ships with Google Play Store BUILT-IN (`INCLUDED_GAPPS`). Clearly marks archived builds when `active == false`.
+     */
+    fun parsePixelOs(codename: String, json: String): List<OsCatalogEntry> {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return emptyList()
+        val obj = root.asJsonObject
+        val downloadUrl = obj.get("download_link")?.asString?.takeIf { it.startsWith("http") } ?: return emptyList()
+        val active = obj.get("active")?.asBoolean ?: false
+        val versionWord = obj.get("version")?.asString.orEmpty()
+        val androidVer = parseWordAndroidVersion(versionWord)
+        val lastUpdated = obj.get("last_updated")?.asString.orEmpty()
+        val xda = obj.get("xda")?.asString?.trim()?.takeIf { it.startsWith("http") }
+        val archiveUrl = obj.get("archive")?.asString?.trim()?.takeIf { it.startsWith("http") }
+        val deviceMeta = DeviceRegistry.resolve(codename)
+        val directZip = downloadUrl.lowercase().contains(".zip")
+        return listOf(
+            OsCatalogEntry(
+                id = "pixelos-$codename-a$androidVer",
+                provider = "PixelOS",
+                title = "PixelOS Android $androidVer (${if (active) "Official" else "Archived"})",
+                version = "$androidVer.0",
+                androidVersion = androidVer,
+                releaseDate = lastUpdated.ifBlank { "Archive" },
+                codename = codename,
+                tier = OsTier.TIER_2_ADVANCED,
+                summary = if (active) {
+                    "Clean Google Pixel experience on Android $androidVer with Google Play Store built-in."
+                } else {
+                    "Archived PixelOS Android $androidVer build with Google Play Store built-in (no longer actively maintained)."
+                },
+                recoveryArtifact = null,
+                otaZipArtifact = if (directZip) {
+                    OsArtifact(ArtifactRole.OTA_ZIP, "PixelOS_${codename}_a$androidVer.zip", downloadUrl, 2_200_000_000L, null)
+                } else {
+                    null
+                },
+                warnings = buildList {
+                    add("Google Play Store is BUILT-IN — do NOT flash MindTheGapps on PixelOS.")
+                    if (!active) add("Unmaintained archive build ($lastUpdated) — newer maintained Android 16 ROMs are recommended instead.")
+                    if (!directZip) add("PixelOS hosts files in a SourceForge folder — open the official PixelOS link to download the exact recovery + zip.")
+                },
+                requiresBootloaderUnlock = true,
+                requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
+                requiredHostStorageGb = 5,
+                gappsPolicy = GappsPolicy.INCLUDED_GAPPS,
+                archived = !active,
+                officialGuideUrl = xda ?: archiveUrl ?: "https://pixelos.net/download/$codename",
+            ),
+        )
+    }
+
+    /**
+     * Parses GrapheneOS stable channel response (`https://releases.grapheneos.org/{codename}-stable`).
+     * Exclusive to Google Pixel devices. Format: `<buildId> <epochSec> <codename> <channel>`.
+     */
+    fun parseGrapheneOsChannel(codename: String, channelText: String): List<OsCatalogEntry> {
+        val parts = channelText.trim().split(Regex("\\s+"))
+        if (parts.size < 3) return emptyList()
+        val buildId = parts[0]
+        val epoch = parts[1].toLongOrNull() ?: 0L
+        val code = parts[2].lowercase()
+        if (code != codename.lowercase() || !buildId.matches(Regex("^\\d{8,12}$"))) return emptyList()
+        val dateStr = formatEpochSeconds(epoch).ifBlank { buildId.take(8) }
+        return listOf(
+            OsCatalogEntry(
+                id = "grapheneos-$code-$buildId",
+                provider = "GrapheneOS",
+                title = "GrapheneOS $buildId (Official Stable · Pixel Only)",
+                version = buildId,
+                androidVersion = 16,
+                releaseDate = dateStr,
+                codename = code,
+                tier = OsTier.TIER_1_VERIFIED,
+                summary = "Hardened privacy & security Android for Google Pixel with Sandboxed Google Play (installable inside OS) and full bootloader re-lock support.",
+                recoveryArtifact = null,
+                otaZipArtifact = OsArtifact(
+                    role = ArtifactRole.OTA_ZIP,
+                    filename = "$code-ota_update-$buildId.zip",
+                    url = "https://releases.grapheneos.org/$code-ota_update-$buildId.zip",
+                    sizeBytes = 1_800_000_000L,
+                    sha256Hex = null,
+                ),
+                warnings = listOf(
+                    "First-time GrapheneOS installation flashes custom Verified Boot (AVB) keys so you can safely RE-LOCK your Pixel bootloader — use the official GrapheneOS WebUSB Installer (grapheneos.org/install/web) for initial install.",
+                    "NEVER flash MindTheGapps on GrapheneOS! Install Sandboxed Google Play cleanly inside the GrapheneOS Apps store after booting.",
+                ),
+                requiresBootloaderUnlock = true,
+                requiresAndroid12Baseline = false,
+                requiredHostStorageGb = 5,
+                gappsPolicy = GappsPolicy.SANDBOXED_GPLAY,
+                officialGuideUrl = "https://grapheneos.org/install/web",
             ),
         )
     }
@@ -342,49 +649,144 @@ class OsCatalogClient(
         codename: String,
         model: String,
         salesCode: String = "",
-    ): CatalogFetchResult {
-        val entries = mutableListOf<OsCatalogEntry>()
-        val errors = mutableListOf<String>()
+    ): CatalogFetchResult = coroutineScope {
         val cleanCodename = codename.trim().lowercase()
         val cleanModel = model.trim().uppercase()
         val cleanCsc = salesCode.trim().uppercase()
+        val deviceMeta = DeviceRegistry.resolve(cleanCodename, cleanModel)
+        val ua = "universal-otg-flasher/0.5"
+        val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
 
-        runCatching {
-            val json = httpGet(
-                "https://download.lineageos.org/api/v2/devices/$cleanCodename/builds",
-                "universal-otg-flasher/0.3",
-            )
-            entries.addAll(OsCatalogParsers.parseLineageV2(cleanCodename, json))
-        }.onFailure { errors.add("LineageOS: ${it.message}") }
-
-        runCatching {
-            val json = httpGet(
-                "https://images.ecloud.global/api/v2/devices/$cleanCodename/downloads",
-                "universal-otg-flasher/0.3",
-            )
-            entries.addAll(OsCatalogParsers.parseEosV2(cleanCodename, json))
-        }.onFailure { errors.add("/e/OS: ${it.message}") }
-
-        runCatching {
-            val json = httpGet(
-                "https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/16.0/$cleanCodename.json",
-                "universal-otg-flasher/0.3",
-            )
-            entries.addAll(OsCatalogParsers.parseCrDroidOta(cleanCodename, 16, json))
-        }.onFailure { errors.add("crDroid 16: ${it.message}") }
-
-        if (cleanModel.startsWith("SM-") && cleanCsc.isNotBlank()) {
+        val lineageJob = async {
             runCatching {
-                // Samsung FOTA requires Kies2.0_FUS User-Agent (raw GET returns HTTP 403)
-                val xml = httpGet(
-                    "https://fota-cloud-dn.ospserver.net/firmware/$cleanCsc/$cleanModel/version.xml",
-                    "Kies2.0_FUS",
-                )
-                OsCatalogParsers.parseSamsungFotaXml(cleanModel, cleanCsc, xml)?.let { entries.add(it) }
-            }.onFailure { errors.add("Samsung FOTA ($cleanModel/$cleanCsc): ${it.message}") }
+                val json = httpGet("https://download.lineageos.org/api/v2/devices/$cleanCodename/builds", ua)
+                OsCatalogParsers.parseLineageV2(cleanCodename, json)
+            }.onFailure { errors.add("LineageOS: ${it.message}") }.getOrDefault(emptyList())
         }
 
-        return CatalogFetchResult(entries, errors)
+        val microGJob = async {
+            runCatching {
+                val json = httpGet("https://download.lineage.microg.org/$cleanCodename/", ua)
+                val (initial, shaFiles) = OsCatalogParsers.parseLineageMicroG(cleanCodename, json)
+                if (initial.isEmpty() || shaFiles.isEmpty()) {
+                    initial
+                } else {
+                    val resolvedShas = mutableMapOf<String, String>()
+                    for (shaName in shaFiles) {
+                        runCatching {
+                            val txt = httpGet("https://download.lineage.microg.org/$cleanCodename/$shaName", ua)
+                            OsCatalogParsers.parseSha256SumText(txt)?.let { hex ->
+                                resolvedShas[shaName.removeSuffix(".sha256sum")] = hex
+                            }
+                        }
+                    }
+                    OsCatalogParsers.parseLineageMicroG(cleanCodename, json, resolvedShas).first
+                }
+            }.onFailure { errors.add("LineageOS for microG: ${it.message}") }.getOrDefault(emptyList())
+        }
+
+        val eosJob = async {
+            runCatching {
+                val json = httpGet("https://images.ecloud.global/api/v2/devices/$cleanCodename/downloads", ua)
+                OsCatalogParsers.parseEosV2(cleanCodename, json)
+            }.onFailure { errors.add("/e/OS: ${it.message}") }.getOrDefault(emptyList())
+        }
+
+        val evoXJob = async {
+            // Try Android 16 (bka) first, fallback to Android 15 (vic) if device isn't on 16 yet
+            val a16 = runCatching {
+                val json = httpGet("https://raw.githubusercontent.com/Evolution-X/OTA/bka/builds/$cleanCodename.json", ua)
+                OsCatalogParsers.parseEvolutionX(cleanCodename, 16, json)
+            }.getOrDefault(emptyList())
+            if (a16.isNotEmpty()) {
+                a16
+            } else {
+                runCatching {
+                    val json = httpGet("https://raw.githubusercontent.com/Evolution-X/OTA/vic/builds/$cleanCodename.json", ua)
+                    OsCatalogParsers.parseEvolutionX(cleanCodename, 15, json)
+                }.onFailure { errors.add("Evolution X: ${it.message}") }.getOrDefault(emptyList())
+            }
+        }
+
+        val crDroidJob = async {
+            // Try Android 16 first, then Android 15 fallback
+            val a16 = runCatching {
+                val json = httpGet("https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/16.0/$cleanCodename.json", ua)
+                OsCatalogParsers.parseCrDroidOta(cleanCodename, 16, json)
+            }.getOrDefault(emptyList())
+            if (a16.isNotEmpty()) {
+                a16
+            } else {
+                runCatching {
+                    val json = httpGet("https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/15.0/$cleanCodename.json", ua)
+                    OsCatalogParsers.parseCrDroidOta(cleanCodename, 15, json)
+                }.onFailure { errors.add("crDroid: ${it.message}") }.getOrDefault(emptyList())
+            }
+        }
+
+        val pixelOsJob = async {
+            val a16 = runCatching {
+                val json = httpGet("https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/sixteen/API/devices/$cleanCodename.json", ua)
+                OsCatalogParsers.parsePixelOs(cleanCodename, json)
+            }.getOrDefault(emptyList())
+            if (a16.isNotEmpty()) {
+                a16
+            } else {
+                runCatching {
+                    val json = httpGet("https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/fifteen/API/devices/$cleanCodename.json", ua)
+                    OsCatalogParsers.parsePixelOs(cleanCodename, json)
+                }.onFailure { errors.add("PixelOS: ${it.message}") }.getOrDefault(emptyList())
+            }
+        }
+
+        val grapheneJob = async {
+            if (!deviceMeta.isGooglePixel) {
+                emptyList()
+            } else {
+                runCatching {
+                    val txt = httpGet("https://releases.grapheneos.org/$cleanCodename-stable", ua)
+                    OsCatalogParsers.parseGrapheneOsChannel(cleanCodename, txt)
+                }.onFailure { errors.add("GrapheneOS: ${it.message}") }.getOrDefault(emptyList())
+            }
+        }
+
+        val stockJob = async {
+            if (cleanModel.startsWith("SM-") && cleanCsc.isNotBlank()) {
+                runCatching {
+                    // Samsung FOTA requires Kies2.0_FUS User-Agent (raw GET returns HTTP 403)
+                    val xml = httpGet("https://fota-cloud-dn.ospserver.net/firmware/$cleanCsc/$cleanModel/version.xml", "Kies2.0_FUS")
+                    listOfNotNull(OsCatalogParsers.parseSamsungFotaXml(cleanModel, cleanCsc, xml))
+                }.onFailure { errors.add("Samsung FOTA ($cleanModel/$cleanCsc): ${it.message}") }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+        }
+
+        val combined = buildList {
+            addAll(lineageJob.await())
+            addAll(grapheneJob.await())
+            addAll(microGJob.await())
+            addAll(eosJob.await())
+            addAll(evoXJob.await())
+            addAll(crDroidJob.await())
+            addAll(pixelOsJob.await())
+            addAll(stockJob.await())
+        }.sortedWith(
+            compareBy<OsCatalogEntry>(
+                {
+                    when {
+                        it.tier == OsTier.STOCK_RECOVERY_ANCHOR -> 4
+                        it.archived -> 3
+                        it.tier == OsTier.TIER_1_VERIFIED -> 0
+                        it.recoveryArtifact != null -> 1
+                        else -> 2
+                    }
+                },
+                { -it.androidVersion },
+            ),
+        )
+
+        CatalogFetchResult(combined, errors)
     }
 
     /**

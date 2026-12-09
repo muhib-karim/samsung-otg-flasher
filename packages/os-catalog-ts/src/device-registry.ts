@@ -2,6 +2,15 @@ import { normalizeModelCode } from "@samsung-otg-flasher/loke-protocol";
 
 export type FlashProtocol = "SAMSUNG_ODIN" | "FASTBOOT";
 export type SamsungButtonStyle = "BIXBY_VOL_DOWN" | "VOL_UP_VOL_DOWN";
+export type UnlockMethodType =
+  | "SAMSUNG_ODIN_TOGGLE"
+  | "FASTBOOT_DIRECT"
+  | "OEM_PORTAL_KEY"
+  | "XIAOMI_WAIT_PERIOD"
+  | "CARRIER_OR_VENDOR_LOCKED";
+
+export const NEVER_RELOCK_CUSTOM_ROM_WARNING =
+  "NEVER re-lock your bootloader while running LineageOS, /e/OS, Evolution X, crDroid, or PixelOS — re-locking on an unsigned custom OS causes an immediate boot failure. Only Stock firmware (or GrapheneOS on Google Pixel) can safely re-lock.";
 
 export interface DeviceProfileMeta {
   vendor: string;
@@ -13,7 +22,13 @@ export interface DeviceProfileMeta {
   hasKnoxFuse: boolean;
   minTargetBatteryPercent: number;
   isLockedCarrierVariant: boolean;
+  isChinaHkSnapdragonSamsung: boolean;
   hardwareVerified: boolean;
+  isGooglePixel: boolean;
+  unlockMethod: UnlockMethodType;
+  vendorUnlockNote: string;
+  regionalWarnings: string[];
+  neverRelockWarning: string;
   unlockButtonCombo: string;
   recoveryHoldOnlyButtons: string;
   recoveryButtonCombo: string;
@@ -181,6 +196,117 @@ export function resolveDeviceQuery(query: string): { model: string; codename: st
   return { model: raw, codename: lower, vendor: "" };
 }
 
+export function isCarrierLockedSamsung(model: string, codename: string): boolean {
+  const rawUpper = model.trim().toUpperCase();
+  const norm = normalizeModelCode(model);
+  const c = codename.trim().toLowerCase();
+  if (rawUpper.startsWith("SC-") || rawUpper.startsWith("SCG") || rawUpper.startsWith("SCV")) {
+    return true;
+  }
+  if (/^[GNSAEFM]\d{3}(U|U1|W|J|D)$/.test(norm)) {
+    return true;
+  }
+  if (c.endsWith("q") && (c.startsWith("beyond") || c.startsWith("d1") || c.startsWith("d2")) && !norm.endsWith("0")) {
+    return true;
+  }
+  return false;
+}
+
+export function isChinaHkSnapdragonSamsung(model: string): boolean {
+  return /^[GNS]\d{3}0$/.test(normalizeModelCode(model));
+}
+
+function vendorRulesForFastboot(vendor: string): {
+  unlockMethod: UnlockMethodType;
+  vendorUnlockNote: string;
+  regionalWarnings: string[];
+} {
+  switch (vendor.toLowerCase()) {
+    case "google":
+      return {
+        unlockMethod: "FASTBOOT_DIRECT",
+        vendorUnlockNote: "Google Store / global unlocked Pixels unlock directly via Fastboot ('OEM unlocking' toggle + volume confirmation).",
+        regionalWarnings: [
+          "Carrier Lock Check: Verizon (and locked AT&T) Pixels permanently grey out 'OEM unlocking' — even after SIM unlock.",
+          "GrapheneOS is exclusive to Google Pixels and is the ONLY custom OS that supports safely re-locking the bootloader.",
+          "A/B Slot Rule: On Pixel devices, after sideloading an OS zip, tap Advanced -> Reboot to Recovery BEFORE sideloading Google Apps.",
+        ],
+      };
+    case "xiaomi":
+    case "redmi":
+    case "poco":
+      return {
+        unlockMethod: "XIAOMI_WAIT_PERIOD",
+        vendorUnlockNote: "Xiaomi / Redmi / POCO require Mi Account binding + Xiaomi Community app unlock approval (7–30 day wait) before Fastboot unlock works.",
+        regionalWarnings: [
+          "China Mainland HyperOS models require a verified CN Xiaomi Community account (+86 number) and have a strict 1-device/year limit.",
+          "CRITICAL BRICK WARNING: NEVER re-lock the bootloader on a China-hardware Xiaomi phone running a Global ROM (instant hard-brick!).",
+          "Check Xiaomi Anti-Rollback (ARB) before downgrading stock MIUI/HyperOS firmware.",
+        ],
+      };
+    case "motorola":
+      return {
+        unlockMethod: "OEM_PORTAL_KEY",
+        vendorUnlockNote: "Motorola requires requesting a free unlock key from the official Motorola Bootloader Unlock Portal using 'fastboot oem get_unlock_data'.",
+        regionalWarnings: [
+          "Carrier Lock Check: US Verizon, AT&T, and TracFone Motorola models are permanently ineligible for unlock keys.",
+          "Never re-lock the bootloader after installing a custom OS — re-locking requires stock signed firmware.",
+        ],
+      };
+    case "sony":
+      return {
+        unlockMethod: "OEM_PORTAL_KEY",
+        vendorUnlockNote: "Sony Xperia requires an official unlock key from Sony Developer World using your IMEI ('fastboot oem unlock 0x<KEY>').",
+        regionalWarnings: [
+          "Japan Carrier Lock: DoCoMo (SO-*), au (SOG*), and SoftBank Xperia variants have 'Bootloader unlock allowed: No' and cannot be unlocked.",
+          "Unlocking an Xperia erases DRM keys and factory resets the phone.",
+        ],
+      };
+    case "oneplus":
+      return {
+        unlockMethod: "FASTBOOT_DIRECT",
+        vendorUnlockNote: "Global unlocked OnePlus phones unlock directly via Fastboot ('OEM unlocking' + 'fastboot flashing unlock').",
+        regionalWarnings: [
+          "Regional / Carrier Variants: China ColorOS models require the 'Deep Testing' app; US Verizon models are permanently locked; T-Mobile models require SIM unlock + T-Mobile unlock token.",
+          "A/B Slot Rule: Always tap Advanced -> Reboot to Recovery between sideloading OS and Google Apps.",
+        ],
+      };
+    case "fairphone":
+      return {
+        unlockMethod: "OEM_PORTAL_KEY",
+        vendorUnlockNote: "Fairphone 3/4/5 require entering your IMEI + serial number at fairphone.com/bootloader-unlocking-code to unlock the 'OEM unlocking' toggle first.",
+        regionalWarnings: [
+          "Never re-lock the bootloader on LineageOS or unsigned builds — only Stock Fairphone OS or verified signed builds support re-locking.",
+        ],
+      };
+    case "nothing":
+      return {
+        unlockMethod: "FASTBOOT_DIRECT",
+        vendorUnlockNote: "Nothing Phones unlock directly via Fastboot after enabling 'OEM unlocking' in Developer options.",
+        regionalWarnings: [
+          "A/B Slot Rule: Tap Advanced -> Reboot to Recovery after OS sideload before flashing Google Apps.",
+        ],
+      };
+    case "asus":
+      return {
+        unlockMethod: "CARRIER_OR_VENDOR_LOCKED",
+        vendorUnlockNote: "ASUS discontinued its official Zenfone Bootloader Unlock Tool servers in 2023. Only previously unlocked ASUS phones can flash custom OSes.",
+        regionalWarnings: [
+          "If your ASUS Zenfone bootloader is still locked, official unlocking is currently unavailable from ASUS.",
+        ],
+      };
+    default:
+      return {
+        unlockMethod: "FASTBOOT_DIRECT",
+        vendorUnlockNote: "Standard Android Fastboot device — enable 'OEM unlocking' in Developer options before unlocking.",
+        regionalWarnings: [
+          "Check your manufacturer's regional unlock rules (some carrier models permanently lock the bootloader).",
+          "Never re-lock the bootloader while running an unsigned custom OS.",
+        ],
+      };
+  }
+}
+
 export function resolveDeviceMeta(
   codename: string,
   model = "",
@@ -191,10 +317,14 @@ export function resolveDeviceMeta(
   const rawCode = codename.trim().toLowerCase();
   const normModel = normalizeModelCode(model);
   const mfg = manufacturer.trim() || brand.trim();
+  const modelUpper = model.trim().toUpperCase();
 
   const isSamsung =
     mfg.toLowerCase() === "samsung" ||
-    model.trim().toUpperCase().startsWith("SM-") ||
+    modelUpper.startsWith("SM-") ||
+    modelUpper.startsWith("SC-") ||
+    modelUpper.startsWith("SCG") ||
+    modelUpper.startsWith("SCV") ||
     normModel in SAMSUNG_MODELS ||
     EXYNOS_9820.has(rawCode) ||
     BIXBY_KEYS.has(rawCode);
@@ -208,9 +338,22 @@ export function resolveDeviceMeta(
     const btnStyle: SamsungButtonStyle = entry?.buttonStyle ?? (BIXBY_KEYS.has(canonical) ? "BIXBY_VOL_DOWN" : "VOL_UP_VOL_DOWN");
     const friendly = entry?.displayName ?? (marketName || (model && model !== "UNKNOWN" ? model : "Samsung Device"));
     const displayName = friendly.toLowerCase().startsWith("samsung") ? friendly : `Samsung ${friendly}`;
-    const isLockedCarrier =
-      (rawCode.endsWith("q") && (rawCode.startsWith("beyond") || rawCode.startsWith("d1") || rawCode.startsWith("d2"))) ||
-      /^[GNS]\d{3}(U|U1|W)$/.test(normModel);
+    const isLockedCarrier = isCarrierLockedSamsung(model, rawCode);
+    const cnHkSnap = isChinaHkSnapdragonSamsung(model);
+
+    const samsungWarnings: string[] = [];
+    if (isLockedCarrier) {
+      samsungWarnings.push("PERMANENTLY LOCKED VARIANT: North American (U/U1/W) and Japanese carrier (SC-/SCG/SCV/J/D) Samsung models cannot unlock their bootloader.");
+    }
+    if (cnHkSnap) {
+      samsungWarnings.push("Hong Kong / Taiwan / China Snapdragon variant (suffix '0'): Unlockable, but uses a DIFFERENT Snapdragon chipset & codename than Global Exynos ('F'/'B'/'N'). NEVER flash Exynos builds on it!");
+    }
+    samsungWarnings.push(
+      "Samsung One UI 8 (Stock Android 16) permanently removed OEM Bootloader Unlocking on newer/updated stock Samsung phones. Pre-One UI 8 stock phones remain unlockable.",
+      "Samsung Knox Guard (KG): After unlocking, connect Wi-Fi briefly on the welcome screen so KG STATUS changes from Prenormal -> Checking.",
+      "One UI 3+ Hardware Rule: Keep the USB cable plugged in while holding Recovery buttons — Samsung ignores Recovery combos without USB connected.",
+      "Returning to Stock: Always flash full CSC_* (NEVER HOME_CSC) when reverting from a Custom OS to avoid /omr bootloop, and never downgrade below your current Bootloader revision (SW REV).",
+    );
 
     return {
       vendor: "Samsung",
@@ -222,7 +365,15 @@ export function resolveDeviceMeta(
       hasKnoxFuse: true,
       minTargetBatteryPercent: exynos ? 50 : 30,
       isLockedCarrierVariant: isLockedCarrier,
+      isChinaHkSnapdragonSamsung: cnHkSnap,
       hardwareVerified: HARDWARE_VERIFIED.has(canonical),
+      isGooglePixel: false,
+      unlockMethod: isLockedCarrier ? "CARRIER_OR_VENDOR_LOCKED" : "SAMSUNG_ODIN_TOGGLE",
+      vendorUnlockNote: isLockedCarrier
+        ? "Permanently locked carrier Samsung hardware (North America U/U1/W or Japan SC-/J/D). Custom OS installs are blocked."
+        : "Samsung Global / Korea / HK (pre-One UI 8): Turn ON 'OEM unlocking' in Developer options, then long-press Volume Up on the blue Download Mode screen.",
+      regionalWarnings: samsungWarnings,
+      neverRelockWarning: NEVER_RELOCK_CUSTOM_ROM_WARNING,
       unlockButtonCombo:
         btnStyle === "BIXBY_VOL_DOWN"
           ? "Hold Volume Down + Bixby (bottom 2 buttons on the LEFT edge) right as it restarts (keep USB plugged in), then long-press Volume Up"
@@ -242,6 +393,7 @@ export function resolveDeviceMeta(
   const vendor = known?.[0] ?? (mfg ? mfg[0]!.toUpperCase() + mfg.slice(1) : "Android");
   const name = known?.[1] ?? (marketName || (model && model !== "UNKNOWN" ? model : rawCode || "Android Device"));
   const displayName = name.toLowerCase().startsWith(vendor.toLowerCase()) ? name : `${vendor} ${name}`;
+  const rules = vendorRulesForFastboot(vendor);
 
   return {
     vendor,
@@ -253,7 +405,13 @@ export function resolveDeviceMeta(
     hasKnoxFuse: false,
     minTargetBatteryPercent: 30,
     isLockedCarrierVariant: false,
+    isChinaHkSnapdragonSamsung: false,
     hardwareVerified: HARDWARE_VERIFIED.has(rawCode),
+    isGooglePixel: vendor.toLowerCase() === "google",
+    unlockMethod: rules.unlockMethod,
+    vendorUnlockNote: rules.vendorUnlockNote,
+    regionalWarnings: rules.regionalWarnings,
+    neverRelockWarning: NEVER_RELOCK_CUSTOM_ROM_WARNING,
     unlockButtonCombo: "Press Volume Up + Power on the phone when prompted",
     recoveryHoldOnlyButtons: "",
     recoveryButtonCombo: "Device reboots into Recovery automatically (or pick Recovery mode using Volume + Power)",

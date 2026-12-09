@@ -44,15 +44,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.4.1"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.5.0"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
           gh release create "$TAG" \
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
-            --title "OTG OS Flasher ${TAG} — Exact Odin/LOKE Wire Fix & Progress Placement" \
-            --notes "Critical protocol fix (${TAG}, permanent-key in-place update!): matches samloader-rs/odin4 wire framing byte-for-byte — sends (0x67, 0x00) CloseConnection BEFORE (0x67, 0x01) RebootDevice (eliminating Samsung's 'An error has occurred while updating the device software' Emergency Download screen!), sends (0x66, 0x00) TransmitCommand::Flash before every 30 MiB slice, probes Download Mode via non-destructive DVIF only without consuming the Odin session, remembers verified unlocked status across Download Mode reconnects, and moves the live download/flash progress bar directly underneath the OS list." \
+            --title "OTG OS Flasher ${TAG} — Universal Multi-OS Auto-Catalog & Regional Safety Engine" \
+            --notes "Major release (${TAG}, permanent-key in-place update!): auto-discovers ALL 7 live official OS catalogs per model in parallel (LineageOS, LineageOS for microG, /e/OS, Evolution X with Play Store built-in, crDroid 15/16, PixelOS, and GrapheneOS for Pixels) with color-coded Google Apps / MicroG / Sandboxed GPlay policies; adds comprehensive regional & vendor safety guards (Samsung US/CA/Japan carrier locks, HK Snapdragon '0' chipset warning, Samsung One UI 8 stock bootloader lockdown detection, Xiaomi Mi Community wait & China hard-brick warning, Motorola/Sony/Fairphone unlock portals, ASUS shutdown notice, and universal Never-Relock custom ROM guard) plus full WebUSB parity and SAFETY-AND-REGIONS.md." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

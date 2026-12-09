@@ -2,6 +2,27 @@
 
 All notable changes to **OTG OS Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
 
+## [v0.5.0] - 2026-12-09
+### Universal 7-Catalog Auto-Discovery & Comprehensive Regional/Brand Safety Engine
+- **Auto-Lists ALL 7 Official Live OS Ecosystems Per Model (Android OTG + WebUSB in Parallel):**
+  - **LineageOS** (`download.lineageos.org/api/v2`) — `OPTIONAL_MINDTHEGAPPS`
+  - **LineageOS for microG** (`download.lineage.microg.org` Caddy JSON + `.sha256sum` verified on both recovery & zip!) — `BUILT_IN_MICROG`
+  - **/e/OS** (`images.ecloud.global/api/v2`, sorted `android_version DESC`) — `BUILT_IN_MICROG`
+  - **Evolution X** (`Evolution-X/OTA` Android 16 `bka` / Android 15 `vic` with live `recovery.img` + SHA-256 `.zip` & multi-image Pixel warning) — **`INCLUDED_GAPPS` (Google Play Store & Pixel features built-in!)**
+  - **crDroid** (`crdroidandroid/android_vendor_crDroidOTA` Android 16 & 15 fallback) — `OPTIONAL_MINDTHEGAPPS`
+  - **PixelOS** (`PixelOS-AOSP/official_devices` Android 16/15/archive with clear `Archived` badge when unmaintained) — `INCLUDED_GAPPS`
+  - **GrapheneOS** (`releases.grapheneos.org/{codename}-stable`, Google Pixels only) — `SANDBOXED_GPLAY` + official Web Installer handoff for bootloader re-locking
+  - **Samsung Official FUS/FOTA** return-to-stock reference anchor
+- **Comprehensive Regional, Chipset & Vendor Anti-Brick Guards (`DeviceRegistry` + `PreFlightSafetyEngine` + `SAFETY-AND-REGIONS.md`):**
+  - Expanded Samsung carrier-lock hard-block to include **Japanese carrier variants (`SC-*`, `SCG*`, `SCV*`, `J`/`D`)** alongside **North America (`U`/`U1`/`W`)**.
+  - Added **Samsung One UI 8 (Stock Android 16)** global bootloader lockdown detection and blocker.
+  - Added **Hong Kong / Taiwan / China Open Snapdragon (`0` suffix, e.g. `SM-G9750`)** non-cross-flash Exynos/Snapdragon chipset advisory.
+  - Added brand-specific unlock prerequisites & regional traps for **Xiaomi / Redmi / POCO** (Mi Community 7–30 day wait, China HyperOS limits, **NEVER re-lock China hardware on Global ROM** hard-brick guard), **Motorola** (unlock portal + US carrier lock), **Sony Xperia** (Developer portal IMEI key + Japan carrier lock), **OnePlus** (Global vs China ColorOS Deep Testing vs US Verizon/T-Mobile), **Fairphone** (IMEI+serial unlock code), **Google Pixel** (Verizon/AT&T greyed-out toggle + A/B slot rule), **ASUS** (2023 unlock server shutdown notice), and universal **NEVER re-lock bootloader on unsigned Custom OSes** rule.
+- **Recovery-Less OS & Computed-SHA256 Support:**
+  - `runControlledRecoveryFlash` accepts verified on-disk SHA-256 when an upstream ROM (e.g. Evolution X) serves `recovery.img` without an inline JSON hash.
+  - OSes without an inline recovery `.img` (e.g. crDroid) cleanly reboot into existing Custom Recovery on Custom-OS devices or guide users to install Custom Recovery first.
+- **New Field Manual:** Added **[SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md)** linked directly inside the Android app, WebUSB app, `README.md`, and `COMPATIBILITY.md`.
+
 ## [v0.4.1] - 2026-12-09
 ### First-Class Google Apps (MindTheGapps) Choice & Full Web Flashing (WebUSB) Parity
 - **Explicit Google Apps Selection Across Every OS, Variant & Model (Android + WebUSB):**
