@@ -2041,9 +2041,18 @@ private fun SimpleFlasherScreen(
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = onCheckAppUpdate, enabled = !state.checkingUpdate && !state.busy, modifier = Modifier.weight(1f)) {
-                                    Text(if (state.checkingUpdate) "Checking..." else "Check App Update", fontSize = 12.sp, maxLines = 1)
+                                    Text(if (state.checkingUpdate) "Checking..." else "Check Update", fontSize = 12.sp, maxLines = 1)
                                 }
-                                OutlinedButton(onClick = onStartDemo, enabled = !state.busy, modifier = Modifier.weight(1f)) {
+                                state.availableUpdate?.let { upd ->
+                                    Button(
+                                        onClick = onInstallAppUpdate,
+                                        enabled = !state.busy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                                        modifier = Modifier.weight(1.2f),
+                                    ) {
+                                        Text("Update ${upd.tagName}", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                } ?: OutlinedButton(onClick = onStartDemo, enabled = !state.busy, modifier = Modifier.weight(1f)) {
                                     Text("Demo", fontSize = 12.sp, maxLines = 1)
                                 }
                             }

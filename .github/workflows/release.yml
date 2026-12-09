@@ -44,7 +44,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.2.9"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.2.10"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
@@ -52,7 +52,7 @@ jobs:
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
             --title "Samsung OTG Flasher ${TAG}" \
-            --notes "Permanent-key Signed Release APK (${TAG}, updates directly inside v0.2.6–v0.2.8 via In-App Updater!). Canonicalizes Samsung Stock One UI codenames (e.g. beyond2 on SM-G975F -> beyond2lte, while keeping Snapdragon beyond2q protected) so LineageOS / /e/OS / crDroid load immediately over ADB, filters FRP account check to Google & Samsung accounts, and fixes Step 2 empty state." \
+            --notes "Permanent-key Signed Release APK (${TAG}, seamless in-place update!). Places the green 'Update vX.Y.Z' button directly next to 'Check Update' inside Advanced Tools & Logs (no scrolling back up), while keeping the top update banner on app launch." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber
