@@ -3,6 +3,7 @@ package dev.muhibkarim.samsungotg.app.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +33,7 @@ internal fun UniversalFlasherScreen(
     onPrepareUnlock: () -> Unit,
     onPreDownloadOs: () -> Unit,
     onTriggerRecoveryReboot: () -> Unit,
+    onCloseOdinForManualRecovery: () -> Unit,
     onChooseDownloadFolder: () -> Unit,
     onResetDownloadFolder: () -> Unit,
     onDeleteOsDownloads: (OsCatalogEntry) -> Unit,
@@ -79,6 +81,21 @@ internal fun UniversalFlasherScreen(
     }
 
     var showInstallConfirmDialog by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    val hasStep4Card = state.pipelineStage == AutoPipelineStage.WAITING_USER_HOLD_RECOVERY_REBOOT ||
+        state.pipelineStage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD ||
+        state.modeLabel == "RECOVERY_ADB" ||
+        state.installCompletedOsTitle != null
+
+    LaunchedEffect(state.pipelineStage, state.modeLabel, state.installCompletedOsTitle) {
+        if (hasStep4Card) {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total >= 2) {
+                runCatching { listState.animateScrollToItem((total - 2).coerceAtLeast(0)) }
+            }
+        }
+    }
 
     val isConnected = state.modeLabel != "DISCONNECTED"
     val installableEntries = remember(state.catalogEntries) {
@@ -129,6 +146,7 @@ internal fun UniversalFlasherScreen(
 
     Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF3F5F8)) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -189,149 +207,6 @@ internal fun UniversalFlasherScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
                             ) {
                                 Text("Update", maxLines = 1, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // CELEBRATION COMPLETION CARD: Clear finish guidance + 1-tap cleanup to reclaim gigabytes!
-            state.installCompletedOsTitle?.let { finishedTitle ->
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
-                        border = BorderStroke(2.dp, Color(0xFF0E7A48)),
-                    ) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                "Installation Complete!",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
-                                color = Color(0xFF065F46),
-                            )
-                            Text(
-                                "$finishedTitle has been streamed to your target phone.",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF047857),
-                            )
-                            Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("1. Check the bottom of the target phone says 'Install completed with status 0'.", fontSize = 13.sp, color = Color(0xFF0F1C2E))
-                                    Text("2. Tap Back arrow -> 'Reboot system now' on the target phone.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F1C2E))
-                                    Text("3. First boot takes 2–4 minutes — you can unplug the USB cable now!", fontSize = 13.sp, color = Color(0xFF334155))
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (state.totalCachedBytes > 0L) {
-                                    val savedGb = state.totalCachedBytes / (1024.0 * 1024.0 * 1024.0)
-                                    Button(
-                                        onClick = onClearAllDownloads,
-                                        enabled = !state.busy,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text("Free ${"%.2f".format(savedGb)} GB Cache", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                    }
-                                }
-                                OutlinedButton(onClick = onDismissInstallComplete) {
-                                    Text("Done", fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // FULL-SCREEN GUIDED HANDOFF CARD #1: 1-Tap Odin Reboot into Recovery (ZERO finger-swapping!)
-            if (state.pipelineStage == AutoPipelineStage.WAITING_USER_HOLD_RECOVERY_REBOOT) {
-                item {
-                    val targetName = deviceMeta?.displayName ?: "your target phone"
-                    val holdBtns = deviceMeta?.recoveryHoldOnlyButtons()?.takeIf { it.isNotBlank() } ?: "Volume Up + Power"
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
-                        border = BorderStroke(2.dp, Color(0xFF0E7A48)),
-                    ) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                "✓ Step 1 Done — Recovery Installed!",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
-                                color = Color(0xFF065F46),
-                            )
-                            Text(
-                                "Zero timing guesswork — nothing reboots until you tap the green button below:",
-                                fontSize = 13.sp,
-                                color = Color(0xFF047857),
-                            )
-                            Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        "1. Keep USB plugged in and calmly press & HOLD:\n    $holdBtns\n    on $targetName.",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF0F1C2E),
-                                    )
-                                    Text(
-                                        "2. While holding those buttons, tap the green button below with your other hand.",
-                                        fontSize = 13.sp,
-                                        color = Color(0xFF334155),
-                                    )
-                                    Text(
-                                        "3. Keep holding ~5 seconds until Custom Recovery opens (no switching buttons!).",
-                                        fontSize = 13.sp,
-                                        color = Color(0xFF334155),
-                                    )
-                                }
-                            }
-                            Button(
-                                onClick = onTriggerRecoveryReboot,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
-                                modifier = Modifier.fillMaxWidth().height(56.dp),
-                            ) {
-                                Text("Reboot Into Recovery Now (1-Tap)", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                            }
-                            TextButton(onClick = onCancelActive, modifier = Modifier.align(Alignment.End)) {
-                                Text("Cancel", color = Color(0xFFBE123C), fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // FULL-SCREEN GUIDED HANDOFF CARD #2: Finish Installing OS Inside Custom Recovery
-            if (state.pipelineStage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD || state.modeLabel == "RECOVERY_ADB") {
-                item {
-                    val osLabel = state.selectedOs?.let { "${it.provider} ${it.version}" } ?: "your OS"
-                    val readyZip = state.otaZipFilePath
-                    val targetName = deviceMeta?.displayName ?: "your target phone"
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
-                        border = BorderStroke(2.dp, Color(0xFF0B5FFF)),
-                    ) {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                if (state.modeLabel == "RECOVERY_ADB") "✓ Custom Recovery Connected!" else "Step 2 of 2 — Finish on $targetName",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = Color(0xFF0F1C2E),
-                            )
-                            Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("1. On $targetName Recovery screen: tap Factory reset -> Format data / factory reset -> Format data.", fontSize = 13.sp, color = Color(0xFF0F1C2E))
-                                    Text("2. Tap Back arrow -> Apply update -> Apply from ADB.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F1C2E))
-                                    Text("3. Keep USB plugged in — this app streams $osLabel automatically!", fontSize = 13.sp, color = Color(0xFF047857))
-                                }
-                            }
-                            if (state.modeLabel == "RECOVERY_ADB" && readyZip != null) {
-                                Button(
-                                    onClick = onRunSideload,
-                                    enabled = !state.busy,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
-                                    modifier = Modifier.fillMaxWidth().height(54.dp),
-                                ) {
-                                    Text("Install $osLabel Now", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                                }
                             }
                         }
                     }
@@ -763,6 +638,160 @@ internal fun UniversalFlasherScreen(
                         state.sideloadStatusBanner?.let { banner ->
                             Surface(color = Color(0xFFECFDF5), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text(banner, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF065F46), modifier = Modifier.padding(10.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Step 4 (Chronological!): Boot Into Custom Recovery right after Step 3 flashes Recovery
+            if (state.pipelineStage == AutoPipelineStage.WAITING_USER_HOLD_RECOVERY_REBOOT) {
+                item {
+                    val targetName = deviceMeta?.displayName ?: "your target phone"
+                    val holdBtns = deviceMeta?.recoveryHoldOnlyButtons()?.takeIf { it.isNotBlank() } ?: "Volume Up + Power"
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
+                        border = BorderStroke(2.dp, Color(0xFF0E7A48)),
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                "4. Boot Into Custom Recovery (Hold Buttons First!)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                color = Color(0xFF065F46),
+                            )
+                            Surface(color = Color(0xFFFFFBEB), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, Color(0xFFD97706)), modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    "IMPORTANT: Samsung does not allow apps to boot Recovery without holding buttons. If you tap Reboot without holding them first — or let go early — normal Android will boot and erase Recovery.",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF92400E),
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                            Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "1. Keep USB plugged in. Press & HOLD:\n    $holdBtns\n    on $targetName RIGHT NOW.",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0F1C2E),
+                                    )
+                                    Text(
+                                        "2. WHILE STILL HOLDING those buttons, tap the green button below with your other hand.",
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF334155),
+                                    )
+                                    Text(
+                                        "3. DO NOT LET GO when the screen turns black OR when the 'bootloader is unlocked' warning appears — keep holding ~12 seconds until LineageOS / Custom Recovery opens!",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF065F46),
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onTriggerRecoveryReboot,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                            ) {
+                                Text("I'm Holding the Buttons — Reboot Now", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onCloseOdinForManualRecovery,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Alternative: Close Odin & Restart Manually (Vol Down + Power)", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            TextButton(onClick = onCancelActive, modifier = Modifier.align(Alignment.End)) {
+                                Text("Cancel", color = Color(0xFFBE123C), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Step 4/5 (Chronological!): Finish Installing OS Inside Custom Recovery
+            if (state.pipelineStage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD || state.modeLabel == "RECOVERY_ADB") {
+                item {
+                    val osLabel = state.selectedOs?.let { "${it.provider} ${it.version}" } ?: "your OS"
+                    val readyZip = state.otaZipFilePath
+                    val targetName = deviceMeta?.displayName ?: "your target phone"
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
+                        border = BorderStroke(2.dp, Color(0xFF0B5FFF)),
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                if (state.modeLabel == "RECOVERY_ADB") "4. Custom Recovery Connected!" else "4. Finish on $targetName",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                color = Color(0xFF0F1C2E),
+                            )
+                            Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("1. Once Custom Recovery opens on $targetName: tap Factory reset -> Format data / factory reset -> Format data.", fontSize = 13.sp, color = Color(0xFF0F1C2E))
+                                    Text("2. Tap Back arrow -> Apply update -> Apply from ADB.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F1C2E))
+                                    Text("3. Keep USB plugged in — this app streams $osLabel automatically!", fontSize = 13.sp, color = Color(0xFF047857))
+                                }
+                            }
+                            if (state.modeLabel == "RECOVERY_ADB" && readyZip != null) {
+                                Button(
+                                    onClick = onRunSideload,
+                                    enabled = !state.busy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                                ) {
+                                    Text("Install $osLabel Now", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Final Step (Chronological!): Celebration Completion Card + 1-Tap Cleanup
+            state.installCompletedOsTitle?.let { finishedTitle ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
+                        border = BorderStroke(2.dp, Color(0xFF0E7A48)),
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "✓ Installation Complete!",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = Color(0xFF065F46),
+                            )
+                            Text(
+                                "$finishedTitle has been installed on your target phone.",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF047857),
+                            )
+                            Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("1. Verify the bottom of the target phone says 'Install completed with status 0'.", fontSize = 13.sp, color = Color(0xFF0F1C2E))
+                                    Text("2. Tap Back arrow -> 'Reboot system now' on the target phone.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F1C2E))
+                                    Text("3. First boot takes 2–4 minutes — you can safely unplug the USB cable now!", fontSize = 13.sp, color = Color(0xFF334155))
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (state.totalCachedBytes > 0L) {
+                                    val savedGb = state.totalCachedBytes / (1024.0 * 1024.0 * 1024.0)
+                                    Button(
+                                        onClick = onClearAllDownloads,
+                                        enabled = !state.busy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Free ${"%.2f".format(savedGb)} GB Cache", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+                                OutlinedButton(onClick = onDismissInstallComplete) {
+                                    Text("Done", fontSize = 12.sp)
+                                }
                             }
                         }
                     }

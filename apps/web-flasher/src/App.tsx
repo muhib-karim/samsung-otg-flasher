@@ -138,7 +138,7 @@ export function App(): React.ReactElement {
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarFilename, setTarFilename] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([
-    `[${nowStamp()}] OTG OS Flasher v0.3.5 ready — supports Samsung Galaxy & Fastboot Android phones.`,
+    `[${nowStamp()}] OTG OS Flasher v0.3.6 ready — supports Samsung Galaxy & Fastboot Android phones.`,
   ]);
 
   const log = (msg: string) => {
@@ -815,7 +815,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.5</div>
+              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.6</div>
             </div>
           </div>
           <div className="actions-row">
@@ -842,50 +842,6 @@ export function App(): React.ReactElement {
 
         {statusBanner && <div className="banner banner-info">{statusBanner}</div>}
         {errorBanner && <div className="banner banner-danger">{errorBanner}</div>}
-
-        {installCompleteTitle && (
-          <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
-            <div className="step-head">
-              <span className="badge badge-ok">Done!</span>
-              <h2>Installation Complete — {installCompleteTitle}</h2>
-            </div>
-            <p className="muted" style={{ color: "#0a5230" }}>
-              1. Verify the bottom of the target phone says <strong>Install completed with status 0</strong>.
-              <br />
-              2. Tap Back arrow → <strong>Reboot system now</strong> on the target phone.
-              <br />
-              3. First boot takes 2–4 minutes — you can safely unplug the USB cable now!
-            </p>
-            <div className="actions-row">
-              <button onClick={() => setInstallCompleteTitle(null)}>Dismiss</button>
-            </div>
-          </section>
-        )}
-
-        {waitingRecoveryReboot && (
-          <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
-            <div className="step-head">
-              <span className="badge badge-ok">Step 1 Done</span>
-              <h2>Recovery Installed — 1-Click Reboot Into Recovery</h2>
-            </div>
-            <p className="muted" style={{ color: "#0a5230" }}>
-              Zero finger-swapping — nothing reboots until you click below:
-              <br />
-              1. Keep USB plugged in and calmly hold <strong>{deviceMeta?.recoveryHoldOnlyButtons || "Volume Up + Power"}</strong> on your phone.
-              <br />
-              2. While holding those buttons, click the green button below and keep holding ~5 seconds until Custom Recovery appears!
-            </p>
-            <div className="actions-row">
-              <button
-                className="btn-install btn-lg"
-                onClick={() => recoveryRebootResolverRef.current?.(true)}
-              >
-                Reboot Into Recovery Now (1-Click)
-              </button>
-              <button onClick={() => recoveryRebootResolverRef.current?.(false)}>Cancel</button>
-            </div>
-          </section>
-        )}
 
         {/* STEP 1: CONNECT & AUTO-DETECT */}
         <section className="card">
@@ -1158,6 +1114,54 @@ export function App(): React.ReactElement {
             </div>
           )}
         </section>
+
+        {/* STEP 4 (Chronological): RECOVERY HANDOFF & COMPLETION */}
+        {waitingRecoveryReboot && (
+          <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
+            <div className="step-head">
+              <span className="step-pill">Step 4</span>
+              <h2>Boot Into Custom Recovery (Hold Buttons First!)</h2>
+            </div>
+            <div className="banner banner-warn">
+              <strong>IMPORTANT:</strong> Samsung does not allow apps to boot Recovery without holding buttons. Hold them BEFORE clicking Reboot, and do NOT let go until Custom Recovery opens!
+            </div>
+            <p className="muted" style={{ color: "#0a5230" }}>
+              1. Keep USB plugged in and press &amp; hold <strong>{deviceMeta?.recoveryHoldOnlyButtons || "Volume Up + Power"}</strong> on your phone RIGHT NOW.
+              <br />
+              2. While STILL holding those buttons, click the green button below.
+              <br />
+              3. Keep holding ~12 seconds past the &quot;bootloader is unlocked&quot; warning screen until Custom Recovery appears!
+            </p>
+            <div className="actions-row">
+              <button
+                className="btn-install btn-lg"
+                onClick={() => recoveryRebootResolverRef.current?.(true)}
+              >
+                I&apos;m Holding the Buttons — Reboot Now
+              </button>
+              <button onClick={() => recoveryRebootResolverRef.current?.(false)}>Close Odin (Manual Vol Down + Power)</button>
+            </div>
+          </section>
+        )}
+
+        {installCompleteTitle && (
+          <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
+            <div className="step-head">
+              <span className="badge badge-ok">Done!</span>
+              <h2>Installation Complete — {installCompleteTitle}</h2>
+            </div>
+            <p className="muted" style={{ color: "#0a5230" }}>
+              1. Verify the bottom of the target phone says <strong>Install completed with status 0</strong>.
+              <br />
+              2. Tap Back arrow → <strong>Reboot system now</strong> on the target phone.
+              <br />
+              3. First boot takes 2–4 minutes — you can safely unplug the USB cable now!
+            </p>
+            <div className="actions-row">
+              <button onClick={() => setInstallCompleteTitle(null)}>Dismiss</button>
+            </div>
+          </section>
+        )}
 
         {/* COLLAPSIBLE ADVANCED TOOLS & LOGS */}
         <details className="card advanced-drawer">

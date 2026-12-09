@@ -252,7 +252,8 @@ class MainActivity : ComponentActivity() {
     private var watchJob: Job? = null
     private var idleScanJob: Job? = null
     @Volatile
-    private var pendingRecoveryRebootGate: CompletableDeferred<Boolean>? = null
+    private enum class RecoveryRebootAction { REBOOT_WHILE_HOLDING, CLOSE_FOR_MANUAL_RESET, CANCEL }
+    private var pendingRecoveryRebootGate: CompletableDeferred<RecoveryRebootAction>? = null
     private var lastAutoRoleSwitchMs: Long = 0L
     private var lastAutoUpdateCheckMs: Long = 0L
     private var pendingUpdateApkPath: String? = null
@@ -384,7 +385,8 @@ class MainActivity : ComponentActivity() {
                     onInstallAppUpdate = { uiState.value.availableUpdate?.let { downloadAndInstallAppUpdate(it) } },
                     onPrepareUnlock = { prepareBootloaderUnlock() },
                     onPreDownloadOs = { preDownloadSelectedOsOnHost() },
-                    onTriggerRecoveryReboot = { triggerPendingRecoveryReboot() },
+                    onTriggerRecoveryReboot = { triggerPendingRecoveryReboot(manualReset = false) },
+                    onCloseOdinForManualRecovery = { triggerPendingRecoveryReboot(manualReset = true) },
                     onChooseDownloadFolder = { pickDownloadFolderLauncher.launch(null) },
                     onResetDownloadFolder = { resetDownloadFolder() },
                     onDeleteOsDownloads = { deleteOsDownloads(it) },
@@ -581,11 +583,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun triggerPendingRecoveryReboot() {
+    private fun triggerPendingRecoveryReboot(manualReset: Boolean) {
         val gate = pendingRecoveryRebootGate
         if (gate != null && !gate.isCompleted) {
-            appendLog("User tapped 1-Tap Reboot Into Recovery.")
-            gate.complete(true)
+            if (manualReset) {
+                appendLog("User chose Close Odin (no-reboot) for manual Vol Down + Power -> Recovery.")
+                gate.complete(RecoveryRebootAction.CLOSE_FOR_MANUAL_RESET)
+            } else {
+                appendLog("User tapped Reboot Into Recovery while holding buttons.")
+                gate.complete(RecoveryRebootAction.REBOOT_WHILE_HOLDING)
+            }
         } else {
             appendLog("No pending Odin recovery reboot gate active.")
         }
@@ -593,7 +600,7 @@ class MainActivity : ComponentActivity() {
 
     private fun cancelActiveOperation() {
         activeRunSeq++
-        pendingRecoveryRebootGate?.complete(false)
+        pendingRecoveryRebootGate?.complete(RecoveryRebootAction.CANCEL)
         pendingRecoveryRebootGate = null
         closeActiveTransport()
         activeJob?.cancel()
@@ -813,7 +820,22 @@ class MainActivity : ComponentActivity() {
         val stage = uiState.value.pipelineStage
         when (mode) {
             is SamsungUsbMode.Adb -> {
-                if (!uiState.value.busy && attemptedAutoInspectDeviceName != dev.deviceName) {
+                if (stage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD) {
+                    watchJob?.cancel()
+                    val holdBtns = uiState.value.inspectedDevice?.let { d ->
+                        DeviceRegistry.resolve(d.codename, d.model, d.manufacturer, d.brand, d.marketName).recoveryHoldOnlyButtons()
+                    }?.takeIf { it.isNotBlank() } ?: "Volume Up + Bixby + Power"
+                    appendLog("Target phone booted back into normal Android instead of Custom Recovery — alerting user.")
+                    uiState.update {
+                        it.copy(
+                            pipelineStage = AutoPipelineStage.IDLE,
+                            transferBanner = null,
+                            pipelineMessage = "Your phone booted back into normal Android instead of Custom Recovery, so Stock Android reset Recovery. No harm done — tap Flash again, and hold $holdBtns BEFORE tapping Reboot (keep holding ~12s past the bootloader warning screen, or use the manual Vol Down + Power button).",
+                            isWarningMessage = true,
+                        )
+                    }
+                    OtgSessionService.stop(this@MainActivity)
+                } else if (!uiState.value.busy && attemptedAutoInspectDeviceName != dev.deviceName) {
                     attemptedAutoInspectDeviceName = dev.deviceName
                     inspectDeviceAndLoadCatalog(manual = false)
                 }
@@ -2106,9 +2128,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (!dryRun && chainSideloadWatch) {
-                    val gate = CompletableDeferred<Boolean>()
+                    val gate = CompletableDeferred<RecoveryRebootAction>()
                     pendingRecoveryRebootGate = gate
-                    appendLog("RECOVERY flash complete (${report.bytesWritten} B). Holding Odin session open for 1-tap Recovery reboot...")
+                    appendLog("RECOVERY flash complete (${report.bytesWritten} B). Waiting for user to hold Recovery buttons in Step 4...")
                     uiState.update {
                         it.copy(
                             pipelineStage = AutoPipelineStage.WAITING_USER_HOLD_RECOVERY_REBOOT,
@@ -2117,32 +2139,56 @@ class MainActivity : ComponentActivity() {
                             transferBanner = null,
                         )
                     }
-                    val shouldReboot = try {
+                    val action = try {
                         gate.await()
                     } finally {
                         if (pendingRecoveryRebootGate === gate) pendingRecoveryRebootGate = null
                     }
-                    if (shouldReboot) {
-                        appendLog("Sending Odin endSession(reboot=true) while user holds Recovery buttons...")
-                        runCatching { writer.endSession(rebootDevice = true) }
-                            .onFailure { appendLog("Odin reboot note (device rebooting): ${it.message}") }
-                        uiState.update {
-                            it.copy(
-                                pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
-                                pipelineMessage = null,
-                                isWarningMessage = false,
-                                transferBanner = ActiveTransferBanner(
-                                    title = "Waiting for Custom Recovery (Apply from ADB)...",
-                                    subtitle = "Keep holding until Recovery opens, then Format data -> Apply from ADB!",
-                                    indeterminate = true,
-                                    cancellable = true,
-                                ),
-                            )
+                    when (action) {
+                        RecoveryRebootAction.REBOOT_WHILE_HOLDING -> {
+                            appendLog("Sending Odin endSession(reboot=true) while user holds Recovery buttons...")
+                            runCatching { writer.endSession(rebootDevice = true) }
+                                .onFailure { appendLog("Odin reboot note (device rebooting): ${it.message}") }
+                            uiState.update {
+                                it.copy(
+                                    pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                                    pipelineMessage = null,
+                                    isWarningMessage = false,
+                                    transferBanner = ActiveTransferBanner(
+                                        title = "Waiting for Custom Recovery (Apply from ADB)...",
+                                        subtitle = "Keep holding buttons ~12s past the warning screen until Recovery opens, then Format data -> Apply from ADB!",
+                                        indeterminate = true,
+                                        cancellable = true,
+                                    ),
+                                )
+                            }
+                            watchForUsbMode(WatchTarget.RECOVERY_ADB)
                         }
-                        watchForUsbMode(WatchTarget.RECOVERY_ADB)
-                    } else {
-                        runCatching { writer.endSession(rebootDevice = false) }
-                        uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE) }
+                        RecoveryRebootAction.CLOSE_FOR_MANUAL_RESET -> {
+                            appendLog("Closing Odin cleanly with --no-reboot (0x67/0x00 only) for manual Vol Down + Power -> Recovery...")
+                            runCatching { writer.endSession(rebootDevice = false) }
+                                .onFailure { appendLog("Odin close note: ${it.message}") }
+                            val combo = meta?.recoveryButtonCombo()
+                                ?: "Hold Volume Down + Power until screen turns black, then immediately hold Volume Up + Bixby + Power"
+                            uiState.update {
+                                it.copy(
+                                    pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                                    pipelineMessage = "Odin closed safely! Now on your target phone (keep USB plugged in): $combo until Custom Recovery opens!",
+                                    isWarningMessage = false,
+                                    transferBanner = ActiveTransferBanner(
+                                        title = "Waiting for Custom Recovery...",
+                                        subtitle = combo,
+                                        indeterminate = true,
+                                        cancellable = true,
+                                    ),
+                                )
+                            }
+                            watchForUsbMode(WatchTarget.RECOVERY_ADB)
+                        }
+                        RecoveryRebootAction.CANCEL -> {
+                            runCatching { writer.endSession(rebootDevice = false) }
+                            uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE) }
+                        }
                     }
                 } else {
                     writer.endSession(rebootDevice = false)
