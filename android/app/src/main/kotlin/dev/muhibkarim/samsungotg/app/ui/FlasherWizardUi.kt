@@ -277,14 +277,16 @@ internal fun UniversalFlasherScreen(
                         }
 
                         if (isConnected) {
-                            if (state.inspectedDevice == null && state.modeLabel == "ADB") {
+                            if (state.inspectedDevice == null && (state.modeLabel == "ADB" || state.modeLabel == "CDC_ACM")) {
                                 if (state.isSamsungConnected) {
                                     Button(onClick = onDirectDownloadMode, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Boot Download Mode (No Popup Needed)", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                        Text("Continue in Download Mode (No USB Debugging Needed)", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
-                                OutlinedButton(onClick = onRetryInspect, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Retry Connecting to Phone", maxLines = 1)
+                                if (state.modeLabel == "ADB") {
+                                    OutlinedButton(onClick = onRetryInspect, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Retry Connecting to Phone", maxLines = 1)
+                                    }
                                 }
                             } else if (deviceMeta?.protocol == FlashProtocol.SAMSUNG_ODIN && state.modeLabel != "FASTBOOT") {
                                 OutlinedButton(onClick = onOneTapAutoCheck, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
@@ -339,8 +341,17 @@ internal fun UniversalFlasherScreen(
                                 fontSize = 15.sp,
                                 color = Color(0xFF92400E),
                             )
+                            Surface(color = Color(0xFFFFF1F2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    "WARNING: Unlocking the bootloader permanently erases ALL photos, apps, and data on ${meta.displayName}. Back up anything important first!",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF9F1239),
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
                             Text(
-                                "Toggling 'OEM unlocking' in Android Settings only grants permission — ${meta.displayName}'s bootloader stays locked until confirmed once on the hardware screen (this erases the phone).",
+                                "Toggling 'OEM unlocking' only grants permission — ${meta.displayName} stays locked until you confirm once on the hardware screen.",
                                 fontSize = 12.sp,
                                 color = Color(0xFF78350F),
                             )
@@ -360,11 +371,12 @@ internal fun UniversalFlasherScreen(
                             }
                             Text(
                                 if (isFastboot) {
-                                    "Next: ${meta.unlockButtonCombo()}. The phone will wipe and reboot unlocked."
+                                    "Next: ${meta.unlockButtonCombo()}. The phone will erase everything and reboot unlocked."
                                 } else {
-                                    "1. Remove Google & Samsung accounts first (keep USB plugged in).\n" +
-                                        "2. Tap the button above — the instant it restarts, ${meta.unlockButtonCombo()} -> tap Volume Up to confirm.\n" +
-                                        "3. After it reboots unlocked, skip account sign-in, re-enable USB Debugging, and plug back in."
+                                    "1. Keep USB plugged in and tap the button above.\n" +
+                                        "2. The instant it restarts, ${meta.unlockButtonCombo()} -> tap Volume Up to confirm (erases all data).\n" +
+                                        "3. After it boots to the Welcome screen: connect Wi-Fi briefly (clears Samsung lock), skip accounts, and plug back in.\n" +
+                                        "4. Fastest: tap 'Continue in Download Mode' (no Developer options needed!) — or re-enable Developer options (Settings -> About phone -> Software info -> tap Build number 7x -> Developer options -> USB debugging ON)."
                                 },
                                 fontSize = 12.sp,
                                 color = Color(0xFF78350F),

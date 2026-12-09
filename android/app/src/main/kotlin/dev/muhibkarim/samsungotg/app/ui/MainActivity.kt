@@ -452,8 +452,10 @@ class MainActivity : ComponentActivity() {
                     scanUsbDevices(autoTrigger = true, manual = manual)
                 }
                 is UsbRoleSwitchResult.AlreadyHostSource -> {
-                    appendLog("USB port '${res.portId}' is already Host + Power Source.")
-                    if (manual) scanUsbDevices(autoTrigger = true, manual = true)
+                    if (manual) {
+                        appendLog("USB port '${res.portId}' is already Host + Power Source.")
+                        scanUsbDevices(autoTrigger = true, manual = true)
+                    }
                 }
                 is UsbRoleSwitchResult.NoCableConnected -> {
                     if (manual) {

@@ -44,7 +44,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.3.1"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.3.2"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
@@ -52,7 +52,7 @@ jobs:
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
             --title "OTG OS Flasher ${TAG}" \
-            --notes "Permanent-key in-place update (${TAG}): removes the manual Check Update button (auto-checks silently on launch & resume and displays the green Update banner automatically), fixes Samsung unlock prep to use clean normal reboot keeping USB Host active instead of Power-Off Charging mode, and adds 1-tap Pre-Download of the OS onto your host phone even before unlocking." \
+            --notes "Permanent-key in-place update (${TAG}): fixes false-positive 'Accounts=5' detection on freshly wiped phones (was matching system AuthenticatorDescription services instead of real signed-in accounts!), stops blocking already-unlocked devices on account warnings, adds prominent red data-wipe warning + post-unlock Developer options / zero-ADB Download Mode shortcut, and silences idle USB log spam." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

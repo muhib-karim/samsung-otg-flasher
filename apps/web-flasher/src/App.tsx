@@ -795,7 +795,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.1</div>
+              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.2</div>
             </div>
           </div>
           <div className="actions-row">
@@ -886,10 +886,13 @@ export function App(): React.ReactElement {
           {isLocked && deviceMeta && (
             <div className="unlock-card">
               <div className="unlock-title">One-Time Bootloader Unlock Required</div>
+              <div className="banner banner-danger">
+                <strong>WARNING:</strong> Unlocking the bootloader permanently erases ALL photos, apps, and data on {deviceMeta.displayName}. Back up first!
+              </div>
               {deviceMeta.protocol === "FASTBOOT" ? (
                 <>
                   <p className="muted">
-                    Turn on <strong>OEM unlocking</strong> in Developer Options, then click below — this app automatically sends the standard Fastboot unlock command. Confirm with Volume + Power on the phone (erases device data once).
+                    Turn on <strong>OEM unlocking</strong> in Developer Options, then click below — this app automatically sends the standard Fastboot unlock command. Confirm with Volume + Power on the phone.
                   </p>
                   <button className="primary" onClick={handleFastbootUnlock} disabled={busy}>
                     1-Click Unlock Bootloader (Fastboot)
@@ -898,11 +901,11 @@ export function App(): React.ReactElement {
               ) : (
                 <>
                   <p className="muted">
-                    Samsung requires one hardware confirmation on the phone (erases data &amp; trips Knox once):
+                    Samsung requires one hardware confirmation on the phone (keep USB plugged in):
                     <br />
-                    1. Sign out of Google/Samsung accounts &amp; turn ON <strong>OEM unlocking</strong> (keep USB plugged in).
+                    1. Click below to restart, then immediately <strong>{deviceMeta.unlockButtonCombo}</strong> → tap Volume Up.
                     <br />
-                    2. Click below to restart, then immediately <strong>{deviceMeta.unlockButtonCombo}</strong>.
+                    2. After it boots to Welcome: connect Wi-Fi briefly (clears Samsung lock), skip accounts, and plug back in (you can either continue directly in Download Mode or re-enable Developer Options via Settings → About phone → Software info → tap Build number 7× → USB debugging ON).
                   </p>
                   <button className="primary" onClick={handleSamsungUnlockReboot} disabled={busy}>
                     1-Click Reboot to Unlock Screen

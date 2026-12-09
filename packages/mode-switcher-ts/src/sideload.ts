@@ -372,7 +372,7 @@ export class AdbDeviceInspectorClient {
       "echo CRD=$(getprop ro.crdroid.version)",
       "echo EOS=$(getprop ro.e.version)",
       "echo BATTERY=$(dumpsys battery 2>/dev/null | grep -m1 'level:' | tr -dc '0-9')",
-      "echo ACCOUNTS=$(dumpsys account 2>/dev/null | grep -Ec 'type=(com\\.google|com\\.osp\\.app\\.signin)' || echo 0)",
+      "echo ACCOUNTS=$(dumpsys account 2>/dev/null | grep -Ec 'Account \\{.*type=(com\\.google|com\\.osp\\.app\\.signin)\\}' || echo 0)",
       "echo DEVOWNER=$(dumpsys device_policy 2>/dev/null | grep -c 'Device Owner:' || echo 0)",
     ].join("; ");
     const output = await this.runShell(cmd);

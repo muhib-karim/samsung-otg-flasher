@@ -150,8 +150,12 @@ object PreFlightSafetyEngine {
                 dev.detectedAccountsCount > 0 && os?.requiresBootloaderUnlock == true -> PreFlightGate(
                     "FRP_ACCOUNTS",
                     "Signed-In Accounts",
-                    GateStatus.BLOCK,
-                    "Sign out of Google & Samsung accounts on $deviceLabel before unlocking or erasing (prevents Factory Reset lock).",
+                    if (dev.flashLocked == false) GateStatus.WARN else GateStatus.BLOCK,
+                    if (dev.flashLocked == false) {
+                        "${dev.detectedAccountsCount} Google/Samsung account(s) detected on $deviceLabel (safe because bootloader is already unlocked)."
+                    } else {
+                        "Sign out of Google & Samsung accounts on $deviceLabel before unlocking or erasing (prevents Factory Reset lock)."
+                    },
                 )
                 needsSamsungVisualCheck && !ctx.visual.confirmedFrpLockOff -> PreFlightGate(
                     "FRP_ACCOUNTS",

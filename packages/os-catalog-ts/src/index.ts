@@ -287,7 +287,15 @@ export function evaluatePreFlightSafety(ctx: {
   } else if (dev.hasDeviceOwner) {
     gates.push({ id: "FRP_ACCOUNTS", title: "Work / MDM Lock", status: "BLOCK", detail: `Remove Work/Enterprise Device Owner on ${deviceLabel} first.` });
   } else if (dev.detectedAccountsCount > 0 && os?.requiresBootloaderUnlock) {
-    gates.push({ id: "FRP_ACCOUNTS", title: "Signed-In Accounts", status: "BLOCK", detail: `Sign out of Google & Samsung accounts on ${deviceLabel} first.` });
+    gates.push({
+      id: "FRP_ACCOUNTS",
+      title: "Signed-In Accounts",
+      status: dev.flashLocked === false ? "WARN" : "BLOCK",
+      detail:
+        dev.flashLocked === false
+          ? `${dev.detectedAccountsCount} Google/Samsung account(s) detected on ${deviceLabel} (safe because bootloader is already unlocked).`
+          : `Sign out of Google & Samsung accounts on ${deviceLabel} first.`,
+    });
   } else if (needsSamsungVisualCheck && !visual.confirmedFrpLockOff) {
     gates.push({ id: "FRP_ACCOUNTS", title: "Account Lock Check", status: "REQUIRES_VISUAL", detail: "Confirm FRP LOCK is OFF on Download Mode." });
   } else {
