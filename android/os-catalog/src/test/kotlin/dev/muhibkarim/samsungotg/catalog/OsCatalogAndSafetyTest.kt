@@ -168,4 +168,46 @@ class OsCatalogAndSafetyTest {
         assertEquals(50, s2.percent)
         assertEquals(2L, s2.etaSeconds)
     }
+
+    @Test
+    fun `AppUpdateChecker compares semantic versions and parses GitHub release APK + SHA256`() {
+        assertTrue(AppUpdateChecker.isNewerVersion("0.2.5", "v0.2.6"))
+        assertTrue(AppUpdateChecker.isNewerVersion("0.2.9", "v0.2.10"))
+        assertTrue(AppUpdateChecker.isNewerVersion("0.2.9", "v0.3.0"))
+        assertFalse(AppUpdateChecker.isNewerVersion("0.2.6", "v0.2.6"))
+        assertFalse(AppUpdateChecker.isNewerVersion("0.2.7", "v0.2.6"))
+
+        val fakeRelease = """
+            {
+              "tag_name": "v0.2.7",
+              "html_url": "https://github.com/muhib-karim/samsung-otg-flasher/releases/tag/v0.2.7",
+              "body": "In-app update test",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "samsung-otg-flasher-v0.2.7.apk",
+                  "size": 6700000,
+                  "browser_download_url": "https://github.com/muhib-karim/samsung-otg-flasher/releases/download/v0.2.7/samsung-otg-flasher-v0.2.7.apk"
+                },
+                {
+                  "name": "samsung-otg-flasher-v0.2.7.apk.sha256",
+                  "size": 97,
+                  "browser_download_url": "https://github.com/muhib-karim/samsung-otg-flasher/releases/download/v0.2.7/samsung-otg-flasher-v0.2.7.apk.sha256"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = AppUpdateChecker.parseLatestReleaseJson(fakeRelease)
+        assertNotNull(parsed)
+        assertEquals("v0.2.7", parsed!!.tagName)
+        assertEquals("0.2.7", parsed.versionName)
+        assertEquals("samsung-otg-flasher-v0.2.7.apk", parsed.apkName)
+        assertEquals(6700000L, parsed.apkSizeBytes)
+        assertTrue(parsed.sha256Url!!.endsWith(".apk.sha256"))
+
+        val sha = AppUpdateChecker.parseSha256Text("5ebd47e411613aae8588bd39a253a6828ff67481134e7a96b4aa89d29f39aee2  samsung-otg-flasher-v0.2.5.apk\n")
+        assertEquals("5ebd47e411613aae8588bd39a253a6828ff67481134e7a96b4aa89d29f39aee2", sha)
+        assertNull(AppUpdateChecker.parseSha256Text("not-a-sha"))
+    }
 }

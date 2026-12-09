@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.BatteryManager
@@ -28,14 +29,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
+import dev.muhibkarim.samsungotg.app.BuildConfig
 import dev.muhibkarim.samsungotg.app.download.ArtifactDownloader
 import dev.muhibkarim.samsungotg.app.service.OtgSessionService
+import dev.muhibkarim.samsungotg.app.update.InAppUpdater
 import dev.muhibkarim.samsungotg.app.usb.AdbRsaSigner
+import dev.muhibkarim.samsungotg.app.usb.AndroidUsbBulkTransport
 import dev.muhibkarim.samsungotg.app.usb.AndroidUsbHelper
+import dev.muhibkarim.samsungotg.app.usb.ShizukuState
+import dev.muhibkarim.samsungotg.app.usb.ShizukuUsbController
+import dev.muhibkarim.samsungotg.app.usb.UsbRoleSwitchResult
 import dev.muhibkarim.samsungotg.catalog.*
 import dev.muhibkarim.samsungotg.loke.*
 import dev.muhibkarim.samsungotg.modeswitcher.*
+import rikka.shizuku.Shizuku
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,6 +76,7 @@ data class ActiveTransferBanner(
     val etaLabel: String = "",
     val indeterminate: Boolean = false,
     val cancellable: Boolean = false,
+    val secondaryActionLabel: String? = null,
 )
 
 data class UiState(
@@ -76,6 +86,10 @@ data class UiState(
     val modeLabel: String = "DISCONNECTED",
     val hostBatteryPercent: Int = 80,
     val hostFreeStorageGb: Double = 32.0,
+    val shizukuState: ShizukuState = ShizukuState.NOT_RUNNING,
+    val availableUpdate: AppReleaseInfo? = null,
+    val checkingUpdate: Boolean = false,
+    val updateStatusMessage: String? = null,
     val inspectedDevice: InspectedDeviceProfile? = null,
     val catalogLoading: Boolean = false,
     val catalogEntries: List<OsCatalogEntry> = emptyList(),
@@ -95,7 +109,7 @@ data class UiState(
     val isWarningMessage: Boolean = false,
     val transferBanner: ActiveTransferBanner? = null,
     val sideloadStatusBanner: String? = null,
-    val logs: List<String> = listOf("Ready (v0.2.5). Connect your target phone via USB-C."),
+    val logs: List<String> = listOf("Ready (v${BuildConfig.VERSION_NAME}). Connect your target phone via USB-C."),
 ) {
     val selectedOs: OsCatalogEntry?
         get() = catalogEntries.firstOrNull { it.id == selectedOsId }
@@ -233,9 +247,31 @@ class MainActivity : ComponentActivity() {
     // Set BEFORE auto-inspect and NEVER cleared on error — prevents infinite button-locking retry loops!
     private var attemptedAutoInspectDeviceName: String? = null
     private var permissionRequestedFor: String? = null
+    @Volatile
+    private var activeTransport: AndroidUsbBulkTransport? = null
+    private var activeRunSeq: Long = 0L
     private var activeJob: Job? = null
     private var watchJob: Job? = null
     private var idleScanJob: Job? = null
+    private var lastAutoRoleSwitchMs: Long = 0L
+    private var pendingUpdateApkPath: String? = null
+
+    private val shizukuBinderReceivedListener = Shizuku.OnBinderReceivedListener {
+        refreshShizukuState(autoSwitchIfDisconnected = true)
+    }
+    private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener {
+        refreshShizukuState(autoSwitchIfDisconnected = false)
+    }
+    private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == ShizukuUsbController.REQUEST_CODE) {
+            val granted = grantResult == PackageManager.PERMISSION_GRANTED
+            refreshShizukuState(autoSwitchIfDisconnected = granted)
+            appendLog(if (granted) "Shizuku granted — Auto USB Host mode enabled!" else "Shizuku permission denied.")
+            if (granted) {
+                tryAutoSwitchUsbHost(manual = true)
+            }
+        }
+    }
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -279,8 +315,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Ensure dark clock/battery status-bar icons on light background
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         refreshHostTelemetry()
+
+        runCatching {
+            Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
+            Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
+            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+        }
+        refreshShizukuState(autoSwitchIfDisconnected = false)
 
         val filter = IntentFilter().apply {
             addAction(ACTION_USB_PERMISSION)
@@ -294,10 +342,27 @@ class MainActivity : ComponentActivity() {
                 val state by uiState.collectAsState()
                 SimpleFlasherScreen(
                     state = state,
-                    onScanUsb = { scanUsbDevices(autoTrigger = true, manual = true) },
+                    onScanUsb = {
+                        if (uiState.value.shizukuState == ShizukuState.READY && usbManager.deviceList.isEmpty()) {
+                            tryAutoSwitchUsbHost(manual = true)
+                        } else {
+                            scanUsbDevices(autoTrigger = true, manual = true)
+                        }
+                    },
                     onCancelActive = { cancelActiveOperation() },
+                    onBannerSecondaryAction = { runOneTapAutoCheck(skipAdbInspect = true) },
                     onRetryInspect = { inspectDeviceAndLoadCatalog(manual = true) },
                     onDirectDownloadMode = { runOneTapAutoCheck(skipAdbInspect = true) },
+                    onEnableAutoUsb = {
+                        if (uiState.value.shizukuState == ShizukuState.NEEDS_PERMISSION) {
+                            ShizukuUsbController.requestPermission()
+                        } else {
+                            tryAutoSwitchUsbHost(manual = true)
+                        }
+                    },
+                    onOpenUsbSettings = { ShizukuUsbController.openUsbSettings(this) },
+                    onInstallAppUpdate = { uiState.value.availableUpdate?.let { downloadAndInstallAppUpdate(it) } },
+                    onCheckAppUpdate = { checkForAppUpdate(manual = true) },
                     onOneTapAutoCheck = { runOneTapAutoCheck(skipAdbInspect = false) },
                     onOneTapDownloadAndFlash = { runOneTapDownloadAndFlash() },
                     onSelectOs = { selectOs(it) },
@@ -312,6 +377,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        checkForAppUpdate(manual = false)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -323,6 +389,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshShizukuState(autoSwitchIfDisconnected = true)
+        pendingUpdateApkPath?.let { path ->
+            val file = File(path)
+            if (file.exists() && InAppUpdater.canRequestPackageInstalls(this)) {
+                pendingUpdateApkPath = null
+                runCatching { InAppUpdater.launchInstaller(this, file) }
+            }
+        }
         scanUsbDevices(autoTrigger = true, manual = false)
         startIdleUsbPolling()
     }
@@ -335,13 +409,182 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         idleScanJob?.cancel()
         watchJob?.cancel()
+        closeActiveTransport()
         activeJob?.cancel()
+        runCatching {
+            Shizuku.removeBinderReceivedListener(shizukuBinderReceivedListener)
+            Shizuku.removeBinderDeadListener(shizukuBinderDeadListener)
+            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        }
         runCatching { unregisterReceiver(usbReceiver) }
         OtgSessionService.stop(this)
         super.onDestroy()
     }
 
+    private fun closeActiveTransport() {
+        val t = activeTransport
+        activeTransport = null
+        runCatching { t?.close() }
+    }
+
+    private fun refreshShizukuState(autoSwitchIfDisconnected: Boolean) {
+        val state = ShizukuUsbController.getState()
+        uiState.update { it.copy(shizukuState = state) }
+        if (autoSwitchIfDisconnected && state == ShizukuState.READY && usbManager.deviceList.isEmpty() && !uiState.value.busy) {
+            tryAutoSwitchUsbHost(manual = false)
+        }
+    }
+
+    private fun tryAutoSwitchUsbHost(manual: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!manual && now - lastAutoRoleSwitchMs < 8_000L) return
+        lastAutoRoleSwitchMs = now
+        lifecycleScope.launch {
+            if (manual) {
+                uiState.update {
+                    it.copy(
+                        pipelineMessage = "Switching USB-C port to Host + Charge Connected Device via Shizuku...",
+                        isWarningMessage = false,
+                    )
+                }
+            }
+            when (val res = ShizukuUsbController.ensureHostAndSourceRole()) {
+                is UsbRoleSwitchResult.Switched -> {
+                    appendLog("Shizuku switched USB port '${res.portId}' to Host + Power Source!")
+                    uiState.update {
+                        it.copy(
+                            pipelineMessage = "Auto-switched USB to Host + Charging! Detecting phone...",
+                            isWarningMessage = false,
+                        )
+                    }
+                    delay(1200)
+                    scanUsbDevices(autoTrigger = true, manual = manual)
+                }
+                is UsbRoleSwitchResult.AlreadyHostSource -> {
+                    if (manual) {
+                        appendLog("USB port '${res.portId}' is already Host + Power Source.")
+                        scanUsbDevices(autoTrigger = true, manual = true)
+                    }
+                }
+                is UsbRoleSwitchResult.NoCableConnected -> {
+                    if (manual) {
+                        uiState.update {
+                            it.copy(
+                                pipelineMessage = "No USB-C cable detected in port yet. Plug your target phone in and it will switch automatically.",
+                                isWarningMessage = false,
+                            )
+                        }
+                    }
+                }
+                is UsbRoleSwitchResult.Unavailable -> {
+                    if (manual) {
+                        appendLog("Auto USB switch note: ${res.reason}")
+                        uiState.update {
+                            it.copy(
+                                pipelineMessage = "Couldn't switch USB role automatically (${res.reason}). Tap 'Open USB Settings' and turn ON 'Charge connected device' + switch 'USB controlled by'.",
+                                isWarningMessage = true,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun checkForAppUpdate(manual: Boolean) {
+        lifecycleScope.launch {
+            uiState.update {
+                it.copy(
+                    checkingUpdate = true,
+                    updateStatusMessage = if (manual) "Checking GitHub Releases..." else it.updateStatusMessage,
+                )
+            }
+            val latest = runCatching { AppUpdateChecker.fetchLatestRelease() }.getOrNull()
+            if (latest != null && AppUpdateChecker.isNewerVersion(BuildConfig.VERSION_NAME, latest.versionName)) {
+                appendLog("App update available: ${latest.tagName} (${latest.apkSizeBytes / (1024 * 1024)} MB)")
+                uiState.update {
+                    it.copy(
+                        checkingUpdate = false,
+                        availableUpdate = latest,
+                        updateStatusMessage = "Update ${latest.tagName} is ready!",
+                    )
+                }
+            } else {
+                uiState.update {
+                    it.copy(
+                        checkingUpdate = false,
+                        availableUpdate = null,
+                        updateStatusMessage = if (manual) {
+                            if (latest == null) "Could not reach GitHub Releases." else "You're on the latest version (v${BuildConfig.VERSION_NAME})."
+                        } else null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun downloadAndInstallAppUpdate(release: AppReleaseInfo) {
+        closeActiveTransport()
+        activeJob?.cancel()
+        val runId = ++activeRunSeq
+        activeJob = lifecycleScope.launch {
+            uiState.update {
+                it.copy(
+                    busy = true,
+                    transferBanner = ActiveTransferBanner(
+                        title = "Downloading update ${release.tagName}...",
+                        subtitle = "Verified HTTPS download from GitHub Releases",
+                        indeterminate = true,
+                        cancellable = true,
+                    ),
+                )
+            }
+            try {
+                val eta = TransferEtaTracker(release.apkSizeBytes.coerceAtLeast(1L))
+                val apkFile = InAppUpdater.downloadAndVerifyApk(applicationContext, release) { prog ->
+                    val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
+                    uiState.update {
+                        it.copy(
+                            transferBanner = ActiveTransferBanner(
+                                title = if (prog.verifying) "Verifying ${release.tagName} SHA-256..." else "Downloading update ${release.tagName}",
+                                percent = stats.percent,
+                                speedLabel = stats.formatSpeed(),
+                                etaLabel = if (prog.verifying) "checking..." else stats.formatEta(),
+                                indeterminate = prog.verifying,
+                                cancellable = true,
+                            ),
+                        )
+                    }
+                }
+                appendLog("Verified update APK: ${apkFile.name} (${apkFile.length()} B)")
+                if (!InAppUpdater.canRequestPackageInstalls(this@MainActivity)) {
+                    pendingUpdateApkPath = apkFile.absolutePath
+                    uiState.update {
+                        it.copy(
+                            updateStatusMessage = "Turn ON 'Allow from this source' once, then tap Back — update installs automatically!",
+                        )
+                    }
+                    InAppUpdater.openInstallUnknownAppsSettings(this@MainActivity)
+                } else {
+                    uiState.update { it.copy(updateStatusMessage = "Tap 'Update' in the Android prompt to finish!") }
+                    InAppUpdater.launchInstaller(this@MainActivity, apkFile)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appendLog("App update error: ${e.message}")
+                uiState.update { it.copy(updateStatusMessage = "Update failed: ${e.message}") }
+            } finally {
+                if (activeRunSeq == runId) {
+                    uiState.update { it.copy(busy = false, transferBanner = null) }
+                }
+            }
+        }
+    }
+
     private fun cancelActiveOperation() {
+        activeRunSeq++
+        closeActiveTransport()
         activeJob?.cancel()
         watchJob?.cancel()
         OtgSessionService.stop(this)
@@ -350,11 +593,11 @@ class MainActivity : ComponentActivity() {
                 busy = false,
                 pipelineStage = AutoPipelineStage.IDLE,
                 transferBanner = null,
-                pipelineMessage = "Cancelled. All buttons are ready.",
+                pipelineMessage = "Cancelled. Tap 'Boot Download Mode' or 'Retry' whenever ready.",
                 isWarningMessage = false,
             )
         }
-        appendLog("User cancelled active operation.")
+        appendLog("User cancelled active operation (USB transport closed immediately).")
     }
 
     private fun startIdleUsbPolling() {
@@ -372,11 +615,17 @@ class MainActivity : ComponentActivity() {
                         if (permissionJustGranted) permissionRequestedFor = null
                         scanUsbDevices(autoTrigger = true, manual = false)
                     }
-                } else if (activeDevice != null) {
-                    activeDevice = null
-                    attemptedAutoInspectDeviceName = null
-                    permissionRequestedFor = null
-                    scanUsbDevices(autoTrigger = false, manual = false)
+                } else {
+                    if (activeDevice != null) {
+                        activeDevice = null
+                        attemptedAutoInspectDeviceName = null
+                        permissionRequestedFor = null
+                        scanUsbDevices(autoTrigger = false, manual = false)
+                    }
+                    // When Shizuku is ready and a USB-C cable defaults to device/sink, auto-switch to Host+Source!
+                    if (uiState.value.shizukuState == ShizukuState.READY) {
+                        tryAutoSwitchUsbHost(manual = false)
+                    }
                 }
             }
         }
@@ -418,7 +667,14 @@ class MainActivity : ComponentActivity() {
         if (dev == null) {
             activeDevice = null
             val summary = if (allDevices.isEmpty()) {
-                "No phone detected on USB yet. Swipe down notifications -> tap USB -> turn ON 'Charge connected device' (or flip/replug the cable)."
+                when (uiState.value.shizukuState) {
+                    ShizukuState.READY ->
+                        "Plug your target phone in via USB-C — Auto USB Host mode is active."
+                    ShizukuState.NEEDS_PERMISSION ->
+                        "Tap 'Enable Auto USB Host Mode (Shizuku)' below once so this app switches USB mode automatically."
+                    ShizukuState.NOT_RUNNING ->
+                        "Plug your target phone in via USB-C. If not detected, tap 'Open Android USB Settings' below and turn ON 'Charge connected device'."
+                }
             } else {
                 val listed = allDevices.joinToString { "${it.productName ?: "USB"}(0x${it.vendorId.toString(16)}:0x${it.productId.toString(16)})" }
                 "USB device seen, not Samsung/Recovery: $listed"
@@ -439,20 +695,20 @@ class MainActivity : ComponentActivity() {
         if (!usbManager.hasPermission(dev)) {
             if (manual || permissionRequestedFor != dev.deviceName) {
                 permissionRequestedFor = dev.deviceName
-                val pi = PendingIntent.getBroadcast(
-                    this,
-                    0,
-                    Intent(ACTION_USB_PERMISSION).setPackage(packageName),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-                )
-                usbManager.requestPermission(dev, pi)
-                uiState.update {
-                    it.copy(
-                        pipelineMessage = "Tap 'OK' on the Android USB permission popup to continue.",
-                        isWarningMessage = false,
-                    )
+                if (uiState.value.shizukuState == ShizukuState.READY) {
+                    lifecycleScope.launch {
+                        val granted = ShizukuUsbController.tryGrantDevicePermission(dev)
+                        if (granted && usbManager.hasPermission(dev)) {
+                            permissionRequestedFor = null
+                            appendLog("Shizuku auto-granted USB permission for 0x${dev.vendorId.toString(16)}:0x${dev.productId.toString(16)}")
+                            if (autoTrigger) onUsbAuthorized(dev)
+                            return@launch
+                        }
+                        requestStandardUsbPermission(dev)
+                    }
+                } else {
+                    requestStandardUsbPermission(dev)
                 }
-                appendLog("Requested USB permission for 0x${dev.vendorId.toString(16)}:0x${dev.productId.toString(16)}")
             }
         } else {
             permissionRequestedFor = null
@@ -460,7 +716,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestStandardUsbPermission(dev: UsbDevice) {
+        val pi = PendingIntent.getBroadcast(
+            this,
+            0,
+            Intent(ACTION_USB_PERMISSION).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+        usbManager.requestPermission(dev, pi)
+        uiState.update {
+            it.copy(
+                pipelineMessage = "Tap 'OK' on the Android USB permission popup to continue.",
+                isWarningMessage = false,
+            )
+        }
+        appendLog("Requested USB permission for 0x${dev.vendorId.toString(16)}:0x${dev.productId.toString(16)}")
+    }
+
     private fun onUsbAuthorized(dev: UsbDevice) {
+        // Clear any stale "Tap OK on USB permission popup" notice immediately
+        if (uiState.value.pipelineMessage?.contains("USB permission popup", ignoreCase = true) == true) {
+            uiState.update { it.copy(pipelineMessage = null, isWarningMessage = false) }
+        }
         val mode = AndroidUsbHelper.classify(dev)
         val stage = uiState.value.pipelineStage
         when (mode) {
@@ -554,21 +831,27 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun inspectDeviceAndLoadCatalog(manual: Boolean) {
+        closeActiveTransport()
         activeJob?.cancel()
+        val runId = ++activeRunSeq
         activeJob = lifecycleScope.launch {
             refreshHostTelemetry()
             uiState.update {
                 it.copy(
                     busy = true,
+                    pipelineMessage = null,
+                    isWarningMessage = false,
                     transferBanner = ActiveTransferBanner(
                         title = "Checking connected phone...",
-                        subtitle = "Connecting over USB (takes ~2s once approved)",
+                        subtitle = "Connecting over USB (~2s once approved)",
                         indeterminate = true,
                         cancellable = true,
+                        secondaryActionLabel = "Skip Popup -> Boot Download Mode",
                     ),
                 )
             }
-            var openedToClose: dev.muhibkarim.samsungotg.app.usb.AndroidUsbBulkTransport? = null
+            var openedToClose: AndroidUsbBulkTransport? = null
+            var countdownJob: Job? = null
             var sawUserPrompt = false
             try {
                 if (uiState.value.demoMode) {
@@ -581,8 +864,10 @@ class MainActivity : ComponentActivity() {
                 OtgSessionService.start(this@MainActivity, "Checking connected phone")
                 val opened = AndroidUsbHelper.open(usbManager, dev)
                 openedToClose = opened.transport
+                activeTransport = opened.transport
                 require(opened.mode is SamsungUsbMode.Adb) { "Phone is in ${opened.mode} mode." }
 
+                val userWaitMs = 20_000
                 val inspector = AdbDeviceInspector(
                     transport = opened.transport,
                     signToken = { AdbRsaSigner.signToken(applicationContext, it) },
@@ -592,18 +877,26 @@ class MainActivity : ComponentActivity() {
                         when (status) {
                             "AWAITING_USER_ALLOW_ON_TARGET" -> {
                                 sawUserPrompt = true
-                                uiState.update {
-                                    it.copy(
-                                        transferBanner = ActiveTransferBanner(
-                                            title = "Action needed on your other phone!",
-                                            subtitle = "Unlock the S10+ screen -> tick 'Always allow' -> tap 'Allow'",
-                                            indeterminate = true,
-                                            cancellable = true,
-                                        ),
-                                    )
+                                countdownJob?.cancel()
+                                countdownJob = launch {
+                                    for (sec in (userWaitMs / 1000) downTo 1) {
+                                        uiState.update {
+                                            it.copy(
+                                                transferBanner = ActiveTransferBanner(
+                                                    title = "Tap 'Allow' on your S10+ (${sec}s)",
+                                                    subtitle = "Unlock S10+ -> tick 'Always allow' -> tap 'Allow'. No popup? Tap below to skip straight to Download Mode!",
+                                                    indeterminate = true,
+                                                    cancellable = true,
+                                                    secondaryActionLabel = "Skip Popup -> Boot Download Mode",
+                                                ),
+                                            )
+                                        }
+                                        delay(1000)
+                                    }
                                 }
                             }
                             "READING_DEVICE_INFO" -> {
+                                countdownJob?.cancel()
                                 uiState.update {
                                     it.copy(
                                         transferBanner = ActiveTransferBanner(
@@ -617,9 +910,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    timeoutMs = 35_000,
+                    timeoutMs = userWaitMs,
                 )
                 val profile = inspector.inspect()
+                countdownJob?.cancel()
                 attemptedAutoInspectDeviceName = dev.deviceName
                 uiState.update {
                     it.copy(
@@ -636,11 +930,11 @@ class MainActivity : ComponentActivity() {
                 appendLog("Inspect failed: ${e.message}")
                 val friendlyErr = when {
                     sawUserPrompt ->
-                        "Timed out waiting for you to tap 'Allow' on your other phone. Unlock the S10+, tap Retry, and tap 'Always allow' -> 'Allow'."
-                    e.message?.contains("bulkIn failed", ignoreCase = true) == true ->
-                        "Your other phone didn't answer USB debugging. Unlock the S10+ screen & tap 'Retry', OR tap 'Boot Download Mode' (no popup needed)."
+                        "No USB debugging approval received from S10+. Tap 'Boot Download Mode' below (works with ZERO popup!) — or on S10+ go to Developer Options -> 'Revoke USB debugging authorizations' and tap Retry."
+                    e.message?.contains("bulkIn", ignoreCase = true) == true || e.message?.contains("timed out", ignoreCase = true) == true ->
+                        "S10+ didn't answer USB debugging. Tap 'Boot Download Mode' below (works without any popup!), or unlock S10+ & tap Retry."
                     else ->
-                        "Couldn't read phone over ADB (${e.message}). Tap 'Retry' or 'Boot Download Mode'."
+                        "Couldn't read phone over ADB (${e.message}). Tap 'Boot Download Mode' or 'Retry'."
                 }
                 uiState.update {
                     it.copy(
@@ -649,15 +943,21 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             } finally {
+                countdownJob?.cancel()
+                if (activeTransport === openedToClose) activeTransport = null
                 openedToClose?.close()
-                OtgSessionService.stop(this@MainActivity)
-                uiState.update { it.copy(busy = false, transferBanner = null) }
+                if (activeRunSeq == runId) {
+                    OtgSessionService.stop(this@MainActivity)
+                    uiState.update { it.copy(busy = false, transferBanner = null) }
+                }
             }
         }
     }
 
     private fun runOneTapAutoCheck(skipAdbInspect: Boolean) {
+        closeActiveTransport()
         activeJob?.cancel()
+        val runId = ++activeRunSeq
         activeJob = lifecycleScope.launch {
             refreshHostTelemetry()
             uiState.update {
@@ -731,10 +1031,14 @@ class MainActivity : ComponentActivity() {
                     val cdc = AndroidUsbHelper.openCdcDataInterface(usbManager, dev)
                         ?: error("Couldn't reboot phone over USB. Unlock the S10+ and approve USB debugging, or plug in with Stock One UI.")
                     try {
+                        activeTransport = cdc.transport
+                        runCatching { cdc.transport.bulkOut(SamsungAtProbe.buildCommand("AT"), 1000) }
+                        delay(120)
                         cdc.transport.bulkOut(SamsungAtProbe.buildRebootDownloadCommand(), 2000)
                         rebootSent = true
                         appendLog("Sent zero-popup Samsung AT+SUDDLMOD=0,0 command.")
                     } finally {
+                        if (activeTransport === cdc.transport) activeTransport = null
                         cdc.transport.close()
                     }
                 }
@@ -761,11 +1065,13 @@ class MainActivity : ComponentActivity() {
                 appendLog("Download Mode check error: ${e.message}")
                 uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = e.message, isWarningMessage = true, transferBanner = null) }
             } finally {
-                uiState.update {
-                    it.copy(
-                        busy = false,
-                        transferBanner = if (it.pipelineStage == AutoPipelineStage.IDLE) null else it.transferBanner,
-                    )
+                if (activeRunSeq == runId) {
+                    uiState.update {
+                        it.copy(
+                            busy = false,
+                            transferBanner = if (it.pipelineStage == AutoPipelineStage.IDLE) null else it.transferBanner,
+                        )
+                    }
                 }
             }
         }
@@ -778,7 +1084,9 @@ class MainActivity : ComponentActivity() {
             uiState.update { it.copy(pipelineMessage = "Pick LineageOS or /e/OS above for 1-tap phone-to-phone install.", isWarningMessage = true) }
             return
         }
+        closeActiveTransport()
         activeJob?.cancel()
+        val runId = ++activeRunSeq
         activeJob = lifecycleScope.launch {
             refreshHostTelemetry()
             uiState.update { it.copy(busy = true, pipelineMessage = "Downloading & verifying ${os.title}...", isWarningMessage = false) }
@@ -914,9 +1222,11 @@ class MainActivity : ComponentActivity() {
                 appendLog("Install error: ${e.message}")
                 uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Install error: ${e.message}", isWarningMessage = true, transferBanner = null) }
             } finally {
-                val waiting = uiState.value.pipelineStage != AutoPipelineStage.IDLE
-                uiState.update { it.copy(busy = false, transferBanner = if (waiting) it.transferBanner else null) }
-                if (!waiting) OtgSessionService.stop(this@MainActivity)
+                if (activeRunSeq == runId) {
+                    val waiting = uiState.value.pipelineStage != AutoPipelineStage.IDLE
+                    uiState.update { it.copy(busy = false, transferBanner = if (waiting) it.transferBanner else null) }
+                    if (!waiting) OtgSessionService.stop(this@MainActivity)
+                }
             }
         }
     }
@@ -996,7 +1306,7 @@ class MainActivity : ComponentActivity() {
             val label = if (targetDownloadMode) "Download Mode" else "Custom Recovery"
             val maxPolls = if (targetDownloadMode) 24 else 80
             appendLog("Watching for $label...")
-            repeat(maxPolls) {
+            repeat(maxPolls) { tick ->
                 delay(1500)
                 val match = usbManager.deviceList.values.firstOrNull { d ->
                     val m = AndroidUsbHelper.classify(d)
@@ -1006,6 +1316,9 @@ class MainActivity : ComponentActivity() {
                     appendLog("Detected $label (0x${match.vendorId.toString(16)}:0x${match.productId.toString(16)})")
                     scanUsbDevices(autoTrigger = true, manual = false)
                     return@launch
+                }
+                if (tick % 3 == 2 && usbManager.deviceList.isEmpty() && uiState.value.shizukuState == ShizukuState.READY) {
+                    runCatching { ShizukuUsbController.ensureHostAndSourceRole() }
                 }
             }
             if (targetDownloadMode && uiState.value.pipelineStage != AutoPipelineStage.IDLE) {
@@ -1023,7 +1336,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun runLokePitDump(rebootAfter: Boolean) {
+        closeActiveTransport()
         activeJob?.cancel()
+        val runId = ++activeRunSeq
         activeJob = lifecycleScope.launch {
             uiState.update {
                 it.copy(
@@ -1031,7 +1346,7 @@ class MainActivity : ComponentActivity() {
                     transferBanner = ActiveTransferBanner("Checking Download Mode...", "Reading phone model & partition table", indeterminate = true, cancellable = true),
                 )
             }
-            var openedToClose: dev.muhibkarim.samsungotg.app.usb.AndroidUsbBulkTransport? = null
+            var openedToClose: AndroidUsbBulkTransport? = null
             try {
                 val transport = if (uiState.value.demoMode) {
                     DemoHardware.createLokeTransport()
@@ -1040,6 +1355,7 @@ class MainActivity : ComponentActivity() {
                     OtgSessionService.start(this@MainActivity, "Checking Download Mode")
                     val opened = AndroidUsbHelper.open(usbManager, dev)
                     openedToClose = opened.transport
+                    activeTransport = opened.transport
                     opened.transport
                 }
 
@@ -1088,9 +1404,12 @@ class MainActivity : ComponentActivity() {
                 appendLog("Download Mode error: ${e.message}")
                 uiState.update { it.copy(pipelineMessage = "Download Mode check error: ${e.message}", isWarningMessage = true) }
             } finally {
+                if (activeTransport === openedToClose) activeTransport = null
                 openedToClose?.close()
-                OtgSessionService.stop(this@MainActivity)
-                uiState.update { it.copy(busy = false, transferBanner = null) }
+                if (activeRunSeq == runId) {
+                    OtgSessionService.stop(this@MainActivity)
+                    uiState.update { it.copy(busy = false, transferBanner = null) }
+                }
             }
         }
     }
@@ -1104,7 +1423,9 @@ class MainActivity : ComponentActivity() {
             uiState.update { it.copy(pipelineMessage = "Tap 'Download & Install' to download verified Recovery first.", isWarningMessage = true) }
             return
         }
+        closeActiveTransport()
         activeJob?.cancel()
+        val runId = ++activeRunSeq
         activeJob = lifecycleScope.launch {
             uiState.update {
                 it.copy(
@@ -1112,7 +1433,7 @@ class MainActivity : ComponentActivity() {
                     transferBanner = ActiveTransferBanner(if (dryRun) "Dry-Run Recovery Flash" else "Installing Recovery...", "Do not unplug USB cable", indeterminate = true),
                 )
             }
-            var openedToClose: dev.muhibkarim.samsungotg.app.usb.AndroidUsbBulkTransport? = null
+            var openedToClose: AndroidUsbBulkTransport? = null
             try {
                 val imageBytes = withContext(Dispatchers.IO) { File(recPath).readBytes() }
                 val transport = if (dryRun || st.demoMode) {
@@ -1123,6 +1444,7 @@ class MainActivity : ComponentActivity() {
                     val opened = AndroidUsbHelper.open(usbManager, dev)
                     require(opened.mode is SamsungUsbMode.DownloadMode) { "Phone must be in Download Mode." }
                     openedToClose = opened.transport
+                    activeTransport = opened.transport
                     opened.transport
                 }
 
@@ -1180,10 +1502,13 @@ class MainActivity : ComponentActivity() {
                 appendLog("Recovery flash error: ${e.message}")
                 uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Recovery flash error: ${e.message}", isWarningMessage = true, transferBanner = null) }
             } finally {
+                if (activeTransport === openedToClose) activeTransport = null
                 openedToClose?.close()
-                val waiting = uiState.value.pipelineStage != AutoPipelineStage.IDLE
-                if (!waiting) OtgSessionService.stop(this@MainActivity)
-                uiState.update { it.copy(busy = false, transferBanner = if (waiting) it.transferBanner else null) }
+                if (activeRunSeq == runId) {
+                    val waiting = uiState.value.pipelineStage != AutoPipelineStage.IDLE
+                    if (!waiting) OtgSessionService.stop(this@MainActivity)
+                    uiState.update { it.copy(busy = false, transferBanner = if (waiting) it.transferBanner else null) }
+                }
             }
         }
     }
@@ -1194,19 +1519,22 @@ class MainActivity : ComponentActivity() {
             uiState.update { it.copy(pipelineMessage = "Download the OS file first.", isWarningMessage = true) }
             return
         }
+        closeActiveTransport()
         activeJob?.cancel()
+        val runId = ++activeRunSeq
         activeJob = lifecycleScope.launch {
             uiState.update {
                 it.copy(
                     busy = true,
-                    transferBanner = ActiveTransferBanner("Connecting to Custom Recovery...", "Starting OS install stream", indeterminate = true),
+                    transferBanner = ActiveTransferBanner("Connecting to Custom Recovery...", "Starting OS install stream", indeterminate = true, cancellable = true),
                 )
             }
-            var openedToClose: dev.muhibkarim.samsungotg.app.usb.AndroidUsbBulkTransport? = null
+            var openedToClose: AndroidUsbBulkTransport? = null
             try {
                 val dev = activeDevice ?: error("Connect S10+ in Recovery -> Apply update -> Apply from ADB.")
                 val opened = AndroidUsbHelper.open(usbManager, dev)
                 openedToClose = opened.transport
+                activeTransport = opened.transport
                 require(opened.mode is SamsungUsbMode.RecoveryAdb || opened.mode is SamsungUsbMode.Adb) {
                     "Phone must be in Custom Recovery (Apply from ADB)."
                 }
@@ -1264,9 +1592,12 @@ class MainActivity : ComponentActivity() {
                 appendLog("Sideload error: ${e.message}")
                 uiState.update { it.copy(pipelineMessage = "Install stream error: ${e.message}", isWarningMessage = true) }
             } finally {
+                if (activeTransport === openedToClose) activeTransport = null
                 openedToClose?.close()
-                OtgSessionService.stop(this@MainActivity)
-                uiState.update { it.copy(busy = false, transferBanner = null) }
+                if (activeRunSeq == runId) {
+                    OtgSessionService.stop(this@MainActivity)
+                    uiState.update { it.copy(busy = false, transferBanner = null) }
+                }
             }
         }
     }
@@ -1290,8 +1621,13 @@ private fun SimpleFlasherScreen(
     state: UiState,
     onScanUsb: () -> Unit,
     onCancelActive: () -> Unit,
+    onBannerSecondaryAction: () -> Unit,
     onRetryInspect: () -> Unit,
     onDirectDownloadMode: () -> Unit,
+    onEnableAutoUsb: () -> Unit,
+    onOpenUsbSettings: () -> Unit,
+    onInstallAppUpdate: () -> Unit,
+    onCheckAppUpdate: () -> Unit,
     onOneTapAutoCheck: () -> Unit,
     onOneTapDownloadAndFlash: () -> Unit,
     onSelectOs: (OsCatalogEntry) -> Unit,
@@ -1357,9 +1693,10 @@ private fun SimpleFlasherScreen(
                         )
                         val badgeColor = if (isConnected) Color(0xFF0E7A48) else Color(0xFF64748B)
                         val badgeText = when {
-                            state.demoMode -> "v0.2.5 · Demo Mode"
-                            isConnected -> "v0.2.5 · Connected (${state.modeLabel})"
-                            else -> "v0.2.5 · Waiting for USB phone"
+                            state.demoMode -> "v${BuildConfig.VERSION_NAME} · Demo Mode"
+                            isConnected -> "v${BuildConfig.VERSION_NAME} · Connected (${state.modeLabel})"
+                            state.shizukuState == ShizukuState.READY -> "v${BuildConfig.VERSION_NAME} · Auto-USB Ready"
+                            else -> "v${BuildConfig.VERSION_NAME} · Waiting for USB phone"
                         }
                         Text(badgeText, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = badgeColor)
                     }
@@ -1369,7 +1706,45 @@ private fun SimpleFlasherScreen(
                 }
             }
 
-            // Live Activity / Speed & ETA Banner (with Cancel button!)
+            // Built-in 1-Tap In-App Update Banner (auto-checked against GitHub Releases)
+            state.availableUpdate?.let { upd ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
+                        border = BorderStroke(1.dp, Color(0xFF0E7A48)),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    "Update Ready: ${upd.tagName}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = Color(0xFF065F46),
+                                )
+                                val mb = if (upd.apkSizeBytes > 0) "${"%.1f".format(upd.apkSizeBytes / (1024.0 * 1024.0))} MB · " else ""
+                                Text(
+                                    "${mb}Installs in-place inside app (SHA-256 verified)",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF047857),
+                                )
+                            }
+                            Button(
+                                onClick = onInstallAppUpdate,
+                                enabled = !state.busy,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                            ) {
+                                Text("Update", maxLines = 1, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Activity / Speed & ETA Banner (with instant Cancel + optional Skip-to-Download-Mode button!)
             state.transferBanner?.let { tb ->
                 item {
                     Card(
@@ -1403,6 +1778,14 @@ private fun SimpleFlasherScreen(
                                     fontFamily = FontFamily.Monospace,
                                     color = Color(0xFF0B5FFF),
                                 )
+                            }
+                            tb.secondaryActionLabel?.let { actionLabel ->
+                                Button(
+                                    onClick = onBannerSecondaryAction,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
@@ -1439,21 +1822,18 @@ private fun SimpleFlasherScreen(
 
                         if (isConnected) {
                             if (state.inspectedDevice == null && state.modeLabel == "ADB") {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = onRetryInspect,
-                                        enabled = !state.busy,
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text("Retry", maxLines = 1)
-                                    }
-                                    OutlinedButton(
-                                        onClick = onDirectDownloadMode,
-                                        enabled = !state.busy,
-                                        modifier = Modifier.weight(1.4f),
-                                    ) {
-                                        Text("Boot Download Mode", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
+                                Button(
+                                    onClick = onDirectDownloadMode,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Boot Download Mode (No Popup Needed)", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                }
+                                OutlinedButton(
+                                    onClick = onRetryInspect,
+                                    enabled = !state.busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Retry Reading Phone via USB Debugging", maxLines = 1)
                                 }
                             } else {
                                 OutlinedButton(
@@ -1462,6 +1842,46 @@ private fun SimpleFlasherScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(if (state.modeLabel == "DOWNLOAD_MODE") "Verify Download Mode Link (Safe)" else "Test Download Mode Link (Safe · Read-Only)")
+                                }
+                            }
+                        } else {
+                            when (state.shizukuState) {
+                                ShizukuState.NEEDS_PERMISSION -> {
+                                    Button(
+                                        onClick = onEnableAutoUsb,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Enable Auto USB Host Mode (Shizuku)", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onOpenUsbSettings,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Open Android USB Settings", maxLines = 1)
+                                    }
+                                }
+                                ShizukuState.READY -> {
+                                    Button(
+                                        onClick = onEnableAutoUsb,
+                                        enabled = !state.busy,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Auto-Switch USB to Host + Charging", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onOpenUsbSettings,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Open Android USB Settings", maxLines = 1)
+                                    }
+                                }
+                                ShizukuState.NOT_RUNNING -> {
+                                    OutlinedButton(
+                                        onClick = onOpenUsbSettings,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Open Android USB Settings", maxLines = 1)
+                                    }
                                 }
                             }
                         }
@@ -1594,25 +2014,31 @@ private fun SimpleFlasherScreen(
                         }
                         if (state.showAdvanced) {
                             Text(
-                                "Host Battery ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)} GB free · Loke ${state.lokeVersion?.let { "v$it" } ?: "—"} · PIT ${state.pitData?.entries?.size ?: 0}",
+                                "App v${BuildConfig.VERSION_NAME} · Shizuku ${state.shizukuState.name} · Host ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)} GB free · Loke ${state.lokeVersion?.let { "v$it" } ?: "—"} · PIT ${state.pitData?.entries?.size ?: 0}",
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = Color(0xFF475569),
                             )
+                            state.updateStatusMessage?.let { updMsg ->
+                                Text(updMsg, fontSize = 11.sp, color = Color(0xFF0B5FFF), fontWeight = FontWeight.Medium)
+                            }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onCheckAppUpdate, enabled = !state.checkingUpdate && !state.busy, modifier = Modifier.weight(1f)) {
+                                    Text(if (state.checkingUpdate) "Checking..." else "Check App Update", fontSize = 12.sp, maxLines = 1)
+                                }
                                 OutlinedButton(onClick = onStartDemo, enabled = !state.busy, modifier = Modifier.weight(1f)) {
                                     Text("Demo", fontSize = 12.sp, maxLines = 1)
                                 }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = onReadOnlyPitTest, enabled = !state.busy && (state.modeLabel == "DOWNLOAD_MODE" || state.modeLabel == "DEMO:DOWNLOAD_MODE"), modifier = Modifier.weight(1f)) {
                                     Text("PIT Dump", fontSize = 12.sp, maxLines = 1)
                                 }
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = onFlashRecoveryDryRun, enabled = !state.busy && state.recoverySha256 != null, modifier = Modifier.weight(1f)) {
                                     Text("Dry-Run", fontSize = 12.sp, maxLines = 1)
                                 }
                                 OutlinedButton(onClick = onRunSideload, enabled = !state.busy && state.otaZipSha256 != null, modifier = Modifier.weight(1f)) {
-                                    Text("Manual Sideload", fontSize = 12.sp, maxLines = 1)
+                                    Text("Sideload", fontSize = 12.sp, maxLines = 1)
                                 }
                             }
                             Surface(color = Color(0xFF0D1520), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {

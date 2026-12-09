@@ -1,6 +1,8 @@
 package dev.muhibkarim.samsungotg.modeswitcher
 
 import dev.muhibkarim.samsungotg.loke.UsbBulkTransport
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
@@ -123,7 +125,10 @@ object AdbWire {
  * Buffered USB reader that always requests >= 512 bytes from the underlying USB transport
  * to prevent Linux xHCI -EOVERFLOW on High-Speed endpoints while serving exact-length reads.
  */
-class BufferedUsbReader(private val transport: UsbBulkTransport) {
+class BufferedUsbReader(
+    private val transport: UsbBulkTransport,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+) {
     private var buffer = ByteArray(0)
     private var offset = 0
 
@@ -131,7 +136,9 @@ class BufferedUsbReader(private val transport: UsbBulkTransport) {
         if (length == 0) return ByteArray(0)
         val out = ByteArray(length)
         var filled = 0
+        val deadline = nowMs() + max(timeoutMs, 1).toLong()
         while (filled < length) {
+            currentCoroutineContext().ensureActive()
             val available = buffer.size - offset
             if (available > 0) {
                 val take = min(available, length - filled)
@@ -139,9 +146,18 @@ class BufferedUsbReader(private val transport: UsbBulkTransport) {
                 offset += take
                 filled += take
             } else {
+                val remaining = (deadline - nowMs()).toInt()
+                if (remaining <= 0) {
+                    error("USB read timed out after ${timeoutMs}ms (received $filled/$length bytes)")
+                }
                 val requestLen = max(512, length - filled)
-                val chunk = transport.bulkIn(requestLen, timeoutMs)
-                if (chunk.isEmpty()) continue
+                val chunk = transport.bulkIn(requestLen, remaining)
+                if (chunk.isEmpty()) {
+                    if (nowMs() >= deadline) {
+                        error("USB read timed out after ${timeoutMs}ms (empty packets, $filled/$length bytes)")
+                    }
+                    continue
+                }
                 buffer = chunk
                 offset = 0
             }

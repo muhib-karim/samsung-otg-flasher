@@ -44,7 +44,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.2.5"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.2.6"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
@@ -52,7 +52,7 @@ jobs:
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
             --title "Samsung OTG Flasher ${TAG}" \
-            --notes "Permanent-key Signed Release APK (${TAG}, seamless in-place update over v0.2.3+). Clean 3-step phone-to-phone wizard UI (safe system-bar padding, no broken wrapping, Advanced/Logs tucked away), kills the 45s ADB auto-retry button freeze forever (fast 8s connect + live 'Tap Allow on target phone' prompt + Cancel button), and keeps all 9 zero-brick safety checks active under the hood." \
+            --notes "Permanent-key Signed Release APK (${TAG}, seamless in-place update over v0.2.3+). Adds built-in 1-tap In-App Self-Updater (auto-checks GitHub Releases, verifies SHA-256 & installs in-place), automatic USB-C Host + Charge Connected Device switching via optional Shizuku (plus 1-tap USB Settings fallback), instant-cancel ADB handshake with always-clickable 'Skip Popup -> Boot Download Mode' action, and dark status-bar icons fix." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

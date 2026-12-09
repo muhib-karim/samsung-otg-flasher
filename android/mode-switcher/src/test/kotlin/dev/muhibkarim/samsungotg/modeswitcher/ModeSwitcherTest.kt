@@ -200,4 +200,21 @@ class ModeSwitcherTest {
         val decrypted = cipher.doFinal(sig)
         assertArrayEquals(AdbRsaCodec.SHA1_DIGEST_INFO_PREFIX + token, decrypted)
     }
+
+    @Test
+    fun `BufferedUsbReader enforces wall-clock deadline instead of looping infinitely on empty packets`() = runTest {
+        var fakeTime = 10_000L
+        val emptyTransport = object : UsbBulkTransport {
+            override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int = data.size
+            override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray {
+                fakeTime += 400L
+                return ByteArray(0)
+            }
+        }
+        val reader = BufferedUsbReader(emptyTransport, nowMs = { fakeTime })
+        val ex = assertThrows(IllegalStateException::class.java) {
+            kotlinx.coroutines.runBlocking { reader.readExact(24, timeoutMs = 1000) }
+        }
+        assertTrue(ex.message.orEmpty().contains("timed out"))
+    }
 }

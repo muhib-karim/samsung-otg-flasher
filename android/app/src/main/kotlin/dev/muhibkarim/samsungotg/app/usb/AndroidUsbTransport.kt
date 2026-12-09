@@ -17,7 +17,10 @@ import dev.muhibkarim.samsungotg.modeswitcher.SamsungUsbClassifier
 import dev.muhibkarim.samsungotg.modeswitcher.SamsungUsbMode
 import dev.muhibkarim.samsungotg.modeswitcher.UsbDeviceDesc
 import dev.muhibkarim.samsungotg.modeswitcher.UsbInterfaceDesc
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.security.KeyFactory
 import java.security.KeyPair
@@ -39,11 +42,15 @@ class AndroidUsbBulkTransport(
     private val outEndpoint: UsbEndpoint,
     override val requiresControlZlp: Boolean = false,
 ) : UsbBulkTransport {
+    @Volatile
+    private var closed: Boolean = false
 
     override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int = withContext(Dispatchers.IO) {
         if (data.isEmpty()) return@withContext 0
         var offset = 0
         while (offset < data.size) {
+            currentCoroutineContext().ensureActive()
+            if (closed) throw CancellationException("USB transport closed")
             val chunkLen = min(MAX_USBFS_CHUNK, data.size - offset)
             val written = connection.bulkTransfer(outEndpoint, data, offset, chunkLen, timeoutMs)
             require(written > 0) { "Android USB bulkOut failed at offset=$offset/${data.size} (ret=$written)" }
@@ -54,6 +61,7 @@ class AndroidUsbBulkTransport(
 
     override suspend fun sendZlp(timeoutMs: Int) {
         withContext(Dispatchers.IO) {
+            if (closed) return@withContext
             // Best-effort 0-byte ZLP required by Exynos S10 ("Gadget Serial") after 1024B control packets
             connection.bulkTransfer(outEndpoint, ByteArray(0), 0, timeoutMs)
         }
@@ -62,15 +70,27 @@ class AndroidUsbBulkTransport(
     override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray = withContext(Dispatchers.IO) {
         val safeLen = maxOf(length, inEndpoint.maxPacketSize, 512)
         val buf = ByteArray(safeLen)
-        val read = connection.bulkTransfer(inEndpoint, buf, safeLen, timeoutMs)
-        require(read >= 0) { "Android USB bulkIn failed (ret=$read, requested=$safeLen)" }
-        buf.copyOf(read)
+        val deadline = System.currentTimeMillis() + maxOf(timeoutMs, 1).toLong()
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (closed) throw CancellationException("USB transport closed")
+            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+            val slice = minOf(remaining, 1000L).toInt()
+            val read = connection.bulkTransfer(inEndpoint, buf, safeLen, slice)
+            if (read > 0) return@withContext buf.copyOf(read)
+            if (closed) throw CancellationException("USB transport closed")
+            if (System.currentTimeMillis() >= deadline) {
+                error("Android USB bulkIn timed out after ${timeoutMs}ms (ret=$read, requested=$safeLen)")
+            }
+        }
     }
 
     override suspend fun drainInput(timeoutMs: Int) {
         withContext(Dispatchers.IO) {
+            if (closed) return@withContext
             val buf = ByteArray(maxOf(inEndpoint.maxPacketSize, 512))
             repeat(4) {
+                if (closed) return@withContext
                 val n = connection.bulkTransfer(inEndpoint, buf, buf.size, timeoutMs)
                 if (n <= 0) return@withContext
             }
@@ -78,6 +98,7 @@ class AndroidUsbBulkTransport(
     }
 
     fun close() {
+        closed = true
         runCatching { connection.releaseInterface(usbInterface) }
         runCatching { connection.close() }
     }
@@ -166,11 +187,10 @@ object AndroidUsbHelper {
      */
     fun openCdcDataInterface(usbManager: UsbManager, device: UsbDevice): OpenedAndroidUsb? {
         if (device.vendorId != SAMSUNG_VID) return null
-        val hasCdcCtrl = (0 until device.interfaceCount).any {
-            val f = device.getInterface(it)
-            f.interfaceClass == 0x02 && f.interfaceSubclass == 0x02
-        }
-        if (!hasCdcCtrl) return null
+        val ctrlIf = (0 until device.interfaceCount)
+            .map { device.getInterface(it) }
+            .firstOrNull { it.interfaceClass == 0x02 && it.interfaceSubclass == 0x02 }
+            ?: return null
         val dataIf = (0 until device.interfaceCount)
             .map { device.getInterface(it) }
             .firstOrNull { it.interfaceClass == 0x0A }
@@ -187,6 +207,11 @@ object AndroidUsbHelper {
         }
         if (inEp == null || outEp == null) return null
         val conn = usbManager.openDevice(device) ?: return null
+        // Best-effort claim CDC Control & assert DTR+RTS (SET_CONTROL_LINE_STATE) so Samsung ttyGS0 wakes up
+        runCatching {
+            conn.claimInterface(ctrlIf, true)
+            conn.controlTransfer(0x21, 0x22, 0x0003, ctrlIf.id, null, 0, 1000)
+        }
         if (!conn.claimInterface(dataIf, true)) {
             conn.close()
             return null
