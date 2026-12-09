@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.IBinder
 import android.os.Process
@@ -69,6 +70,32 @@ object ShizukuUsbController {
         hiddenApiUnlocked = true
     }
 
+    private fun extractPortId(port: Any, usbManager: UsbManager?): String? {
+        // 1. Android 10-17 ParcelableUsbPort stores port ID in private field `mId`
+        runCatching {
+            val f = port.javaClass.getDeclaredField("mId")
+            f.isAccessible = true
+            f.get(port) as? String
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+
+        // 2. Official ParcelableUsbPort.getUsbPort(UsbManager) -> UsbPort.getId()
+        if (usbManager != null) {
+            runCatching {
+                val usbPort = port.javaClass.getMethod("getUsbPort", UsbManager::class.java).invoke(port, usbManager)
+                usbPort?.javaClass?.getMethod("getId")?.invoke(usbPort) as? String
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+
+        // 3. Legacy Android 9 UsbPort.getId() directly
+        runCatching {
+            port.javaClass.getMethod("getId").invoke(port) as? String
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+
+        // 4. Fallback: parse id=... from toString() if present
+        Regex("id=([^,}\\s]+)").find(port.toString())?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }?.let { return it }
+        return null
+    }
+
     private fun getPrivilegedUsbManager(): Any? {
         unlockHiddenUsbApis()
         val binder = SystemServiceHelper.getSystemService("usb") ?: return null
@@ -77,7 +104,7 @@ object ShizukuUsbController {
         return stubClass.getMethod("asInterface", IBinder::class.java).invoke(null, wrapped)
     }
 
-    suspend fun ensureHostAndSourceRole(): UsbRoleSwitchResult = withContext(Dispatchers.IO) {
+    suspend fun ensureHostAndSourceRole(usbManager: UsbManager? = null): UsbRoleSwitchResult = withContext(Dispatchers.IO) {
         if (getState() != ShizukuState.READY) {
             return@withContext UsbRoleSwitchResult.Unavailable("Shizuku permission not active")
         }
@@ -95,6 +122,14 @@ object ShizukuUsbController {
                 return@withContext UsbRoleSwitchResult.Unavailable("No USB-C ports reported by HAL")
             }
 
+            val portIds = ports.mapNotNull { extractPortId(it, usbManager) }
+            if (portIds.isEmpty()) {
+                val sample = ports.first()
+                return@withContext UsbRoleSwitchResult.Unavailable(
+                    "Could not extract portId from ${sample.javaClass.name} (${sample.toString().take(80)})",
+                )
+            }
+
             var sawAnyConnected = false
             val getStatusMethod = runCatching { iUsb.javaClass.getMethod("getPortStatus", String::class.java) }.getOrNull()
             val setRolesMethod = iUsb.javaClass.getMethod(
@@ -104,9 +139,7 @@ object ShizukuUsbController {
                 Int::class.javaPrimitiveType,
             )
 
-            for (port in ports) {
-                val portId = runCatching { port.javaClass.getMethod("getId").invoke(port) as? String }.getOrNull()
-                    ?: continue
+            for (portId in portIds) {
                 val status = getStatusMethod?.let { m -> runCatching { m.invoke(iUsb, portId) }.getOrNull() }
                 if (status != null) {
                     val connected = runCatching { status.javaClass.getMethod("isConnected").invoke(status) as? Boolean }
@@ -128,8 +161,7 @@ object ShizukuUsbController {
             }
 
             // Fallback when status inspection isn't exposed: switch the first port directly
-            val firstId = runCatching { ports.first().javaClass.getMethod("getId").invoke(ports.first()) as? String }.getOrNull()
-                ?: return@withContext UsbRoleSwitchResult.Unavailable("Could not read USB port ID")
+            val firstId = portIds.first()
             setRolesMethod.invoke(iUsb, firstId, POWER_ROLE_SOURCE, DATA_ROLE_HOST)
             UsbRoleSwitchResult.Switched(firstId)
         } catch (e: InvocationTargetException) {

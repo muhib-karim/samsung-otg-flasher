@@ -44,7 +44,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.2.6"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.2.7"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
@@ -52,7 +52,7 @@ jobs:
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
             --title "Samsung OTG Flasher ${TAG}" \
-            --notes "Permanent-key Signed Release APK (${TAG}, seamless in-place update over v0.2.3+). Adds built-in 1-tap In-App Self-Updater (auto-checks GitHub Releases, verifies SHA-256 & installs in-place), automatic USB-C Host + Charge Connected Device switching via optional Shizuku (plus 1-tap USB Settings fallback), instant-cancel ADB handshake with always-clickable 'Skip Popup -> Boot Download Mode' action, and dark status-bar icons fix." \
+            --notes "Permanent-key Signed Release APK (${TAG}, updates directly inside v0.2.6 via the built-in In-App Updater!). Fixes Android 10-17 ParcelableUsbPort port ID extraction (mId / getUsbPort) so Shizuku Auto USB-C Host + Power Source switching actually flips port0 on Samsung One UI / Android 17, plus full Shizuku role-switch trace logging." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

@@ -265,7 +265,7 @@ class MainActivity : ComponentActivity() {
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == ShizukuUsbController.REQUEST_CODE) {
             val granted = grantResult == PackageManager.PERMISSION_GRANTED
-            refreshShizukuState(autoSwitchIfDisconnected = granted)
+            refreshShizukuState(autoSwitchIfDisconnected = false)
             appendLog(if (granted) "Shizuku granted — Auto USB Host mode enabled!" else "Shizuku permission denied.")
             if (granted) {
                 tryAutoSwitchUsbHost(manual = true)
@@ -448,7 +448,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            when (val res = ShizukuUsbController.ensureHostAndSourceRole()) {
+            when (val res = ShizukuUsbController.ensureHostAndSourceRole(usbManager)) {
                 is UsbRoleSwitchResult.Switched -> {
                     appendLog("Shizuku switched USB port '${res.portId}' to Host + Power Source!")
                     uiState.update {
@@ -461,13 +461,12 @@ class MainActivity : ComponentActivity() {
                     scanUsbDevices(autoTrigger = true, manual = manual)
                 }
                 is UsbRoleSwitchResult.AlreadyHostSource -> {
-                    if (manual) {
-                        appendLog("USB port '${res.portId}' is already Host + Power Source.")
-                        scanUsbDevices(autoTrigger = true, manual = true)
-                    }
+                    appendLog("USB port '${res.portId}' is already Host + Power Source.")
+                    if (manual) scanUsbDevices(autoTrigger = true, manual = true)
                 }
                 is UsbRoleSwitchResult.NoCableConnected -> {
                     if (manual) {
+                        appendLog("Shizuku USB check: no USB-C cable reported connected.")
                         uiState.update {
                             it.copy(
                                 pipelineMessage = "No USB-C cable detected in port yet. Plug your target phone in and it will switch automatically.",
@@ -477,11 +476,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 is UsbRoleSwitchResult.Unavailable -> {
+                    appendLog("Auto USB switch note: ${res.reason}")
                     if (manual) {
-                        appendLog("Auto USB switch note: ${res.reason}")
                         uiState.update {
                             it.copy(
-                                pipelineMessage = "Couldn't switch USB role automatically (${res.reason}). Tap 'Open USB Settings' and turn ON 'Charge connected device' + switch 'USB controlled by'.",
+                                pipelineMessage = "Couldn't switch USB role automatically (${res.reason}). Tap 'Open Android USB Settings' and turn ON 'Charge connected device' + switch 'USB controlled by'.",
                                 isWarningMessage = true,
                             )
                         }
@@ -1318,7 +1317,7 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 if (tick % 3 == 2 && usbManager.deviceList.isEmpty() && uiState.value.shizukuState == ShizukuState.READY) {
-                    runCatching { ShizukuUsbController.ensureHostAndSourceRole() }
+                    runCatching { ShizukuUsbController.ensureHostAndSourceRole(usbManager) }
                 }
             }
             if (targetDownloadMode && uiState.value.pipelineStage != AutoPipelineStage.IDLE) {
