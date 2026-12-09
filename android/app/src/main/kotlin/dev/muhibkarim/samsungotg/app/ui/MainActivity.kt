@@ -251,8 +251,8 @@ class MainActivity : ComponentActivity() {
     private var activeJob: Job? = null
     private var watchJob: Job? = null
     private var idleScanJob: Job? = null
-    @Volatile
     private enum class RecoveryRebootAction { REBOOT_WHILE_HOLDING, CLOSE_FOR_MANUAL_RESET, CANCEL }
+    @Volatile
     private var pendingRecoveryRebootGate: CompletableDeferred<RecoveryRebootAction>? = null
     private var lastAutoRoleSwitchMs: Long = 0L
     private var lastAutoUpdateCheckMs: Long = 0L
