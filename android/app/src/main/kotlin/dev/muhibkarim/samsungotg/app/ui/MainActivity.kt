@@ -245,6 +245,7 @@ class MainActivity : ComponentActivity() {
     private var watchJob: Job? = null
     private var idleScanJob: Job? = null
     private var lastAutoRoleSwitchMs: Long = 0L
+    private var lastAutoUpdateCheckMs: Long = 0L
     private var pendingUpdateApkPath: String? = null
 
     private val shizukuBinderReceivedListener = Shizuku.OnBinderReceivedListener {
@@ -358,8 +359,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenUsbSettings = { ShizukuUsbController.openUsbSettings(this) },
                     onInstallAppUpdate = { uiState.value.availableUpdate?.let { downloadAndInstallAppUpdate(it) } },
-                    onCheckAppUpdate = { checkForAppUpdate(manual = true) },
                     onPrepareUnlock = { prepareBootloaderUnlock() },
+                    onPreDownloadOs = { preDownloadSelectedOsOnHost() },
                     onOneTapAutoCheck = { runOneTapAutoCheck(skipAdbInspect = false) },
                     onConfirmAndInstall = { confirmAndInstallSelectedOs() },
                     onSelectOs = { selectOs(it) },
@@ -374,7 +375,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        checkForAppUpdate(manual = false)
+        checkForAppUpdateSilently(force = true)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -387,6 +388,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshShizukuState(autoSwitchIfDisconnected = true)
+        checkForAppUpdateSilently(force = false)
         pendingUpdateApkPath?.let { path ->
             val file = File(path)
             if (file.exists() && InAppUpdater.canRequestPackageInstalls(this)) {
@@ -474,14 +476,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun checkForAppUpdate(manual: Boolean) {
+    private fun checkForAppUpdateSilently(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastAutoUpdateCheckMs < 60_000L) return
+        lastAutoUpdateCheckMs = now
         lifecycleScope.launch {
-            uiState.update {
-                it.copy(
-                    checkingUpdate = true,
-                    updateStatusMessage = if (manual) "Checking GitHub Releases..." else it.updateStatusMessage,
-                )
-            }
+            uiState.update { it.copy(checkingUpdate = true) }
             val latest = runCatching { AppUpdateChecker.fetchLatestRelease() }.getOrNull()
             if (latest != null && AppUpdateChecker.isNewerVersion(BuildConfig.VERSION_NAME, latest.versionName)) {
                 appendLog("App update available: ${latest.tagName} (${latest.apkSizeBytes / (1024 * 1024)} MB)")
@@ -490,13 +490,7 @@ class MainActivity : ComponentActivity() {
                 }
             } else {
                 uiState.update {
-                    it.copy(
-                        checkingUpdate = false,
-                        availableUpdate = null,
-                        updateStatusMessage = if (manual) {
-                            if (latest == null) "Could not reach GitHub Releases." else "You're on the latest version (v${BuildConfig.VERSION_NAME})."
-                        } else null,
-                    )
+                    it.copy(checkingUpdate = false, availableUpdate = null, updateStatusMessage = null)
                 }
             }
         }
@@ -1017,8 +1011,8 @@ class MainActivity : ComponentActivity() {
                 it.copy(
                     busy = true,
                     transferBanner = ActiveTransferBanner(
-                        title = if (meta.protocol == FlashProtocol.FASTBOOT) "Entering Fastboot to unlock..." else "Powering off ${meta.displayName}...",
-                        subtitle = "Preparing one-time bootloader unlock",
+                        title = if (meta.protocol == FlashProtocol.FASTBOOT) "Entering Fastboot to unlock..." else "Rebooting ${meta.displayName} into Unlock Screen...",
+                        subtitle = if (meta.protocol == FlashProtocol.FASTBOOT) "Preparing one-time bootloader unlock" else meta.unlockButtonCombo(),
                         indeterminate = true,
                         cancellable = true,
                     ),
@@ -1055,27 +1049,27 @@ class MainActivity : ComponentActivity() {
                     }
                     watchForUsbMode(WatchTarget.FASTBOOT)
                 } else {
-                    // Samsung: power off cleanly via ADB so user only needs the 1 physical button combo!
+                    // Samsung: send normal ADB reboot (NOT power-off, which drops plugged-in phones into Charging screen!)
                     if (mode is SamsungUsbMode.Adb) {
                         val opened = AndroidUsbHelper.open(usbManager, dev)
                         openedToClose = opened.transport
                         activeTransport = opened.transport
-                        val inspector = AdbDeviceInspector(
+                        val adb = AdbRebootClient(
                             transport = opened.transport,
                             signToken = { AdbRsaSigner.signToken(applicationContext, it) },
                             getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
-                            onStatus = { appendLog("PowerOff: $it") },
+                            onStatus = { appendLog("Unlock Reboot: $it") },
                             timeoutMs = 15_000,
                         )
-                        inspector.powerOff()
+                        adb.reboot(RebootTarget.NORMAL)
                     }
                     uiState.update {
                         it.copy(
-                            pipelineMessage = "${meta.displayName} is powering off! Once screen is black: unplug USB, then ${meta.unlockButtonCombo()} -> tap Volume Up to confirm.",
+                            pipelineMessage = "Restarting ${meta.displayName} now! ${meta.unlockButtonCombo()} -> tap Volume Up to unlock & wipe.",
                             isWarningMessage = false,
                         )
                     }
-                    appendLog("Sent power-off command for Samsung unlock preparation.")
+                    appendLog("Sent clean normal reboot for Samsung bootloader unlock screen.")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1253,10 +1247,14 @@ class MainActivity : ComponentActivity() {
         uiState.update {
             it.copy(visualConfirmations = it.visualConfirmations.copy(confirmedKnoxAndWipeConsent = true))
         }
-        runOneTapDownloadAndFlash()
+        runOneTapDownloadAndFlash(downloadOnly = false)
     }
 
-    private fun runOneTapDownloadAndFlash() {
+    private fun preDownloadSelectedOsOnHost() {
+        runOneTapDownloadAndFlash(downloadOnly = true)
+    }
+
+    private fun runOneTapDownloadAndFlash(downloadOnly: Boolean = false) {
         val st = uiState.value
         val os = st.selectedOs ?: return
         if (os.tier == OsTier.STOCK_RECOVERY_ANCHOR) {
@@ -1316,6 +1314,16 @@ class MainActivity : ComponentActivity() {
                         uiState.update { it.copy(otaZipFilePath = verified.file.absolutePath, otaZipSha256 = verified.sha256Hex) }
                         appendLog("Verified ${ota.filename} (${verified.sha256Hex.take(12)}...)")
                     }
+                }
+
+                if (downloadOnly) {
+                    uiState.update {
+                        it.copy(
+                            pipelineMessage = "✓ ${os.title} downloaded & SHA-256 verified on this phone! Ready to flash over USB as soon as your target phone is unlocked.",
+                            isWarningMessage = false,
+                        )
+                    }
+                    return@launch
                 }
 
                 val latest = uiState.value

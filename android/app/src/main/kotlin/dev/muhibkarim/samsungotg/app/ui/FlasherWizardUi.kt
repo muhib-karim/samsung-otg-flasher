@@ -29,8 +29,8 @@ internal fun UniversalFlasherScreen(
     onEnableAutoUsb: () -> Unit,
     onOpenUsbSettings: () -> Unit,
     onInstallAppUpdate: () -> Unit,
-    onCheckAppUpdate: () -> Unit,
     onPrepareUnlock: () -> Unit,
+    onPreDownloadOs: () -> Unit,
     onOneTapAutoCheck: () -> Unit,
     onConfirmAndInstall: () -> Unit,
     onSelectOs: (OsCatalogEntry) -> Unit,
@@ -346,13 +346,13 @@ internal fun UniversalFlasherScreen(
                             )
                             Button(
                                 onClick = onPrepareUnlock,
-                                enabled = !state.busy,
+                                enabled = !state.busy && isConnected,
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
                                     if (isFastboot) "Reboot & Unlock Bootloader (1-Tap)"
-                                    else "Power Off ${meta.displayName} to Start Unlock",
+                                    else "Reboot ${meta.displayName} into Unlock Screen",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -362,10 +362,9 @@ internal fun UniversalFlasherScreen(
                                 if (isFastboot) {
                                     "Next: ${meta.unlockButtonCombo()}. The phone will wipe and reboot unlocked."
                                 } else {
-                                    "1. Remove Google & Samsung accounts first.\n" +
-                                        "2. Tap the button above (or power off ${meta.displayName}).\n" +
-                                        "3. ${meta.unlockButtonCombo()} -> tap Volume Up to confirm.\n" +
-                                        "4. After reboot: skip account sign-in, connect Wi-Fi, re-enable USB Debugging, and plug back in."
+                                    "1. Remove Google & Samsung accounts first (keep USB plugged in).\n" +
+                                        "2. Tap the button above — the instant it restarts, ${meta.unlockButtonCombo()} -> tap Volume Up to confirm.\n" +
+                                        "3. After it reboots unlocked, skip account sign-in, re-enable USB Debugging, and plug back in."
                                 },
                                 fontSize = 12.sp,
                                 color = Color(0xFF78350F),
@@ -457,6 +456,33 @@ internal fun UniversalFlasherScreen(
                             state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR &&
                             realBlockers.isEmpty() &&
                             !missingDownloadModeVisual
+                        val filesAlreadyCached = state.recoverySha256 != null && state.otaZipSha256 != null
+
+                        if (filesAlreadyCached && state.selectedOs != null) {
+                            Surface(color = Color(0xFFECFDF5), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    "✓ ${state.selectedOs!!.provider} ${state.selectedOs!!.version} is downloaded & SHA-256 verified on this phone — ready to flash over USB!",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF065F46),
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        } else if (!canTapInstall && state.selectedOs != null && state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR) {
+                            OutlinedButton(
+                                onClick = onPreDownloadOs,
+                                enabled = !state.busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    "Pre-Download ${state.selectedOs!!.provider} on This Phone Now",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
 
                         Button(
                             onClick = { showInstallConfirmDialog = true },
@@ -465,7 +491,9 @@ internal fun UniversalFlasherScreen(
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                         ) {
                             Text(
-                                state.selectedOs?.let { "Install ${it.provider} ${it.version}" } ?: "Select an OS in Step 2",
+                                state.selectedOs?.let {
+                                    if (filesAlreadyCached) "Flash ${it.provider} ${it.version} Now" else "Download & Install ${it.provider} ${it.version}"
+                                } ?: "Select an OS in Step 2",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
                                 maxLines = 1,
@@ -500,26 +528,14 @@ internal fun UniversalFlasherScreen(
                                 Text(updMsg, fontSize = 11.sp, color = Color(0xFF0B5FFF), fontWeight = FontWeight.Medium)
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = onCheckAppUpdate, enabled = !state.checkingUpdate && !state.busy, modifier = Modifier.weight(1f)) {
-                                    Text(if (state.checkingUpdate) "Checking..." else "Check Update", fontSize = 12.sp, maxLines = 1)
-                                }
-                                state.availableUpdate?.let { upd ->
-                                    Button(
-                                        onClick = onInstallAppUpdate,
-                                        enabled = !state.busy,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
-                                        modifier = Modifier.weight(1.2f),
-                                    ) {
-                                        Text("Update ${upd.tagName}", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                } ?: OutlinedButton(onClick = onStartDemo, enabled = !state.busy, modifier = Modifier.weight(1f)) {
+                                OutlinedButton(onClick = onStartDemo, enabled = !state.busy, modifier = Modifier.weight(1f)) {
                                     Text("Demo", fontSize = 12.sp, maxLines = 1)
                                 }
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = onReadOnlyPitTest, enabled = !state.busy && (state.modeLabel == "DOWNLOAD_MODE" || state.modeLabel == "DEMO:DOWNLOAD_MODE"), modifier = Modifier.weight(1f)) {
                                     Text("PIT Dump", fontSize = 12.sp, maxLines = 1)
                                 }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = onFlashRecoveryDryRun, enabled = !state.busy && state.recoverySha256 != null, modifier = Modifier.weight(1f)) {
                                     Text("Dry-Run", fontSize = 12.sp, maxLines = 1)
                                 }

@@ -443,26 +443,26 @@ export function App(): React.ReactElement {
     }
   };
 
-  const handleSamsungPowerOffForUnlock = async () => {
+  const handleSamsungUnlockReboot = async () => {
     setBusy(true);
     setErrorBanner(null);
     try {
       if (conn.kind === "usb" && conn.session.mode.kind === "adb") {
-        const inspector = new AdbDeviceInspectorClient(conn.session.transport, {
+        const adb = new AdbRebootClient(conn.session.transport, {
           signToken: signAdbToken,
           getPublicKeyBytes: getAdbPublicKeyBytes,
         });
-        await inspector.powerOff();
+        await adb.reboot("normal");
         await conn.session.close();
         setConn({ kind: "none" });
       }
       setStatusBanner(
-        `Phone powering off! Now: ${deviceMeta?.unlockButtonCombo ?? "Hold Volume Down + Bixby (or Vol Up + Vol Down) while plugging USB, then long-press Volume Up"}.`,
+        `Restarting phone now! ${deviceMeta?.unlockButtonCombo ?? "Hold your phone's unlock buttons right as it restarts (keep USB plugged in), then long-press Volume Up"}.`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorBanner(msg);
-      log(`Power-off error: ${msg}`);
+      log(`Unlock reboot error: ${msg}`);
     } finally {
       setBusy(false);
     }
@@ -795,7 +795,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.0</div>
+              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.1</div>
             </div>
           </div>
           <div className="actions-row">
@@ -900,12 +900,12 @@ export function App(): React.ReactElement {
                   <p className="muted">
                     Samsung requires one hardware confirmation on the phone (erases data &amp; trips Knox once):
                     <br />
-                    1. Sign out of Google/Samsung accounts &amp; turn ON <strong>OEM unlocking</strong>.
+                    1. Sign out of Google/Samsung accounts &amp; turn ON <strong>OEM unlocking</strong> (keep USB plugged in).
                     <br />
-                    2. Click below to power off, then <strong>{deviceMeta.unlockButtonCombo}</strong>.
+                    2. Click below to restart, then immediately <strong>{deviceMeta.unlockButtonCombo}</strong>.
                   </p>
-                  <button className="primary" onClick={handleSamsungPowerOffForUnlock} disabled={busy}>
-                    1-Click Power Off for Unlock
+                  <button className="primary" onClick={handleSamsungUnlockReboot} disabled={busy}>
+                    1-Click Reboot to Unlock Screen
                   </button>
                 </>
               )}

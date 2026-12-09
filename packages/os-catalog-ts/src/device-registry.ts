@@ -129,8 +129,8 @@ export function resolveDeviceMeta(
       isLockedCarrierVariant: isLockedCarrier,
       unlockButtonCombo:
         btnStyle === "BIXBY_VOL_DOWN"
-          ? "Hold Volume Down + Bixby while plugging in USB, then long-press Volume Up"
-          : "Hold Volume Up + Volume Down while plugging in USB, then long-press Volume Up",
+          ? "Hold Volume Down + Bixby (bottom 2 buttons on the LEFT edge) right as it restarts (keep USB plugged in), then long-press Volume Up"
+          : "Hold Volume Up + Volume Down right as it restarts (keep USB plugged in), then long-press Volume Up",
       recoveryButtonCombo:
         btnStyle === "BIXBY_VOL_DOWN"
           ? "Hold Volume Down + Power until black, then immediately hold Volume Up + Bixby + Power"

@@ -27,8 +27,8 @@ data class DeviceProfileMeta(
 ) {
     fun unlockButtonCombo(): String = when {
         protocol == FlashProtocol.FASTBOOT -> "Press Volume Up + Power on the phone when prompted"
-        samsungButtonStyle == SamsungButtonStyle.BIXBY_VOL_DOWN -> "Hold Volume Down + Bixby while plugging in USB, then long-press Volume Up"
-        else -> "Hold Volume Up + Volume Down while plugging in USB, then long-press Volume Up"
+        samsungButtonStyle == SamsungButtonStyle.BIXBY_VOL_DOWN -> "Hold Volume Down + Bixby (bottom 2 buttons on the LEFT edge) right as it restarts (keep USB plugged in), then long-press Volume Up"
+        else -> "Hold Volume Up + Volume Down right as it restarts (keep USB plugged in), then long-press Volume Up"
     }
 
     fun recoveryButtonCombo(): String = when {
