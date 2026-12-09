@@ -44,15 +44,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.2.10"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.3.0"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
           gh release create "$TAG" \
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
-            --title "Samsung OTG Flasher ${TAG}" \
-            --notes "Permanent-key Signed Release APK (${TAG}, seamless in-place update!). Places the green 'Update vX.Y.Z' button directly next to 'Check Update' inside Advanced Tools & Logs (no scrolling back up), while keeping the top update banner on app launch." \
+            --title "OTG OS Flasher ${TAG} — Universal Samsung & Android" \
+            --notes "Universal Multi-Vendor Release (${TAG}, permanent-key in-place update!): supports ALL Samsung Galaxy models (Odin/Loke v3 + dynamic model button combos) AND Fastboot Android phones (Google Pixel, Fairphone, Nothing, OnePlus, Motorola, Xiaomi, Sony, ASUS & more). Includes 1-tap Fastboot bootloader unlock, 1-tap Samsung unlock prep, zero hardcoded S10+ / raw prop messages, single clean Erase & Install dialog, 20% host battery limit, Shizuku auto USB-C Host switching, multi-mirror failover, and built-in in-app updater." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

@@ -4,13 +4,14 @@ import dev.muhibkarim.samsungotg.loke.UsbBulkTransport
 import kotlin.math.min
 
 /**
- * Unrooted ADB (uid=2000) hardware telemetry snapshot.
- * Explicitly separates machine-readable props from SELinux-restricted Samsung states
- * (KG STATUS, OEM LOCK, FRP partition) which MUST be confirmed visually on Download Mode.
+ * Universal unrooted ADB (uid=2000) hardware telemetry snapshot supporting Samsung & Fastboot Android phones.
  */
 data class InspectedDeviceProfile(
     val codename: String,
     val model: String,
+    val manufacturer: String = "",
+    val brand: String = "",
+    val marketName: String = "",
     val bootloaderVersion: String,
     val androidRelease: String,
     val salesCode: String,
@@ -20,12 +21,10 @@ data class InspectedDeviceProfile(
     val detectedAccountsCount: Int,
     val hasDeviceOwner: Boolean,
     val isCustomOs: Boolean,
+    val isAbDevice: Boolean = false,
     val deviceBanner: String,
-    val visualChecksRequired: List<String> = listOf(
-        "KG STATUS: CHECKING (not Prenormal) on Download Mode screen",
-        "OEM LOCK: OFF (U) on Download Mode screen",
-        "FRP LOCK: OFF on Download Mode screen",
-    ),
+    val inspectedViaAdb: Boolean = true,
+    val visualChecksRequired: List<String> = emptyList(),
 )
 
 class AdbDeviceInspector(
@@ -43,11 +42,16 @@ class AdbDeviceInspector(
             "echo DEVICE=\$(getprop ro.product.device)",
             "echo MODEL=\$(getprop ro.boot.em.model)",
             "echo PROD_MODEL=\$(getprop ro.product.model)",
+            "echo MANUFACTURER=\$(getprop ro.product.manufacturer)",
+            "echo BRAND=\$(getprop ro.product.brand)",
+            "echo MARKET_NAME=\$(getprop ro.product.marketname)",
             "echo BOOTLOADER=\$(getprop ro.boot.bootloader)",
             "echo RELEASE=\$(getprop ro.build.version.release)",
             "echo CSC=\$(getprop ro.csc.sales_code)",
             "echo FLASH_LOCKED=\$(getprop ro.boot.flash.locked)",
+            "echo VERIFIED_BOOT=\$(getprop ro.boot.verifiedbootstate)",
             "echo WARRANTY_BIT=\$(getprop ro.boot.warranty_bit)",
+            "echo AB_UPDATE=\$(getprop ro.build.ab_update)",
             "echo LINEAGE=\$(getprop ro.lineage.version)",
             "echo CRD=\$(getprop ro.crdroid.version)",
             "echo EOS=\$(getprop ro.e.version)",
@@ -57,6 +61,12 @@ class AdbDeviceInspector(
         ).joinToString("; ")
         val output = runShell(cmd)
         return parseInspectionOutput(output, session.deviceBanner)
+    }
+
+    suspend fun powerOff() {
+        connect()
+        onStatus("POWERING_OFF")
+        runCatching { runShell("reboot -p || svc power shutdown") }
     }
 
     suspend fun runShell(command: String): String {
@@ -110,9 +120,11 @@ class AdbDeviceInspector(
             val model = kv["MODEL"].takeUnless { it.isNullOrBlank() }
                 ?: kv["PROD_MODEL"].takeUnless { it.isNullOrBlank() }
                 ?: "UNKNOWN"
-            val flashLocked = when (kv["FLASH_LOCKED"]) {
-                "1" -> true
-                "0" -> false
+            val flashLocked = when {
+                kv["FLASH_LOCKED"] == "1" -> true
+                kv["FLASH_LOCKED"] == "0" -> false
+                kv["VERIFIED_BOOT"].equals("orange", ignoreCase = true) -> false
+                kv["VERIFIED_BOOT"].equals("green", ignoreCase = true) -> true
                 else -> null
             }
             val isCustom = !kv["LINEAGE"].isNullOrBlank() ||
@@ -122,6 +134,9 @@ class AdbDeviceInspector(
             return InspectedDeviceProfile(
                 codename = canonicalizeCodename(kv["DEVICE"].orEmpty(), model),
                 model = model,
+                manufacturer = kv["MANUFACTURER"].orEmpty(),
+                brand = kv["BRAND"].orEmpty(),
+                marketName = kv["MARKET_NAME"].orEmpty(),
                 bootloaderVersion = kv["BOOTLOADER"].orEmpty(),
                 androidRelease = kv["RELEASE"].orEmpty(),
                 salesCode = kv["CSC"].orEmpty(),
@@ -131,7 +146,9 @@ class AdbDeviceInspector(
                 detectedAccountsCount = kv["ACCOUNTS"]?.toIntOrNull() ?: 0,
                 hasDeviceOwner = (kv["DEVOWNER"]?.toIntOrNull() ?: 0) > 0,
                 isCustomOs = isCustom,
+                isAbDevice = kv["AB_UPDATE"].equals("true", ignoreCase = true),
                 deviceBanner = banner,
+                inspectedViaAdb = true,
             )
         }
     }
@@ -225,7 +242,7 @@ class AdbSideloadClient(
                         blocksServed,
                         bytesServed,
                         earlyCloseObserved = true,
-                        message = "Recovery closed sideload channel cleanly at ~$pct% (expected on LineageOS). Verify 'Install completed with status 0' on S10+ screen before rebooting.",
+                        message = "Recovery closed sideload channel cleanly at ~$pct% (expected on LineageOS). Verify 'Install completed with status 0' on target phone screen before rebooting.",
                     )
                 }
                 throw e
@@ -241,7 +258,7 @@ class AdbSideloadClient(
                         bytesServed,
                         earlyCloseObserved = okEarly,
                         message = if (okEarly) {
-                            "Sideload stream closed at ~$pct%. Verify 'Install completed with status 0' on S10+ screen before rebooting."
+                            "Sideload stream closed at ~$pct%. Verify 'Install completed with status 0' on target phone screen before rebooting."
                         } else {
                             "Sideload stream closed prematurely at $pct%."
                         },
@@ -258,7 +275,7 @@ class AdbSideloadClient(
                             blocksServed,
                             bytesServed,
                             earlyCloseObserved = false,
-                            message = "Recovery sent DONEDONE. IMPORTANT: Visually verify 'Install completed with status 0' on the S10+ screen before tapping 'Reboot system now'.",
+                            message = "Recovery sent DONEDONE. IMPORTANT: Visually verify 'Install completed with status 0' on the target phone screen before tapping 'Reboot system now'.",
                         )
                     }
                     if (token == "FAILFAIL" || token == "FAIL") {
@@ -293,7 +310,7 @@ class AdbSideloadClient(
                                 blocksServed,
                                 bytesServed,
                                 earlyCloseObserved = true,
-                                message = "Recovery closed stream mid-block (normal on completion). Visually verify 'status 0' on S10+.",
+                                message = "Recovery closed stream mid-block (normal on completion). Visually verify 'status 0' on target phone.",
                             )
                         }
                         if (ack.command != AdbWire.CMD_OKAY) {

@@ -10,9 +10,9 @@ import android.hardware.usb.UsbManager
 import android.util.Base64
 import dev.muhibkarim.samsungotg.loke.UsbBulkTransport
 import dev.muhibkarim.samsungotg.modeswitcher.AdbRsaCodec
-import dev.muhibkarim.samsungotg.modeswitcher.GOOGLE_VID
 import dev.muhibkarim.samsungotg.modeswitcher.SAMSUNG_DOWNLOAD_PIDS
 import dev.muhibkarim.samsungotg.modeswitcher.SAMSUNG_VID
+import dev.muhibkarim.samsungotg.modeswitcher.SUPPORTED_ANDROID_VIDS
 import dev.muhibkarim.samsungotg.modeswitcher.SamsungUsbClassifier
 import dev.muhibkarim.samsungotg.modeswitcher.SamsungUsbMode
 import dev.muhibkarim.samsungotg.modeswitcher.UsbDeviceDesc
@@ -114,7 +114,12 @@ data class OpenedAndroidUsb(
 )
 
 object AndroidUsbHelper {
-    val SUPPORTED_VIDS = setOf(SAMSUNG_VID, GOOGLE_VID)
+    val SUPPORTED_VIDS = SUPPORTED_ANDROID_VIDS
+
+    fun isSupportedDevice(device: UsbDevice): Boolean {
+        if (device.vendorId in SUPPORTED_VIDS) return true
+        return classify(device) !is SamsungUsbMode.Unknown
+    }
 
     fun describe(device: UsbDevice): UsbDeviceDesc {
         val ifaces = (0 until device.interfaceCount).map { idx ->
@@ -136,6 +141,7 @@ object AndroidUsbHelper {
         val targetIfId = when (mode) {
             is SamsungUsbMode.Adb -> mode.interfaceNumber
             is SamsungUsbMode.RecoveryAdb -> mode.interfaceNumber
+            is SamsungUsbMode.Fastboot -> mode.interfaceNumber
             is SamsungUsbMode.DownloadMode -> mode.interfaceNumber
             is SamsungUsbMode.CdcAcm -> mode.interfaceNumber
             is SamsungUsbMode.Unknown -> error("Unsupported USB device VID=0x${device.vendorId.toString(16)} PID=0x${device.productId.toString(16)}")

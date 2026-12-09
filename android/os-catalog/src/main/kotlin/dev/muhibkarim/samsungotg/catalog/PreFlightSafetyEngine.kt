@@ -39,199 +39,222 @@ data class PreFlightReport(
     val canFlashRecovery: Boolean,
     val canStartSideload: Boolean,
     val blockingReasons: List<String>,
+    val requiresDownloadModeVisualCheck: Boolean = false,
 )
 
 /**
- * 9-Gate Zero-Brick Pre-Flight Safety Engine.
- * Strictly separates machine-verified unrooted ADB checks from SELinux-restricted Samsung
- * Download Mode visual confirmations so empty/unreadable properties NEVER false-pass.
+ * Universal Multi-Vendor Pre-Flight Safety Engine.
+ *
+ * Adapts automatically to Samsung Galaxy (Odin/Loke) and standard Fastboot Android devices:
+ * - Zero hardcoded device names or raw developer property strings in user-facing messages.
+ * - Host phone requires >=20% battery; target phone requires >=50% on Exynos 9820 or >=30% on other models.
+ * - Eliminates redundant checkboxes when ADB / Fastboot already confirmed unlocked status & 0 accounts;
+ *   only prompts for Samsung Download Mode visual verification when connected directly without ADB telemetry.
  */
 object PreFlightSafetyEngine {
-    const val MIN_BATTERY_PERCENT = 50
+    const val MIN_HOST_BATTERY_PERCENT = 20
 
     fun evaluate(ctx: PreFlightContext): PreFlightReport {
         val gates = mutableListOf<PreFlightGate>()
         val dev = ctx.device
         val os = ctx.selectedOs
+        val meta = dev?.let {
+            DeviceRegistry.resolve(it.codename, it.model, it.manufacturer, it.brand, it.marketName)
+        }
+        val deviceLabel = meta?.displayName ?: "target phone"
 
-        // Gate 1: Device Identity Lock
+        // Only require Samsung Download Mode visual OEM/KG/FRP check when Samsung device wasn't confirmed unlocked via ADB
+        val needsSamsungVisualCheck = meta?.protocol == FlashProtocol.SAMSUNG_ODIN &&
+            os?.requiresBootloaderUnlock == true &&
+            !(dev?.inspectedViaAdb == true && dev.flashLocked == false)
+
+        // Gate 1: Device Identity & Carrier Lockout Guard
         gates.add(
             when {
-                dev == null -> PreFlightGate("DEVICE_IDENTITY", "1. Device Identity Lock", GateStatus.BLOCK, "Connect & inspect target phone via ADB first.")
-                os == null -> PreFlightGate("DEVICE_IDENTITY", "1. Device Identity Lock", GateStatus.BLOCK, "Select a compatible OS from the live catalog.")
-                !dev.codename.equals(os.codename, ignoreCase = true) -> PreFlightGate(
+                dev == null -> PreFlightGate("DEVICE_IDENTITY", "Device Connection", GateStatus.BLOCK, "Connect your target phone over USB first.")
+                meta?.isLockedCarrierVariant == true && os?.requiresBootloaderUnlock == true -> PreFlightGate(
                     "DEVICE_IDENTITY",
-                    "1. Device Identity Lock",
+                    "Carrier Bootloader Lock",
                     GateStatus.BLOCK,
-                    "Codename mismatch: connected '${dev.codename}' vs OS '${os.codename}'.",
+                    "$deviceLabel (${dev.model}) is a North American carrier-locked Samsung variant whose bootloader cannot be unlocked for custom OS installs.",
+                )
+                os == null -> PreFlightGate("DEVICE_IDENTITY", "Operating System", GateStatus.BLOCK, "Choose a compatible Android version below.")
+                !dev.codename.equals(os.codename, ignoreCase = true) &&
+                    !meta?.canonicalCodename.equals(os.codename, ignoreCase = true) -> PreFlightGate(
+                    "DEVICE_IDENTITY",
+                    "Device Match",
+                    GateStatus.BLOCK,
+                    "Connected phone (${meta?.canonicalCodename ?: dev.codename}) does not match selected OS (${os.codename}).",
                 )
                 os.modelFilter != null && SamsungSafetyValidator.normalizeModelCode(dev.model) != os.modelFilter -> PreFlightGate(
                     "DEVICE_IDENTITY",
-                    "1. Device Identity Lock",
+                    "Exact Model Match",
                     GateStatus.BLOCK,
-                    "Exact model mismatch: device '${dev.model}' vs Stock '${os.modelFilter}' (e.g., G975F != G975N).",
+                    "Model ${dev.model} does not match stock package ${os.modelFilter}.",
                 )
-                else -> PreFlightGate("DEVICE_IDENTITY", "1. Device Identity Lock", GateStatus.PASS, "Verified ${dev.model} (${dev.codename}).")
+                else -> PreFlightGate("DEVICE_IDENTITY", "Device Match", GateStatus.PASS, "Verified $deviceLabel (${meta?.canonicalCodename ?: dev.codename}).")
             },
         )
 
-        // Gate 2: Stock Android 12 Firmware Baseline
+        // Gate 2: Device-Specific Firmware Baseline (ONLY enforced where hardware requires it, e.g. Exynos 9820 Android 12)
         gates.add(
             when {
-                dev == null || os == null -> PreFlightGate("ANDROID_12_BASELINE", "2. Android 12 Firmware Baseline", GateStatus.BLOCK, "Awaiting device & OS selection.")
-                !os.requiresAndroid12Baseline -> PreFlightGate("ANDROID_12_BASELINE", "2. Android 12 Firmware Baseline", GateStatus.PASS, "Not required for Stock firmware.")
+                dev == null || os == null -> PreFlightGate("FIRMWARE_BASELINE", "Firmware Baseline", GateStatus.BLOCK, "Waiting for device and OS selection.")
+                meta?.requiresExynos9820Android12Baseline != true || !os.requiresAndroid12Baseline -> PreFlightGate(
+                    "FIRMWARE_BASELINE",
+                    "Firmware Baseline",
+                    GateStatus.PASS,
+                    "No special base firmware upgrade required for $deviceLabel.",
+                )
                 else -> {
                     val res = SamsungSafetyValidator.validateAndroid12FirmwareBaseline(
                         dev.androidRelease,
                         dev.bootloaderVersion,
-                        dev.codename,
+                        meta.canonicalCodename,
                     )
                     if (res.meetsBaseline) {
-                        PreFlightGate("ANDROID_12_BASELINE", "2. Android 12 Firmware Baseline", GateStatus.PASS, "Android ${dev.androidRelease} / BL ${dev.bootloaderVersion} meets Exynos 9820 baseline.")
+                        PreFlightGate("FIRMWARE_BASELINE", "Firmware Baseline", GateStatus.PASS, "$deviceLabel meets the Android 12 firmware requirement.")
                     } else {
-                        PreFlightGate("ANDROID_12_BASELINE", "2. Android 12 Firmware Baseline", GateStatus.BLOCK, res.reasons.joinToString(" "))
+                        PreFlightGate("FIRMWARE_BASELINE", "Firmware Baseline", GateStatus.BLOCK, "Update $deviceLabel to official Android 12 first before installing a custom OS.")
                     }
                 }
             },
         )
 
-        // Gate 3: Bootloader & KG State (Machine + Mandatory Visual Download Mode Check)
+        // Gate 3: Bootloader Unlock State
         gates.add(
             when {
-                os == null -> PreFlightGate("BOOTLOADER_KG", "3. Bootloader Unlock & KG State", GateStatus.BLOCK, "Select an OS first.")
-                !os.requiresBootloaderUnlock -> PreFlightGate("BOOTLOADER_KG", "3. Bootloader Unlock & KG State", GateStatus.PASS, "Official Stock firmware works on locked or unlocked bootloaders.")
+                os == null -> PreFlightGate("BOOTLOADER_LOCK", "Bootloader Status", GateStatus.BLOCK, "Choose an OS first.")
+                !os.requiresBootloaderUnlock -> PreFlightGate("BOOTLOADER_LOCK", "Bootloader Status", GateStatus.PASS, "Official stock firmware works on locked bootloaders.")
                 dev?.flashLocked == true -> PreFlightGate(
-                    "BOOTLOADER_KG",
-                    "3. Bootloader Unlock & KG State",
+                    "BOOTLOADER_LOCK",
+                    "Bootloader Locked",
                     GateStatus.BLOCK,
-                    "Bootloader is LOCKED (ro.boot.flash.locked=1). Complete the Guided Bootloader Unlock Wizard first.",
+                    "$deviceLabel bootloader is still locked. Tap 'Unlock Bootloader' below to unlock it once before installing.",
                 )
-                !ctx.visual.confirmedKgChecking || !ctx.visual.confirmedOemLockOff -> PreFlightGate(
-                    "BOOTLOADER_KG",
-                    "3. Bootloader Unlock & KG State",
+                needsSamsungVisualCheck && (!ctx.visual.confirmedKgChecking || !ctx.visual.confirmedOemLockOff) -> PreFlightGate(
+                    "BOOTLOADER_LOCK",
+                    "Download Mode Check",
                     GateStatus.REQUIRES_VISUAL,
-                    "Unrooted ADB cannot read Samsung KG/OEM state — visually confirm 'KG STATUS: CHECKING' (not Prenormal) and 'OEM LOCK: OFF (U)' on Download Mode.",
+                    "Confirm on your phone's Download Mode screen that OEM LOCK is OFF (U) and KG STATUS is CHECKING.",
                 )
-                else -> PreFlightGate("BOOTLOADER_KG", "3. Bootloader Unlock & KG State", GateStatus.PASS, "Unlocked & visual KG/OEM Download Mode state confirmed.")
+                else -> PreFlightGate("BOOTLOADER_LOCK", "Bootloader Status", GateStatus.PASS, "Bootloader is unlocked and ready.")
             },
         )
 
-        // Gate 4: FRP, Accounts & Device Owner
+        // Gate 4: FRP / Accounts & Work MDM Guard
         gates.add(
             when {
-                dev == null -> PreFlightGate("FRP_ACCOUNTS", "4. FRP / Account Lockout Guard", GateStatus.BLOCK, "Awaiting ADB device inspection.")
-                dev.hasDeviceOwner -> PreFlightGate("FRP_ACCOUNTS", "4. FRP / Account Lockout Guard", GateStatus.BLOCK, "Enterprise Device Owner detected — remove MDM/Work Owner before unlocking or wiping.")
+                dev == null -> PreFlightGate("FRP_ACCOUNTS", "Account Protection", GateStatus.BLOCK, "Waiting for device connection.")
+                dev.hasDeviceOwner -> PreFlightGate("FRP_ACCOUNTS", "Work / MDM Lock", GateStatus.BLOCK, "A Work/Enterprise Device Owner is active on $deviceLabel. Remove it before wiping.")
                 dev.detectedAccountsCount > 0 && os?.requiresBootloaderUnlock == true -> PreFlightGate(
                     "FRP_ACCOUNTS",
-                    "4. FRP / Account Lockout Guard",
+                    "Signed-In Accounts",
                     GateStatus.BLOCK,
-                    "${dev.detectedAccountsCount} Google/Samsung account(s) still signed in. Remove all accounts & Screen Lock to prevent FRP lockout.",
+                    "Sign out of Google & Samsung accounts on $deviceLabel before unlocking or erasing (prevents Factory Reset lock).",
                 )
-                os?.requiresBootloaderUnlock == true && !ctx.visual.confirmedFrpLockOff -> PreFlightGate(
+                needsSamsungVisualCheck && !ctx.visual.confirmedFrpLockOff -> PreFlightGate(
                     "FRP_ACCOUNTS",
-                    "4. FRP / Account Lockout Guard",
+                    "Account Lock Check",
                     GateStatus.REQUIRES_VISUAL,
-                    "Visually confirm 'FRP LOCK: OFF' on the Download Mode screen (ADB cannot inspect /persistent directly).",
+                    "Confirm FRP LOCK is OFF on your phone's Download Mode screen.",
                 )
-                else -> PreFlightGate("FRP_ACCOUNTS", "4. FRP / Account Lockout Guard", GateStatus.PASS, "No accounts/Device Owner found & FRP visual check confirmed.")
+                else -> PreFlightGate("FRP_ACCOUNTS", "Account Protection", GateStatus.PASS, "No lock-inducing accounts detected.")
             },
         )
 
-        // Gate 5: Dual Battery Safety (>= 50% BOTH host and target — covers bota0/1/2 first reboot!)
+        // Gate 5: Battery Safety (Host >= 20%, Target >= 30% or 50% for Exynos 9820)
         val targetBatt = dev?.batteryPercent
+        val minTargetBatt = meta?.minTargetBatteryPercent ?: 30
         gates.add(
             when {
-                ctx.hostBatteryPercent < MIN_BATTERY_PERCENT -> PreFlightGate(
+                ctx.hostBatteryPercent < MIN_HOST_BATTERY_PERCENT -> PreFlightGate(
                     "POWER_SAFETY",
-                    "5. Dual Battery Safety (>=50%)",
+                    "Battery Safety",
                     GateStatus.BLOCK,
-                    "Host phone battery is ${ctx.hostBatteryPercent}% (<50%). Charge host before flashing.",
+                    "This phone's battery is ${ctx.hostBatteryPercent}%. Charge to at least $MIN_HOST_BATTERY_PERCENT% before flashing.",
                 )
-                targetBatt != null && targetBatt < MIN_BATTERY_PERCENT -> PreFlightGate(
+                targetBatt != null && targetBatt < minTargetBatt -> PreFlightGate(
                     "POWER_SAFETY",
-                    "5. Dual Battery Safety (>=50%)",
+                    "Battery Safety",
                     GateStatus.BLOCK,
-                    "Target S10+ battery is $targetBatt% (<50%). LineageOS/crDroid apply bota0/1/2 bootloader updates on first reboot — charge >=50%!",
+                    "$deviceLabel battery is $targetBatt%. Charge it to at least $minTargetBatt% before installing.",
                 )
                 targetBatt == null -> PreFlightGate(
                     "POWER_SAFETY",
-                    "5. Dual Battery Safety (>=50%)",
+                    "Battery Safety",
                     GateStatus.WARN,
-                    "Host battery ${ctx.hostBatteryPercent}% OK; verify target battery is >=50% before flashing.",
+                    "Host battery ${ctx.hostBatteryPercent}% OK. Ensure $deviceLabel has at least $minTargetBatt% charge.",
                 )
-                else -> PreFlightGate("POWER_SAFETY", "5. Dual Battery Safety (>=50%)", GateStatus.PASS, "Host ${ctx.hostBatteryPercent}% & Target $targetBatt% (safe for bota0/1/2 apply).")
+                else -> PreFlightGate("POWER_SAFETY", "Battery Safety", GateStatus.PASS, "Battery levels safe (host ${ctx.hostBatteryPercent}%, target $targetBatt%).")
             },
         )
 
-        // Gate 6: Host Storage Headroom (4 GB Custom OS / 16 GB Stock)
+        // Gate 6: Storage Headroom
         val neededGb = os?.requiredHostStorageGb ?: 4
         gates.add(
             if (ctx.hostFreeStorageGb >= neededGb) {
-                PreFlightGate("STORAGE_HEADROOM", "6. Host Storage Headroom", GateStatus.PASS, "${"%.1f".format(ctx.hostFreeStorageGb)} GB free (>= $neededGb GB required).")
+                PreFlightGate("STORAGE_HEADROOM", "Storage Space", GateStatus.PASS, "${"%.1f".format(ctx.hostFreeStorageGb)} GB free.")
             } else {
-                PreFlightGate("STORAGE_HEADROOM", "6. Host Storage Headroom", GateStatus.BLOCK, "Only ${"%.1f".format(ctx.hostFreeStorageGb)} GB free; need >= $neededGb GB.")
+                PreFlightGate("STORAGE_HEADROOM", "Storage Space", GateStatus.BLOCK, "Free up at least $neededGb GB of storage on this phone (${"%.1f".format(ctx.hostFreeStorageGb)} GB available).")
             },
         )
 
-        // Gate 7: Local SHA-256 Artifact Integrity
+        // Gate 7: Verified SHA-256 Downloads
         val needsRecovery = os?.recoveryArtifact != null
         val needsOta = os?.otaZipArtifact != null && os.tier != OsTier.STOCK_RECOVERY_ANCHOR
         gates.add(
             when {
-                os == null -> PreFlightGate("SHA256_INTEGRITY", "7. Downloaded SHA-256 Verification", GateStatus.BLOCK, "No OS selected.")
-                os.tier == OsTier.TIER_2_ADVANCED && !ctx.otaZipVerifiedSha256 -> PreFlightGate(
-                    "SHA256_INTEGRITY",
-                    "7. Downloaded SHA-256 Verification",
-                    GateStatus.BLOCK,
-                    "Download & SHA-256 verify the OS .zip first (Tier-2 recovery requires separate manual verification).",
-                )
+                os == null -> PreFlightGate("SHA256_INTEGRITY", "File Integrity", GateStatus.BLOCK, "No OS selected.")
                 (needsRecovery && !ctx.recoveryVerifiedSha256) || (needsOta && !ctx.otaZipVerifiedSha256) -> PreFlightGate(
                     "SHA256_INTEGRITY",
-                    "7. Downloaded SHA-256 Verification",
+                    "File Integrity",
                     GateStatus.BLOCK,
-                    "Download and SHA-256 verify recovery.img + OS .zip on host disk before touching USB.",
+                    "Files will be downloaded and SHA-256 verified automatically before flashing.",
                 )
-                else -> PreFlightGate("SHA256_INTEGRITY", "7. Downloaded SHA-256 Verification", GateStatus.PASS, "All required images downloaded & SHA-256 verified on host disk.")
+                else -> PreFlightGate("SHA256_INTEGRITY", "File Integrity", GateStatus.PASS, "All OS files downloaded & SHA-256 verified.")
             },
         )
 
-        // Gate 8: Anti-Rollback & Custom->Stock HOME_CSC Blocker
+        // Gate 8: Anti-Rollback Guard
         gates.add(
             when {
-                dev == null || os == null -> PreFlightGate("ANTI_ROLLBACK", "8. Anti-Rollback & CSC Guard", GateStatus.BLOCK, "Awaiting device & OS selection.")
-                os.tier == OsTier.STOCK_RECOVERY_ANCHOR -> {
+                dev == null || os == null -> PreFlightGate("ANTI_ROLLBACK", "Bootloader Safety", GateStatus.BLOCK, "Waiting for device and OS.")
+                os.tier == OsTier.STOCK_RECOVERY_ANCHOR && meta?.protocol == FlashProtocol.SAMSUNG_ODIN -> {
                     val pda = os.version.substringBefore('/')
                     val rb = runCatching { SamsungSafetyValidator.validateAntiRollback(dev.bootloaderVersion, pda) }.getOrNull()
                     if (rb != null && !rb.safe) {
-                        PreFlightGate("ANTI_ROLLBACK", "8. Anti-Rollback & CSC Guard", GateStatus.BLOCK, rb.reasons.joinToString("; "))
-                    } else if (dev.isCustomOs) {
-                        PreFlightGate("ANTI_ROLLBACK", "8. Anti-Rollback & CSC Guard", GateStatus.WARN, "Reverting from Custom OS: full CSC_* (wipe) is mandatory — HOME_CSC is blocked.")
+                        PreFlightGate("ANTI_ROLLBACK", "Bootloader Safety", GateStatus.BLOCK, rb.reasons.joinToString("; "))
                     } else {
-                        PreFlightGate("ANTI_ROLLBACK", "8. Anti-Rollback & CSC Guard", GateStatus.PASS, "Stock anti-rollback passed (${dev.bootloaderVersion} -> $pda).")
+                        PreFlightGate("ANTI_ROLLBACK", "Bootloader Safety", GateStatus.PASS, "Firmware revision check passed.")
                     }
                 }
-                else -> PreFlightGate("ANTI_ROLLBACK", "8. Anti-Rollback & CSC Guard", GateStatus.PASS, "Bootloader bit preserved (${dev.bootloaderVersion}); Loke writer restricted to RECOVERY.")
+                else -> PreFlightGate("ANTI_ROLLBACK", "Bootloader Safety", GateStatus.PASS, "Only recovery partition is written; critical bootloader partitions are protected.")
             },
         )
 
-        // Gate 9: Explicit Knox 0x1 & Full Wipe Consent
+        // Gate 9: Clean Erase Confirmation (triggered by single confirmation dialog!)
         gates.add(
             when {
-                os == null -> PreFlightGate("KNOX_CONSENT", "9. Knox 0x1 & Data Wipe Consent", GateStatus.BLOCK, "Select an OS first.")
-                !os.requiresBootloaderUnlock -> PreFlightGate("KNOX_CONSENT", "9. Knox 0x1 & Data Wipe Consent", GateStatus.PASS, "Official Stock does not trip Knox.")
+                os == null -> PreFlightGate("WIPE_CONSENT", "Erase Confirmation", GateStatus.BLOCK, "Choose an OS first.")
+                !os.requiresBootloaderUnlock -> PreFlightGate("WIPE_CONSENT", "Erase Confirmation", GateStatus.PASS, "Official stock package selected.")
                 !ctx.visual.confirmedKnoxAndWipeConsent -> PreFlightGate(
-                    "KNOX_CONSENT",
-                    "9. Knox 0x1 & Data Wipe Consent",
+                    "WIPE_CONSENT",
+                    "Erase Confirmation",
                     GateStatus.REQUIRES_VISUAL,
-                    "Confirm you understand unlocking/installing Custom OS wipes all 512 GB data and permanently fuses Knox 0x1 (Samsung Pay/Pass/Secure Folder).",
+                    if (meta?.hasKnoxFuse == true) {
+                        "Confirm erasing all data on $deviceLabel (and Knox fuse on Samsung)."
+                    } else {
+                        "Confirm erasing all data on $deviceLabel to install ${os.provider}."
+                    },
                 )
-                else -> PreFlightGate("KNOX_CONSENT", "9. Knox 0x1 & Data Wipe Consent", GateStatus.PASS, "User acknowledged data wipe & permanent Knox 0x1 fuse.")
+                else -> PreFlightGate("WIPE_CONSENT", "Erase Confirmation", GateStatus.PASS, "Erase confirmation accepted.")
             },
         )
 
         val blockers = gates
             .filter { it.status == GateStatus.BLOCK || it.status == GateStatus.REQUIRES_VISUAL }
-            .map { "${it.title}: ${it.detail}" }
+            .map { it.detail }
 
         val recoveryAllowed = blockers.isEmpty() && os?.recoveryArtifact != null && ctx.recoveryVerifiedSha256
         val sideloadAllowed = blockers.isEmpty() && os?.otaZipArtifact != null && ctx.otaZipVerifiedSha256
@@ -241,6 +264,7 @@ object PreFlightSafetyEngine {
             canFlashRecovery = recoveryAllowed,
             canStartSideload = sideloadAllowed,
             blockingReasons = blockers,
+            requiresDownloadModeVisualCheck = needsSamsungVisualCheck,
         )
     }
 }

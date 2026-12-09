@@ -1,7 +1,7 @@
 {
-  "name": "Samsung OTG Flasher",
+  "name": "OTG OS Flasher",
   "short_name": "OTG Flasher",
-  "description": "WebUSB Samsung Download Mode (Odin/Loke v3) diagnostic, mode switcher, and PIT safety inspector",
+  "description": "Universal WebUSB Android & Samsung OS Installer (Odin/Loke, Fastboot, ADB Sideload, Live LineageOS & /e/OS Catalog)",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f4f6f8",

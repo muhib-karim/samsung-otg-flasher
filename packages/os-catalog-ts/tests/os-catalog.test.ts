@@ -4,6 +4,7 @@ import {
   parseEosV2,
   parseSamsungFotaXml,
   evaluatePreFlightSafety,
+  resolveDeviceMeta,
 } from "../src/index.js";
 
 describe("Live internet OS catalog parsers & 9-gate safety engine", () => {
@@ -90,30 +91,51 @@ describe("Live internet OS catalog parsers & 9-gate safety engine", () => {
       detectedAccountsCount: 0,
       hasDeviceOwner: false,
       isCustomOs: false,
+      inspectedViaAdb: true,
       deviceBanner: "device::beyond2lte",
     };
 
-    const needsVisual = evaluatePreFlightSafety({
+    const needsConsent = evaluatePreFlightSafety({
       device: dev,
       selectedOs: os,
-      hostBatteryPercent: 75,
+      hostBatteryPercent: 30,
       hostFreeStorageGb: 25,
       recoveryVerifiedSha256: true,
       otaZipVerifiedSha256: true,
       visual: { confirmedKgChecking: false, confirmedOemLockOff: false, confirmedFrpLockOff: false, confirmedKnoxAndWipeConsent: false },
     });
-    expect(needsVisual.canFlashRecovery).toBe(false);
+    expect(needsConsent.canFlashRecovery).toBe(false);
+    expect(needsConsent.requiresDownloadModeVisualCheck).toBe(false);
 
+    // Passes at 30% host battery with ONLY single erase consent when ADB verified unlocked!
     const green = evaluatePreFlightSafety({
       device: dev,
       selectedOs: os,
-      hostBatteryPercent: 75,
+      hostBatteryPercent: 30,
       hostFreeStorageGb: 25,
       recoveryVerifiedSha256: true,
       otaZipVerifiedSha256: true,
-      visual: { confirmedKgChecking: true, confirmedOemLockOff: true, confirmedFrpLockOff: true, confirmedKnoxAndWipeConsent: true },
+      visual: { confirmedKgChecking: false, confirmedOemLockOff: false, confirmedFrpLockOff: false, confirmedKnoxAndWipeConsent: true },
     });
     expect(green.canFlashRecovery).toBe(true);
     expect(green.canStartSideload).toBe(true);
+
+    // Universal Fastboot Pixel 8 (`shiba`) resolves cleanly with vendor_boot.img and zero Samsung rules
+    const pixelMeta = resolveDeviceMeta("shiba", "Pixel 8", "Google");
+    expect(pixelMeta.protocol).toBe("FASTBOOT");
+    expect(pixelMeta.displayName).toBe("Google Pixel 8");
+    const pixelOs = parseLineageV2(
+      "shiba",
+      JSON.stringify([{
+        version: "23.2",
+        date: "2026-12-05",
+        files: [
+          { filename: "vendor_boot.img", size: 67108864, sha256: "aaa", url: "https://ex/vendor_boot.img" },
+          { filename: "lineage-23.2-shiba.zip", size: 1200000000, sha256: "bbb", url: "https://ex/lineage-23.2-shiba.zip" },
+        ],
+      }]),
+    )[0]!;
+    expect(pixelOs.recoveryArtifact?.targetPartition).toBe("vendor_boot");
+    expect(pixelOs.requiresAndroid12Baseline).toBe(false);
   });
 });

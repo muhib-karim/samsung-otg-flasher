@@ -1,8 +1,7 @@
 import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
 import {
-  GOOGLE_VID,
   SAMSUNG_DOWNLOAD_MODE_PIDS,
-  SAMSUNG_VID,
+  SUPPORTED_ANDROID_VIDS,
   classifySamsungUsbDevice,
   type SamsungUsbMode,
   type UsbDescriptorLike,
@@ -75,15 +74,23 @@ export function isWebUsbSupported(): boolean {
   return typeof navigator !== "undefined" && "usb" in navigator && typeof navigator.usb?.requestDevice === "function";
 }
 
+export function buildUniversalWebUsbFilters(): USBDeviceFilter[] {
+  return [
+    ...SUPPORTED_ANDROID_VIDS.map((vendorId) => ({ vendorId })),
+    { classCode: 0xff, subclassCode: 0x42, protocolCode: 0x01 }, // Universal Android ADB
+    { classCode: 0xff, subclassCode: 0x42, protocolCode: 0x03 }, // Universal Android Fastboot
+  ];
+}
+
 export async function connectSamsungWebUsbDevice(
   device?: USBDevice,
 ): Promise<ConnectedWebUsbSession> {
   if (!device) {
     if (!isWebUsbSupported()) {
-      throw new Error("WebUSB is not available in this browser. Use Chromium/Chrome on Android or Desktop, or launch Demo Mode.");
+      throw new Error("WebUSB is not available in this browser. Open in Chrome, Edge, or Brave on Android/Desktop, or try Demo Mode.");
     }
     device = await navigator.usb.requestDevice({
-      filters: [{ vendorId: SAMSUNG_VID }, { vendorId: GOOGLE_VID }],
+      filters: buildUniversalWebUsbFilters(),
     });
   }
 
@@ -129,7 +136,7 @@ export async function connectSamsungWebUsbDevice(
     device,
     mode,
     transport,
-    productName: device.productName || "Samsung / Android USB",
+    productName: device.productName || "Android USB Device",
     serialNumber: device.serialNumber || "Unknown",
     close: async () => {
       try {

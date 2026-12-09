@@ -4,6 +4,9 @@ import {
   validateAntiRollback,
 } from "@samsung-otg-flasher/loke-protocol";
 import type { InspectedDeviceProfile } from "@samsung-otg-flasher/mode-switcher";
+import { inferSamsungCodenameFromModel, resolveDeviceMeta } from "./device-registry.js";
+
+export * from "./device-registry.js";
 
 export type OsTier = "TIER_1_VERIFIED" | "TIER_2_ADVANCED" | "STOCK_RECOVERY_ANCHOR";
 export type ArtifactRole = "RECOVERY_IMAGE" | "OTA_ZIP" | "VBMETA_IMAGE" | "STOCK_INFO";
@@ -14,6 +17,7 @@ export interface OsArtifact {
   url: string;
   sizeBytes: number;
   sha256Hex: string | null;
+  targetPartition?: string;
 }
 
 export interface OsCatalogEntry {
@@ -46,18 +50,26 @@ export function parseLineageV2(codename: string, json: string): OsCatalogEntry[]
   if (!latest.version || !Array.isArray(latest.files)) return [];
 
   let recovery: OsArtifact | null = null;
+  let fallbackBoot: OsArtifact | null = null;
   let otaZip: OsArtifact | null = null;
   for (const f of latest.files) {
     if (!f.filename || !f.url) continue;
-    if (f.filename.toLowerCase() === "recovery.img") {
-      recovery = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null };
-    } else if (f.filename.toLowerCase().endsWith(".zip") && f.filename.toLowerCase().includes(codename.toLowerCase())) {
+    const lower = f.filename.toLowerCase();
+    if (lower === "recovery.img") {
+      recovery = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "recovery" };
+    } else if (lower === "vendor_boot.img" && !fallbackBoot) {
+      fallbackBoot = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "vendor_boot" };
+    } else if (lower === "boot.img" && !fallbackBoot) {
+      fallbackBoot = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "boot" };
+    } else if (lower.endsWith(".zip") && lower.includes(codename.toLowerCase())) {
       otaZip = { role: "OTA_ZIP", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null };
     }
   }
-  if (!recovery || !otaZip) return [];
+  const selectedRec = recovery ?? fallbackBoot;
+  if (!selectedRec || !otaZip) return [];
   const major = Number.parseInt(latest.version.split(".")[0] ?? "21", 10);
   const androidVersion = Number.isFinite(major) ? major - 7 : 14;
+  const meta = resolveDeviceMeta(codename);
   return [{
     id: `lineage-${codename}-${latest.version}-${latest.date ?? ""}`,
     provider: "LineageOS",
@@ -67,15 +79,14 @@ export function parseLineageV2(codename: string, json: string): OsCatalogEntry[]
     releaseDate: latest.date ?? "",
     codename,
     tier: "TIER_1_VERIFIED",
-    summary: `Clean, battery-focused AOSP Android ${androidVersion}. SHA-256 verified recovery + signed OTA zip.`,
-    recoveryArtifact: recovery,
+    summary: `Clean, battery-focused AOSP Android ${androidVersion}. Official SHA-256 verified recovery + signed OS package.`,
+    recoveryArtifact: selectedRec,
     otaZipArtifact: otaZip,
-    warnings: [
-      "Requires Stock Android 12 firmware baseline before install.",
-      "LineageOS OTA stages updated firmware (bota0/1/2) applied on first reboot — keep S10+ >=50% charged!",
-    ],
+    warnings: meta.requiresExynos9820Android12Baseline
+      ? ["Requires Stock Android 12 firmware baseline before install."]
+      : [],
     requiresBootloaderUnlock: true,
-    requiresAndroid12Baseline: true,
+    requiresAndroid12Baseline: meta.requiresExynos9820Android12Baseline,
     requiredHostStorageGb: 4,
   }];
 }
@@ -93,6 +104,7 @@ export function parseEosV2(codename: string, json: string): OsCatalogEntry[] {
   };
   if (!Array.isArray(root.builds)) return [];
 
+  const meta = resolveDeviceMeta(codename);
   const candidates: Array<{ androidVer: number; datetime: number; entry: OsCatalogEntry }> = [];
   for (const b of root.builds) {
     if (typeof b.android_version !== "number" || !Array.isArray(b.files)) continue;
@@ -101,7 +113,7 @@ export function parseEosV2(codename: string, json: string): OsCatalogEntry[] {
     for (const f of b.files) {
       if (!f.filename || !f.url) continue;
       if (f.ftype?.toLowerCase() === "recovery" || f.filename.toLowerCase().startsWith("recovery-")) {
-        recovery = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null };
+        recovery = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "recovery" };
       } else if (f.ftype?.toLowerCase() === "ota" || f.filename.toLowerCase().endsWith(".zip")) {
         otaZip = { role: "OTA_ZIP", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null };
       }
@@ -119,12 +131,14 @@ export function parseEosV2(codename: string, json: string): OsCatalogEntry[] {
         releaseDate: b.date ?? "",
         codename,
         tier: "TIER_1_VERIFIED",
-        summary: `Privacy-first de-Googled Android ${b.android_version} with MicroG built-in. SHA-256 verified recovery + OTA zip.`,
+        summary: `Privacy-first de-Googled Android ${b.android_version} with MicroG built-in. Official SHA-256 verified recovery + OS package.`,
         recoveryArtifact: recovery,
         otaZipArtifact: otaZip,
-        warnings: ["Requires Stock Android 12 firmware baseline before install."],
+        warnings: meta.requiresExynos9820Android12Baseline
+          ? ["Requires Stock Android 12 firmware baseline before install."]
+          : [],
         requiresBootloaderUnlock: true,
-        requiresAndroid12Baseline: true,
+        requiresAndroid12Baseline: meta.requiresExynos9820Android12Baseline,
         requiredHostStorageGb: 4,
       },
     });
@@ -157,7 +171,7 @@ export function parseSamsungFotaXml(model: string, csc: string, xml: string): Os
     version: versionTriplet,
     androidVersion,
     releaseDate: "Official Latest",
-    codename: normModel === "G975F" || normModel === "G975N" ? "beyond2lte" : normModel.toLowerCase(),
+    codename: inferSamsungCodenameFromModel(model) ?? normModel.toLowerCase(),
     modelFilter: normModel,
     tier: "STOCK_RECOVERY_ANCHOR",
     summary: `Guaranteed return-to-stock unbrick anchor (PDA ${pda} · Android ${androidVersion}).`,
@@ -169,10 +183,7 @@ export function parseSamsungFotaXml(model: string, csc: string, xml: string): Os
       sizeBytes: 5_800_000_000,
       sha256Hex: null,
     },
-    warnings: [
-      "When reverting from Custom OS, flash full CSC_* (NEVER HOME_CSC — causes omr/metadata bootloop).",
-      "Browser CORS blocks direct Samsung FUS download; use the native Android OTG APK or samloader-rs.",
-    ],
+    warnings: ["When reverting from Custom OS, flash full CSC_* (never HOME_CSC)."],
     requiresBootloaderUnlock: false,
     requiresAndroid12Baseline: false,
     requiredHostStorageGb: 16,
@@ -200,6 +211,7 @@ export interface PreFlightReport {
   canFlashRecovery: boolean;
   canStartSideload: boolean;
   blockingReasons: string[];
+  requiresDownloadModeVisualCheck: boolean;
 }
 
 export function evaluatePreFlightSafety(ctx: {
@@ -213,73 +225,90 @@ export function evaluatePreFlightSafety(ctx: {
 }): PreFlightReport {
   const gates: PreFlightGate[] = [];
   const { device: dev, selectedOs: os, visual } = ctx;
+  const meta = dev ? resolveDeviceMeta(dev.codename, dev.model, dev.manufacturer, dev.brand, dev.marketName) : null;
+  const deviceLabel = meta?.displayName ?? "target phone";
 
-  // 1. Identity
-  if (!dev || !os) {
-    gates.push({ id: "DEVICE_IDENTITY", title: "1. Device Identity Lock", status: "BLOCK", detail: "Connect target phone and pick an OS." });
-  } else if (dev.codename.toLowerCase() !== os.codename.toLowerCase()) {
-    gates.push({ id: "DEVICE_IDENTITY", title: "1. Device Identity Lock", status: "BLOCK", detail: `Codename mismatch: '${dev.codename}' vs '${os.codename}'.` });
+  const needsSamsungVisualCheck =
+    meta?.protocol === "SAMSUNG_ODIN" &&
+    os?.requiresBootloaderUnlock === true &&
+    !(dev?.inspectedViaAdb === true && dev.flashLocked === false);
+
+  // 1. Identity & Carrier Lock
+  if (!dev) {
+    gates.push({ id: "DEVICE_IDENTITY", title: "Device Connection", status: "BLOCK", detail: "Connect your target phone over USB first." });
+  } else if (meta?.isLockedCarrierVariant && os?.requiresBootloaderUnlock) {
+    gates.push({
+      id: "DEVICE_IDENTITY",
+      title: "Carrier Bootloader Lock",
+      status: "BLOCK",
+      detail: `${deviceLabel} (${dev.model}) is a North American carrier-locked Samsung variant whose bootloader cannot be unlocked.`,
+    });
+  } else if (!os) {
+    gates.push({ id: "DEVICE_IDENTITY", title: "Operating System", status: "BLOCK", detail: "Choose a compatible Android version below." });
+  } else if (dev.codename.toLowerCase() !== os.codename.toLowerCase() && meta?.canonicalCodename.toLowerCase() !== os.codename.toLowerCase()) {
+    gates.push({ id: "DEVICE_IDENTITY", title: "Device Match", status: "BLOCK", detail: `Connected phone (${meta?.canonicalCodename ?? dev.codename}) does not match selected OS (${os.codename}).` });
   } else if (os.modelFilter && normalizeModelCode(dev.model) !== os.modelFilter) {
-    gates.push({ id: "DEVICE_IDENTITY", title: "1. Device Identity Lock", status: "BLOCK", detail: `Model mismatch: '${dev.model}' vs '${os.modelFilter}'.` });
+    gates.push({ id: "DEVICE_IDENTITY", title: "Exact Model Match", status: "BLOCK", detail: `Model ${dev.model} does not match ${os.modelFilter}.` });
   } else {
-    gates.push({ id: "DEVICE_IDENTITY", title: "1. Device Identity Lock", status: "PASS", detail: `Verified ${dev.model} (${dev.codename}).` });
+    gates.push({ id: "DEVICE_IDENTITY", title: "Device Match", status: "PASS", detail: `Verified ${deviceLabel} (${meta?.canonicalCodename ?? dev.codename}).` });
   }
 
-  // 2. Android 12 baseline
+  // 2. Device-Specific Firmware Baseline
   if (!dev || !os) {
-    gates.push({ id: "ANDROID_12_BASELINE", title: "2. Android 12 Firmware Baseline", status: "BLOCK", detail: "Awaiting device & OS." });
-  } else if (!os.requiresAndroid12Baseline) {
-    gates.push({ id: "ANDROID_12_BASELINE", title: "2. Android 12 Firmware Baseline", status: "PASS", detail: "Not required for Stock." });
+    gates.push({ id: "FIRMWARE_BASELINE", title: "Firmware Baseline", status: "BLOCK", detail: "Waiting for device and OS." });
+  } else if (!meta?.requiresExynos9820Android12Baseline || !os.requiresAndroid12Baseline) {
+    gates.push({ id: "FIRMWARE_BASELINE", title: "Firmware Baseline", status: "PASS", detail: `No special base firmware upgrade required for ${deviceLabel}.` });
   } else {
-    const base = validateAndroid12FirmwareBaseline(dev.androidRelease, dev.bootloaderVersion, dev.codename);
+    const base = validateAndroid12FirmwareBaseline(dev.androidRelease, dev.bootloaderVersion, meta.canonicalCodename);
     gates.push({
-      id: "ANDROID_12_BASELINE",
-      title: "2. Android 12 Firmware Baseline",
+      id: "FIRMWARE_BASELINE",
+      title: "Firmware Baseline",
       status: base.meetsBaseline ? "PASS" : "BLOCK",
-      detail: base.meetsBaseline ? `Android ${dev.androidRelease} / BL ${dev.bootloaderVersion} OK.` : base.reasons.join(" "),
+      detail: base.meetsBaseline ? `${deviceLabel} meets the Android 12 firmware requirement.` : `Update ${deviceLabel} to official Android 12 first.`,
     });
   }
 
-  // 3. Bootloader & KG
+  // 3. Bootloader Unlock State
   if (!os) {
-    gates.push({ id: "BOOTLOADER_KG", title: "3. Bootloader Unlock & KG State", status: "BLOCK", detail: "Select OS first." });
+    gates.push({ id: "BOOTLOADER_LOCK", title: "Bootloader Status", status: "BLOCK", detail: "Choose an OS first." });
   } else if (!os.requiresBootloaderUnlock) {
-    gates.push({ id: "BOOTLOADER_KG", title: "3. Bootloader Unlock & KG State", status: "PASS", detail: "Stock works on locked bootloaders." });
+    gates.push({ id: "BOOTLOADER_LOCK", title: "Bootloader Status", status: "PASS", detail: "Stock works on locked bootloaders." });
   } else if (dev?.flashLocked === true) {
-    gates.push({ id: "BOOTLOADER_KG", title: "3. Bootloader Unlock & KG State", status: "BLOCK", detail: "Bootloader is LOCKED. Complete Bootloader Unlock Wizard first." });
-  } else if (!visual.confirmedKgChecking || !visual.confirmedOemLockOff) {
-    gates.push({ id: "BOOTLOADER_KG", title: "3. Bootloader Unlock & KG State", status: "REQUIRES_VISUAL", detail: "Visually confirm KG STATUS: CHECKING and OEM LOCK: OFF (U) on Download Mode." });
+    gates.push({ id: "BOOTLOADER_LOCK", title: "Bootloader Locked", status: "BLOCK", detail: `${deviceLabel} bootloader is still locked. Unlock it once before installing.` });
+  } else if (needsSamsungVisualCheck && (!visual.confirmedKgChecking || !visual.confirmedOemLockOff)) {
+    gates.push({ id: "BOOTLOADER_LOCK", title: "Download Mode Check", status: "REQUIRES_VISUAL", detail: "Confirm OEM LOCK is OFF (U) and KG STATUS is CHECKING on Download Mode." });
   } else {
-    gates.push({ id: "BOOTLOADER_KG", title: "3. Bootloader Unlock & KG State", status: "PASS", detail: "Bootloader unlocked & visual KG/OEM confirmed." });
+    gates.push({ id: "BOOTLOADER_LOCK", title: "Bootloader Status", status: "PASS", detail: "Bootloader is unlocked and ready." });
   }
 
   // 4. FRP / Accounts
   if (!dev) {
-    gates.push({ id: "FRP_ACCOUNTS", title: "4. FRP / Account Lockout Guard", status: "BLOCK", detail: "Awaiting inspection." });
+    gates.push({ id: "FRP_ACCOUNTS", title: "Account Protection", status: "BLOCK", detail: "Waiting for device connection." });
   } else if (dev.hasDeviceOwner) {
-    gates.push({ id: "FRP_ACCOUNTS", title: "4. FRP / Account Lockout Guard", status: "BLOCK", detail: "Device Owner MDM active — remove before wiping." });
+    gates.push({ id: "FRP_ACCOUNTS", title: "Work / MDM Lock", status: "BLOCK", detail: `Remove Work/Enterprise Device Owner on ${deviceLabel} first.` });
   } else if (dev.detectedAccountsCount > 0 && os?.requiresBootloaderUnlock) {
-    gates.push({ id: "FRP_ACCOUNTS", title: "4. FRP / Account Lockout Guard", status: "BLOCK", detail: `${dev.detectedAccountsCount} account(s) signed in — remove accounts & screen lock first.` });
-  } else if (os?.requiresBootloaderUnlock && !visual.confirmedFrpLockOff) {
-    gates.push({ id: "FRP_ACCOUNTS", title: "4. FRP / Account Lockout Guard", status: "REQUIRES_VISUAL", detail: "Visually confirm FRP LOCK: OFF on Download Mode." });
+    gates.push({ id: "FRP_ACCOUNTS", title: "Signed-In Accounts", status: "BLOCK", detail: `Sign out of Google & Samsung accounts on ${deviceLabel} first.` });
+  } else if (needsSamsungVisualCheck && !visual.confirmedFrpLockOff) {
+    gates.push({ id: "FRP_ACCOUNTS", title: "Account Lock Check", status: "REQUIRES_VISUAL", detail: "Confirm FRP LOCK is OFF on Download Mode." });
   } else {
-    gates.push({ id: "FRP_ACCOUNTS", title: "4. FRP / Account Lockout Guard", status: "PASS", detail: "Accounts clean & FRP confirmed." });
+    gates.push({ id: "FRP_ACCOUNTS", title: "Account Protection", status: "PASS", detail: "No lock-inducing accounts detected." });
   }
 
-  // 5. Dual Battery
-  if (ctx.hostBatteryPercent < 50) {
-    gates.push({ id: "POWER_SAFETY", title: "5. Dual Battery Safety (>=50%)", status: "BLOCK", detail: `Host battery ${ctx.hostBatteryPercent}% (<50%).` });
-  } else if (dev?.batteryPercent !== null && dev?.batteryPercent !== undefined && dev.batteryPercent < 50) {
-    gates.push({ id: "POWER_SAFETY", title: "5. Dual Battery Safety (>=50%)", status: "BLOCK", detail: `Target battery ${dev.batteryPercent}% (<50% — unsafe for bota0/1/2 apply).` });
+  // 5. Battery Safety (Host >= 20%, Target >= 30% or 50% for Exynos 9820)
+  const minTarget = meta?.minTargetBatteryPercent ?? 30;
+  if (ctx.hostBatteryPercent < 20) {
+    gates.push({ id: "POWER_SAFETY", title: "Battery Safety", status: "BLOCK", detail: `Host battery is ${ctx.hostBatteryPercent}% (charge to >=20%).` });
+  } else if (dev?.batteryPercent !== null && dev?.batteryPercent !== undefined && dev.batteryPercent < minTarget) {
+    gates.push({ id: "POWER_SAFETY", title: "Battery Safety", status: "BLOCK", detail: `${deviceLabel} battery is ${dev.batteryPercent}% (charge to >=${minTarget}%).` });
   } else {
-    gates.push({ id: "POWER_SAFETY", title: "5. Dual Battery Safety (>=50%)", status: "PASS", detail: `Host ${ctx.hostBatteryPercent}% / Target ${dev?.batteryPercent ?? "?"}% OK.` });
+    gates.push({ id: "POWER_SAFETY", title: "Battery Safety", status: "PASS", detail: `Battery levels safe (host ${ctx.hostBatteryPercent}%, target ${dev?.batteryPercent ?? "?"}%).` });
   }
 
   // 6. Storage
   const needGb = os?.requiredHostStorageGb ?? 4;
   gates.push({
     id: "STORAGE_HEADROOM",
-    title: "6. Host Storage Headroom",
+    title: "Storage Space",
     status: ctx.hostFreeStorageGb >= needGb ? "PASS" : "BLOCK",
     detail: `${ctx.hostFreeStorageGb.toFixed(1)} GB free (>= ${needGb} GB required).`,
   });
@@ -289,16 +318,16 @@ export function evaluatePreFlightSafety(ctx: {
   const otaOk = !os?.otaZipArtifact || os.tier === "STOCK_RECOVERY_ANCHOR" || ctx.otaZipVerifiedSha256;
   gates.push({
     id: "SHA256_INTEGRITY",
-    title: "7. Downloaded SHA-256 Verification",
+    title: "File Integrity",
     status: os && recOk && otaOk ? "PASS" : "BLOCK",
-    detail: os && recOk && otaOk ? "Artifacts downloaded & SHA-256 verified." : "Download & SHA-256 verify recovery + OS zip first.",
+    detail: os && recOk && otaOk ? "All OS files downloaded & SHA-256 verified." : "Download & SHA-256 verify recovery + OS zip first.",
   });
 
   // 8. Anti-Rollback
-  if (dev && os && os.tier === "STOCK_RECOVERY_ANCHOR") {
+  if (dev && os && os.tier === "STOCK_RECOVERY_ANCHOR" && meta?.protocol === "SAMSUNG_ODIN") {
     const pda = os.version.split("/")[0] ?? os.version;
     let safe = true;
-    let detail = `Stock anti-rollback passed (${dev.bootloaderVersion} -> ${pda}).`;
+    let detail = `Firmware revision check passed (${dev.bootloaderVersion} -> ${pda}).`;
     try {
       const rb = validateAntiRollback(dev.bootloaderVersion, pda);
       safe = rb.safe;
@@ -306,30 +335,38 @@ export function evaluatePreFlightSafety(ctx: {
     } catch {
       // Ignore unparseable custom build string
     }
-    gates.push({ id: "ANTI_ROLLBACK", title: "8. Anti-Rollback & CSC Guard", status: safe ? (dev.isCustomOs ? "WARN" : "PASS") : "BLOCK", detail });
+    gates.push({ id: "ANTI_ROLLBACK", title: "Bootloader Safety", status: safe ? (dev.isCustomOs ? "WARN" : "PASS") : "BLOCK", detail });
   } else {
-    gates.push({ id: "ANTI_ROLLBACK", title: "8. Anti-Rollback & CSC Guard", status: dev && os ? "PASS" : "BLOCK", detail: "Loke writer restricted to RECOVERY; bootloader bit preserved." });
+    gates.push({ id: "ANTI_ROLLBACK", title: "Bootloader Safety", status: dev && os ? "PASS" : "BLOCK", detail: "Only recovery partition is written; critical partitions protected." });
   }
 
-  // 9. Knox Consent
+  // 9. Clean Erase Confirmation
   if (!os) {
-    gates.push({ id: "KNOX_CONSENT", title: "9. Knox 0x1 & Data Wipe Consent", status: "BLOCK", detail: "Select OS first." });
+    gates.push({ id: "WIPE_CONSENT", title: "Erase Confirmation", status: "BLOCK", detail: "Choose an OS first." });
   } else if (!os.requiresBootloaderUnlock) {
-    gates.push({ id: "KNOX_CONSENT", title: "9. Knox 0x1 & Data Wipe Consent", status: "PASS", detail: "Stock does not trip Knox." });
+    gates.push({ id: "WIPE_CONSENT", title: "Erase Confirmation", status: "PASS", detail: "Official stock package selected." });
   } else if (!visual.confirmedKnoxAndWipeConsent) {
-    gates.push({ id: "KNOX_CONSENT", title: "9. Knox 0x1 & Data Wipe Consent", status: "REQUIRES_VISUAL", detail: "Confirm understanding of 512 GB data wipe + irreversible Knox 0x1 fuse." });
+    gates.push({
+      id: "WIPE_CONSENT",
+      title: "Erase Confirmation",
+      status: "REQUIRES_VISUAL",
+      detail: meta?.hasKnoxFuse
+        ? `Confirm erasing all data on ${deviceLabel} (and Knox fuse on Samsung).`
+        : `Confirm erasing all data on ${deviceLabel} to install ${os.provider}.`,
+    });
   } else {
-    gates.push({ id: "KNOX_CONSENT", title: "9. Knox 0x1 & Data Wipe Consent", status: "PASS", detail: "User confirmed wipe & Knox 0x1." });
+    gates.push({ id: "WIPE_CONSENT", title: "Erase Confirmation", status: "PASS", detail: "Erase confirmation accepted." });
   }
 
   const blockingReasons = gates
     .filter((g) => g.status === "BLOCK" || g.status === "REQUIRES_VISUAL")
-    .map((g) => `${g.title}: ${g.detail}`);
+    .map((g) => g.detail);
 
   return {
     gates,
     canFlashRecovery: blockingReasons.length === 0 && Boolean(os?.recoveryArtifact) && ctx.recoveryVerifiedSha256,
     canStartSideload: blockingReasons.length === 0 && Boolean(os?.otaZipArtifact) && ctx.otaZipVerifiedSha256,
     blockingReasons,
+    requiresDownloadModeVisualCheck: needsSamsungVisualCheck,
   };
 }

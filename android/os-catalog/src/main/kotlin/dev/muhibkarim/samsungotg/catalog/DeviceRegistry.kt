@@ -1,0 +1,229 @@
+package dev.muhibkarim.samsungotg.catalog
+
+import dev.muhibkarim.samsungotg.loke.SamsungSafetyValidator
+
+enum class FlashProtocol {
+    SAMSUNG_ODIN,
+    FASTBOOT,
+}
+
+enum class SamsungButtonStyle {
+    /** Dedicated Bixby key (Galaxy S8, S9, S10, Note 8, Note 9): Vol Down + Bixby while plugging USB. */
+    BIXBY_VOL_DOWN,
+    /** No Bixby key (Galaxy S20–S24, Note 10/20, A/M series, Tab S): Vol Up + Vol Down while plugging USB. */
+    VOL_UP_VOL_DOWN,
+}
+
+data class DeviceProfileMeta(
+    val vendor: String,
+    val displayName: String,
+    val canonicalCodename: String,
+    val protocol: FlashProtocol,
+    val samsungButtonStyle: SamsungButtonStyle? = null,
+    val requiresExynos9820Android12Baseline: Boolean = false,
+    val hasKnoxFuse: Boolean = false,
+    val minTargetBatteryPercent: Int = 30,
+    val isLockedCarrierVariant: Boolean = false,
+) {
+    fun unlockButtonCombo(): String = when {
+        protocol == FlashProtocol.FASTBOOT -> "Press Volume Up + Power on the phone when prompted"
+        samsungButtonStyle == SamsungButtonStyle.BIXBY_VOL_DOWN -> "Hold Volume Down + Bixby while plugging in USB, then long-press Volume Up"
+        else -> "Hold Volume Up + Volume Down while plugging in USB, then long-press Volume Up"
+    }
+
+    fun recoveryButtonCombo(): String = when {
+        protocol == FlashProtocol.FASTBOOT -> "Device reboots into Recovery automatically (or select 'Recovery mode' with Volume + Power)"
+        samsungButtonStyle == SamsungButtonStyle.BIXBY_VOL_DOWN -> "Hold Volume Down + Power until screen turns black, then immediately hold Volume Up + Bixby + Power"
+        else -> "Hold Volume Down + Power until screen turns black, then immediately hold Volume Up + Power"
+    }
+}
+
+/**
+ * Universal multi-vendor device registry covering Samsung Galaxy families (S8–S24, Note, A, Tab)
+ * and standard Fastboot Android brands (Google Pixel, Fairphone, Nothing, OnePlus, Motorola, Xiaomi, Sony, ASUS).
+ * Unknown devices pass through dynamically using their live `ro.product.device` / `getvar product` codename.
+ */
+object DeviceRegistry {
+    private data class SamsungModelEntry(
+        val codename: String,
+        val displayName: String,
+        val buttonStyle: SamsungButtonStyle,
+        val exynos9820Baseline: Boolean = false,
+    )
+
+    private val SAMSUNG_MODELS: Map<String, SamsungModelEntry> = mapOf(
+        // Galaxy S8 / Note 8
+        "G950F" to SamsungModelEntry("dreamlte", "Galaxy S8", SamsungButtonStyle.BIXBY_VOL_DOWN),
+        "G955F" to SamsungModelEntry("dream2lte", "Galaxy S8+", SamsungButtonStyle.BIXBY_VOL_DOWN),
+        "N950F" to SamsungModelEntry("greatlte", "Galaxy Note 8", SamsungButtonStyle.BIXBY_VOL_DOWN),
+        // Galaxy S9 / Note 9
+        "G960F" to SamsungModelEntry("starlte", "Galaxy S9", SamsungButtonStyle.BIXBY_VOL_DOWN),
+        "G965F" to SamsungModelEntry("star2lte", "Galaxy S9+", SamsungButtonStyle.BIXBY_VOL_DOWN),
+        "N960F" to SamsungModelEntry("crownlte", "Galaxy Note 9", SamsungButtonStyle.BIXBY_VOL_DOWN),
+        // Galaxy S10 family (Exynos 9820)
+        "G970F" to SamsungModelEntry("beyond0lte", "Galaxy S10e", SamsungButtonStyle.BIXBY_VOL_DOWN, exynos9820Baseline = true),
+        "G970N" to SamsungModelEntry("beyond0lte", "Galaxy S10e", SamsungButtonStyle.BIXBY_VOL_DOWN, exynos9820Baseline = true),
+        "G973F" to SamsungModelEntry("beyond1lte", "Galaxy S10", SamsungButtonStyle.BIXBY_VOL_DOWN, exynos9820Baseline = true),
+        "G973N" to SamsungModelEntry("beyond1lte", "Galaxy S10", SamsungButtonStyle.BIXBY_VOL_DOWN, exynos9820Baseline = true),
+        "G975F" to SamsungModelEntry("beyond2lte", "Galaxy S10+", SamsungButtonStyle.BIXBY_VOL_DOWN, exynos9820Baseline = true),
+        "G975N" to SamsungModelEntry("beyond2lte", "Galaxy S10+", SamsungButtonStyle.BIXBY_VOL_DOWN, exynos9820Baseline = true),
+        "G977B" to SamsungModelEntry("beyondx", "Galaxy S10 5G", SamsungButtonStyle.BIXBY_VOL_DOWN, exynos9820Baseline = true),
+        "G977N" to SamsungModelEntry("beyondx", "Galaxy S10 5G", SamsungButtonStyle.BIXBY_VOL_DOWN, exynos9820Baseline = true),
+        // Galaxy Note 10 family (Exynos 9820/9825, no Bixby key)
+        "N970F" to SamsungModelEntry("d1", "Galaxy Note 10", SamsungButtonStyle.VOL_UP_VOL_DOWN, exynos9820Baseline = true),
+        "N975F" to SamsungModelEntry("d2s", "Galaxy Note 10+", SamsungButtonStyle.VOL_UP_VOL_DOWN, exynos9820Baseline = true),
+        "N976B" to SamsungModelEntry("d2x", "Galaxy Note 10+ 5G", SamsungButtonStyle.VOL_UP_VOL_DOWN, exynos9820Baseline = true),
+        // Galaxy S20 / S20 FE / Note 20
+        "G980F" to SamsungModelEntry("x1s", "Galaxy S20", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "G981B" to SamsungModelEntry("x1s", "Galaxy S20 5G", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "G985F" to SamsungModelEntry("y2s", "Galaxy S20+", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "G986B" to SamsungModelEntry("y2s", "Galaxy S20+ 5G", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "G988B" to SamsungModelEntry("z3s", "Galaxy S20 Ultra", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "G780G" to SamsungModelEntry("r8q", "Galaxy S20 FE", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "G781B" to SamsungModelEntry("r8q", "Galaxy S20 FE 5G", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "N980F" to SamsungModelEntry("c1s", "Galaxy Note 20", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "N985F" to SamsungModelEntry("c2s", "Galaxy Note 20 Ultra", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        // Galaxy S21 / S22 / S23
+        "G991B" to SamsungModelEntry("o1s", "Galaxy S21", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "G996B" to SamsungModelEntry("t2s", "Galaxy S21+", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "G998B" to SamsungModelEntry("p3s", "Galaxy S21 Ultra", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "G990B" to SamsungModelEntry("r9q", "Galaxy S21 FE", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "S901B" to SamsungModelEntry("r0s", "Galaxy S22", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "S908B" to SamsungModelEntry("b0s", "Galaxy S22 Ultra", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "S911B" to SamsungModelEntry("dm1q", "Galaxy S23", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "S918B" to SamsungModelEntry("dm3q", "Galaxy S23 Ultra", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        // Popular Galaxy A / Tab series with official LineageOS / /e/OS
+        "A525F" to SamsungModelEntry("a52q", "Galaxy A52", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "A528B" to SamsungModelEntry("a52sxq", "Galaxy A52s 5G", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "A725F" to SamsungModelEntry("a72q", "Galaxy A72", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "A715F" to SamsungModelEntry("a71", "Galaxy A71", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "A536B" to SamsungModelEntry("a53x", "Galaxy A53 5G", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "A546B" to SamsungModelEntry("a54x", "Galaxy A54 5G", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "T720" to SamsungModelEntry("gts4lvwifi", "Galaxy Tab S5e Wi-Fi", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "T725" to SamsungModelEntry("gts4lv", "Galaxy Tab S5e LTE", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "P610" to SamsungModelEntry("gta4xlwifi", "Galaxy Tab S6 Lite Wi-Fi", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "P615" to SamsungModelEntry("gta4xl", "Galaxy Tab S6 Lite LTE", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+    )
+
+    private val EXYNOS_9820_CODENAMES = setOf(
+        "beyond0lte", "beyond1lte", "beyond2lte", "beyondx", "d1", "d2s", "d2x",
+    )
+
+    private val BIXBY_KEY_CODENAMES = setOf(
+        "dreamlte", "dream2lte", "greatlte", "starlte", "star2lte", "crownlte",
+        "beyond0lte", "beyond1lte", "beyond2lte", "beyondx",
+    )
+
+    private val FRIENDLY_FASTBOOT_CODENAMES: Map<String, Pair<String, String>> = mapOf(
+        "tokay" to ("Google" to "Pixel 9"),
+        "caiman" to ("Google" to "Pixel 9 Pro"),
+        "komodo" to ("Google" to "Pixel 9 Pro XL"),
+        "shiba" to ("Google" to "Pixel 8"),
+        "husky" to ("Google" to "Pixel 8 Pro"),
+        "akita" to ("Google" to "Pixel 8a"),
+        "panther" to ("Google" to "Pixel 7"),
+        "cheetah" to ("Google" to "Pixel 7 Pro"),
+        "lynx" to ("Google" to "Pixel 7a"),
+        "oriole" to ("Google" to "Pixel 6"),
+        "raven" to ("Google" to "Pixel 6 Pro"),
+        "bluejay" to ("Google" to "Pixel 6a"),
+        "barbet" to ("Google" to "Pixel 5a"),
+        "redfin" to ("Google" to "Pixel 5"),
+        "sunfish" to ("Google" to "Pixel 4a"),
+        "fp5" to ("Fairphone" to "Fairphone 5"),
+        "fp4" to ("Fairphone" to "Fairphone 4"),
+        "fp3" to ("Fairphone" to "Fairphone 3"),
+        "pong" to ("Nothing" to "Nothing Phone (2)"),
+        "spacewar" to ("Nothing" to "Nothing Phone (1)"),
+        "lemonadep" to ("OnePlus" to "OnePlus 9 Pro"),
+        "lemonade" to ("OnePlus" to "OnePlus 9"),
+        "kebab" to ("OnePlus" to "OnePlus 8T"),
+        "instantnoodlep" to ("OnePlus" to "OnePlus 8 Pro"),
+        "guacamole" to ("OnePlus" to "OnePlus 7 Pro"),
+    )
+
+    fun inferSamsungCodenameFromModel(model: String): String? {
+        val norm = SamsungSafetyValidator.normalizeModelCode(model)
+        return SAMSUNG_MODELS[norm]?.codename
+    }
+
+    fun isNorthAmericanLockedSamsung(model: String, codename: String): Boolean {
+        val norm = SamsungSafetyValidator.normalizeModelCode(model)
+        val c = codename.trim().lowercase()
+        if (c.endsWith("q") && (c.startsWith("beyond") || c.startsWith("d1") || c.startsWith("d2"))) {
+            return true
+        }
+        return Regex("^[GNS]\\d{3}(U|U1|W)$").matches(norm)
+    }
+
+    fun resolve(
+        codename: String,
+        model: String = "",
+        manufacturer: String = "",
+        brand: String = "",
+        marketName: String = "",
+    ): DeviceProfileMeta {
+        val rawCode = codename.trim().lowercase()
+        val normModel = SamsungSafetyValidator.normalizeModelCode(model)
+        val mfg = manufacturer.trim().ifBlank { brand.trim() }
+
+        val isSamsung = mfg.equals("samsung", ignoreCase = true) ||
+            model.trim().uppercase().startsWith("SM-") ||
+            SAMSUNG_MODELS.containsKey(normModel) ||
+            rawCode in EXYNOS_9820_CODENAMES ||
+            rawCode in BIXBY_KEY_CODENAMES
+
+        if (isSamsung) {
+            val tableEntry = SAMSUNG_MODELS[normModel]
+            val canonical = when {
+                tableEntry != null -> tableEntry.codename
+                rawCode == "beyond2" -> "beyond2lte"
+                rawCode == "beyond1" -> "beyond1lte"
+                rawCode == "beyond0" -> "beyond0lte"
+                else -> rawCode.ifBlank { normModel.lowercase().ifBlank { "unknown" } }
+            }
+            val exynosBaseline = tableEntry?.exynos9820Baseline == true || canonical in EXYNOS_9820_CODENAMES
+            val btnStyle = tableEntry?.buttonStyle
+                ?: if (canonical in BIXBY_KEY_CODENAMES) SamsungButtonStyle.BIXBY_VOL_DOWN else SamsungButtonStyle.VOL_UP_VOL_DOWN
+            val friendly = tableEntry?.displayName
+                ?: marketName.takeIf { it.isNotBlank() }
+                ?: model.takeIf { it.isNotBlank() && it != "UNKNOWN" }
+                ?: "Samsung Device"
+            val display = if (friendly.startsWith("Samsung", ignoreCase = true)) friendly else "Samsung $friendly"
+
+            return DeviceProfileMeta(
+                vendor = "Samsung",
+                displayName = display,
+                canonicalCodename = canonical,
+                protocol = FlashProtocol.SAMSUNG_ODIN,
+                samsungButtonStyle = btnStyle,
+                requiresExynos9820Android12Baseline = exynosBaseline,
+                hasKnoxFuse = true,
+                minTargetBatteryPercent = if (exynosBaseline) 50 else 30,
+                isLockedCarrierVariant = isNorthAmericanLockedSamsung(model, rawCode),
+            )
+        }
+
+        // Standard Fastboot Android device (Google Pixel, Fairphone, Nothing, OnePlus, Motorola, Xiaomi, Sony, ASUS, etc.)
+        val knownFb = FRIENDLY_FASTBOOT_CODENAMES[rawCode]
+        val vendor = knownFb?.first
+            ?: mfg.replaceFirstChar { it.uppercase() }.ifBlank { "Android" }
+        val deviceName = knownFb?.second
+            ?: marketName.takeIf { it.isNotBlank() }
+            ?: model.takeIf { it.isNotBlank() && it != "UNKNOWN" }
+            ?: rawCode.ifBlank { "Android Device" }
+        val display = if (deviceName.startsWith(vendor, ignoreCase = true)) deviceName else "$vendor $deviceName"
+
+        return DeviceProfileMeta(
+            vendor = vendor,
+            displayName = display,
+            canonicalCodename = rawCode.ifBlank { "unknown" },
+            protocol = FlashProtocol.FASTBOOT,
+            samsungButtonStyle = null,
+            requiresExynos9820Android12Baseline = false,
+            hasKnoxFuse = false,
+            minTargetBatteryPercent = 30,
+            isLockedCarrierVariant = false,
+        )
+    }
+}

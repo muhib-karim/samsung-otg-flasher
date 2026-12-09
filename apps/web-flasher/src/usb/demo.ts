@@ -123,3 +123,46 @@ export function createDemoLokeTransport(): UsbBulkTransport {
     },
   };
 }
+
+export function createDemoFastbootTransport(unlocked = true): UsbBulkTransport {
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const queue: Uint8Array[] = [];
+  let isUnlocked = unlocked;
+
+  return {
+    async bulkOut(data: Uint8Array) {
+      const text = dec.decode(data);
+      if (text.startsWith("getvar:")) {
+        const key = text.slice("getvar:".length);
+        const map: Record<string, string> = {
+          product: "OKAYshiba",
+          unlocked: isUnlocked ? "OKAYyes" : "OKAYno",
+          "current-slot": "OKAYa",
+          "max-download-size": "OKAY0x10000000",
+          "version-bootloader": "OKAYripcurrent-15.0",
+          "is-userspace": "OKAYno",
+          serialno: "DEMO-PIXEL8",
+        };
+        queue.push(enc.encode(map[key] ?? "FAILunknown"));
+      } else if (text === "flashing unlock" || text === "oem unlock") {
+        isUnlocked = true;
+        queue.push(enc.encode("INFOBootloader unlocked (demo)"), enc.encode("OKAY"));
+      } else if (text.startsWith("download:")) {
+        queue.push(enc.encode(`DATA${text.slice("download:".length)}`));
+      } else if (text.startsWith("flash:")) {
+        queue.push(enc.encode("INFOWriting recovery image (demo)..."), enc.encode("OKAY"));
+      } else if (text.startsWith("reboot")) {
+        queue.push(enc.encode("OKAY"));
+      } else {
+        queue.push(enc.encode("OKAY"));
+      }
+      return data.byteLength;
+    },
+    async bulkIn() {
+      const next = queue.shift();
+      if (!next) throw new Error("Demo Fastboot queue exhausted");
+      return next;
+    },
+  };
+}

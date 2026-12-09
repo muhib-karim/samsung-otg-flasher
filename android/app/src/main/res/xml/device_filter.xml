@@ -1,7 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Samsung Electronics Co., Ltd. (VID 0x04E8 = 1256: ADB, Download Mode, CDC-ACM) -->
+    <!-- Samsung Electronics (VID 0x04E8 = 1256: ADB, Download Mode, CDC-ACM) -->
     <usb-device vendor-id="1256" />
-    <!-- Google Inc. (VID 0x18D1 = 6353: LineageOS / /e/OS / crDroid Custom Recovery ADB Sideload) -->
+    <!-- Google / Pixel / AOSP Custom Recovery & Fastboot (VID 0x18D1 = 6353) -->
     <usb-device vendor-id="6353" />
+    <!-- OnePlus (VID 0x2A70 = 10864) -->
+    <usb-device vendor-id="10864" />
+    <!-- Motorola (VID 0x22B8 = 8888) -->
+    <usb-device vendor-id="8888" />
+    <!-- Xiaomi / Redmi / POCO (VID 0x2717 = 10007) -->
+    <usb-device vendor-id="10007" />
+    <!-- Fairphone (VID 0x2E17 = 11799) -->
+    <usb-device vendor-id="11799" />
+    <!-- Nothing (VID 0x2B4C = 11084) -->
+    <usb-device vendor-id="11084" />
+    <!-- Sony (VID 0x0FCE = 4046) -->
+    <usb-device vendor-id="4046" />
+    <!-- ASUS (VID 0x0B05 = 2821) -->
+    <usb-device vendor-id="2821" />
+    <!-- Lenovo (VID 0x17EF = 6127) -->
+    <usb-device vendor-id="6127" />
+    <!-- OPPO / Realme (VID 0x22D9 = 8921) -->
+    <usb-device vendor-id="8921" />
+    <!-- Generic Android ADB (0xFF / 0x42 / 0x01) & Fastboot (0xFF / 0x42 / 0x03) -->
+    <usb-device class="255" subclass="66" protocol="1" />
+    <usb-device class="255" subclass="66" protocol="3" />
 </resources>

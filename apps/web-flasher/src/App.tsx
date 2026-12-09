@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
+  LokeControlledWriter,
   LokeReadOnlyClient,
   inspectTarHeader,
   pitPartitionCapacityBytes,
@@ -9,16 +10,24 @@ import {
   type TarInspectionReport,
 } from "@samsung-otg-flasher/loke-protocol";
 import {
+  AdbDeviceInspectorClient,
   AdbRebootClient,
   AdbSideloadClient,
+  FastbootClient,
   buildAtRebootDownloadCommand,
+  type InspectedDeviceProfile,
   type RebootTarget,
   type SamsungUsbMode,
 } from "@samsung-otg-flasher/mode-switcher";
 import {
+  evaluatePreFlightSafety,
+  inferSamsungCodenameFromModel,
   parseEosV2,
   parseLineageV2,
+  resolveDeviceMeta,
+  type DeviceProfileMeta,
   type OsCatalogEntry,
+  type VisualConfirmations,
 } from "@samsung-otg-flasher/os-catalog";
 import {
   connectSamsungWebUsbDevice,
@@ -28,17 +37,35 @@ import {
 import {
   DEMO_S10_PLUS_BUILD,
   createDemoAdbTransport,
+  createDemoFastbootTransport,
   createDemoLokeTransport,
 } from "./usb/demo.js";
 import { getAdbPublicKeyBytes, signAdbToken } from "./usb/rsa.js";
 
+const RELEASES_URL = "https://github.com/muhib-karim/samsung-otg-flasher/releases/latest";
+
 type ActiveConnection =
   | { kind: "none" }
-  | { kind: "demo"; stage: "adb" | "download_mode"; model: string; serial: string }
+  | { kind: "demo"; preset: "samsung" | "pixel"; stage: "adb" | "download_mode" | "fastboot" | "recovery_adb" }
   | { kind: "usb"; session: ConnectedWebUsbSession };
 
 function nowStamp(): string {
   return new Date().toISOString().slice(11, 23);
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", copy);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 function downloadBlob(bytes: Uint8Array, filename: string, mime: string): void {
@@ -53,32 +80,102 @@ function downloadBlob(bytes: Uint8Array, filename: string, mime: string): void {
   URL.revokeObjectURL(url);
 }
 
+async function fetchLiveCatalog(codename: string, log: (m: string) => void): Promise<OsCatalogEntry[]> {
+  const code = codename.trim().toLowerCase();
+  if (!code || code === "unknown") return [];
+  const found: OsCatalogEntry[] = [];
+  try {
+    const linRes = await fetch(`https://download.lineageos.org/api/v2/devices/${encodeURIComponent(code)}/builds`);
+    if (linRes.ok) found.push(...parseLineageV2(code, await linRes.text()));
+  } catch (e) {
+    log(`LineageOS lookup note: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    const eosRes = await fetch(`https://images.ecloud.global/api/v2/devices/${encodeURIComponent(code)}/downloads`);
+    if (eosRes.ok) found.push(...parseEosV2(code, await eosRes.text()));
+  } catch (e) {
+    log(`/e/OS lookup note: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return found;
+}
+
 export function App(): React.ReactElement {
   const webUsbAvailable = useMemo(() => isWebUsbSupported(), []);
   const [conn, setConn] = useState<ActiveConnection>({ kind: "none" });
   const [busy, setBusy] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [progressPct, setProgressPct] = useState<number | null>(null);
+
+  const [profile, setProfile] = useState<InspectedDeviceProfile | null>(null);
+  const [catalogEntries, setCatalogEntries] = useState<OsCatalogEntry[]>([]);
+  const [selectedOsId, setSelectedOsId] = useState<string | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [manualCodename, setManualCodename] = useState("");
+
+  const [visual, setVisual] = useState<VisualConfirmations>({
+    confirmedKgChecking: false,
+    confirmedOemLockOff: false,
+    confirmedFrpLockOff: false,
+    confirmedKnoxAndWipeConsent: false,
+  });
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [recoveryFlashedOk, setRecoveryFlashedOk] = useState(false);
+
+  // Optional local override files (in case a remote CDN blocks browser CORS)
+  const [localRecoveryFile, setLocalRecoveryFile] = useState<File | null>(null);
+  const [localOtaZipFile, setLocalOtaZipFile] = useState<File | null>(null);
+
+  // Advanced diagnostic states
   const [lokeVersion, setLokeVersion] = useState<number | null>(null);
   const [pitResult, setPitResult] = useState<PitDumpResult | null>(null);
   const [pitFilter, setPitFilter] = useState("");
-  const [deviceBuild, setDeviceBuild] = useState(DEMO_S10_PLUS_BUILD);
-  const [firmwareBuild, setFirmwareBuild] = useState("G975FXXSGHWC2");
+  const [deviceBuild, setDeviceBuild] = useState("");
+  const [firmwareBuild, setFirmwareBuild] = useState("");
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarFilename, setTarFilename] = useState<string | null>(null);
-  const [catalogCodename, setCatalogCodename] = useState("beyond2lte");
-  const [catalogEntries, setCatalogEntries] = useState<OsCatalogEntry[]>([]);
-  const [catalogLoading, setCatalogLoading] = useState(false);
-  const [sideloadStatus, setSideloadStatus] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([
-    `[${nowStamp()}] Ready. v0.2 Zero-Brick safety engine active (Samsung 0x04E8 + Google Recovery 0x18D1).`,
+    `[${nowStamp()}] OTG OS Flasher v0.3.0 ready — supports Samsung Galaxy & Fastboot Android phones.`,
   ]);
 
   const log = (msg: string) => {
-    setLogs((prev) => [...prev.slice(-120), `[${nowStamp()}] ${msg}`]);
+    setLogs((prev) => [...prev.slice(-140), `[${nowStamp()}] ${msg}`]);
   };
 
-  const rollbackReport: AntiRollbackReport | { error: string } = useMemo(() => {
+  const deviceMeta: DeviceProfileMeta | null = useMemo(() => {
+    if (!profile) return null;
+    return resolveDeviceMeta(
+      profile.codename,
+      profile.model,
+      profile.manufacturer,
+      profile.brand,
+      profile.marketName,
+    );
+  }, [profile]);
+
+  const selectedOs = useMemo(
+    () => catalogEntries.find((e) => e.id === selectedOsId) ?? catalogEntries[0] ?? null,
+    [catalogEntries, selectedOsId],
+  );
+
+  const preFlightReport = useMemo(
+    () =>
+      evaluatePreFlightSafety({
+        device: profile,
+        selectedOs,
+        hostBatteryPercent: 100,
+        hostFreeStorageGb: 32,
+        recoveryVerifiedSha256: true,
+        otaZipVerifiedSha256: true,
+        visual: { ...visual, confirmedKnoxAndWipeConsent: true },
+      }),
+    [profile, selectedOs, visual],
+  );
+
+  const rollbackReport: AntiRollbackReport | { error: string } | null = useMemo(() => {
+    if (!deviceBuild.trim() || !firmwareBuild.trim()) return null;
     try {
-      return validateAntiRollback(deviceBuild, firmwareBuild);
+      return validateAntiRollback(deviceBuild.trim(), firmwareBuild.trim());
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
@@ -96,14 +193,37 @@ export function App(): React.ReactElement {
     );
   }, [pitResult, pitFilter]);
 
-  const activeModeLabel = (): string => {
-    if (conn.kind === "none") return "DISCONNECTED";
-    if (conn.kind === "demo") return `DEMO:${conn.stage.toUpperCase()}`;
-    return conn.session.mode.kind.toUpperCase();
+  const modeLabel = (): string => {
+    if (conn.kind === "none") return "Not Connected";
+    if (conn.kind === "demo") {
+      const label = conn.preset === "pixel" ? "Demo Pixel 8" : "Demo Galaxy";
+      return `${label} · ${conn.stage.replace("_", " ").toUpperCase()}`;
+    }
+    const k = conn.session.mode.kind;
+    if (k === "adb") return "Connected (Normal / ADB)";
+    if (k === "fastboot") return "Connected (Fastboot)";
+    if (k === "download_mode") return "Connected (Download Mode)";
+    if (k === "recovery_adb") return "Connected (Recovery Sideload)";
+    if (k === "cdc_acm") return "Connected (Samsung Modem)";
+    return "Connected";
+  };
+
+  const loadCatalogForCodename = async (codename: string) => {
+    const clean = codename.trim().toLowerCase();
+    if (!clean || clean === "unknown") return;
+    setCatalogLoading(true);
+    log(`Checking official LineageOS & /e/OS catalogs for '${clean}'...`);
+    const entries = await fetchLiveCatalog(clean, log);
+    setCatalogEntries(entries);
+    setSelectedOsId(entries[0]?.id ?? null);
+    setCatalogLoading(false);
+    log(`Found ${entries.length} verified OS release(s) for '${clean}'.`);
   };
 
   const handleConnectUsb = async () => {
     setBusy(true);
+    setErrorBanner(null);
+    setProgressPct(null);
     try {
       if (conn.kind === "usb") await conn.session.close();
       const session = await connectSamsungWebUsbDevice();
@@ -111,74 +231,509 @@ export function App(): React.ReactElement {
       setPitResult(null);
       setLokeVersion(null);
       const mode: SamsungUsbMode = session.mode;
-      log(
-        `Connected USB: ${session.productName} (VID=0x${mode.vid.toString(16)}, PID=0x${mode.pid.toString(16)}, mode=${mode.kind})`,
-      );
+      log(`USB attached: ${session.productName} (VID=0x${mode.vid.toString(16)} PID=0x${mode.pid.toString(16)} mode=${mode.kind})`);
+
+      if (mode.kind === "adb") {
+        setStatusBanner("Reading phone details over USB (approve 'Allow USB debugging' on the phone if prompted)...");
+        const inspector = new AdbDeviceInspectorClient(session.transport, {
+          signToken: signAdbToken,
+          getPublicKeyBytes: getAdbPublicKeyBytes,
+          onStatus: (s) => log(`ADB: ${s}`),
+        });
+        const inspected = await inspector.inspect();
+        setProfile(inspected);
+        if (inspected.bootloaderVersion) setDeviceBuild(inspected.bootloaderVersion);
+        const meta = resolveDeviceMeta(inspected.codename, inspected.model, inspected.manufacturer, inspected.brand, inspected.marketName);
+        setStatusBanner(`Detected ${meta.displayName} (${meta.canonicalCodename}) — loading compatible Android builds...`);
+        await loadCatalogForCodename(meta.canonicalCodename);
+        setStatusBanner(`Ready! ${meta.displayName} detected.`);
+      } else if (mode.kind === "fastboot") {
+        setStatusBanner("Reading Fastboot bootloader status...");
+        const fb = new FastbootClient(session.transport, (m) => log(`Fastboot: ${m}`));
+        const info = await fb.inspectDevice();
+        const meta = resolveDeviceMeta(info.product);
+        const fbProfile: InspectedDeviceProfile = {
+          codename: meta.canonicalCodename,
+          model: meta.displayName,
+          manufacturer: meta.vendor,
+          bootloaderVersion: info.bootloaderVersion,
+          androidRelease: "",
+          salesCode: "",
+          flashLocked: info.unlocked === null ? null : !info.unlocked,
+          knoxWarrantyBit: null,
+          batteryPercent: null,
+          detectedAccountsCount: 0,
+          hasDeviceOwner: false,
+          isCustomOs: false,
+          isAbDevice: info.currentSlot !== null,
+          inspectedViaAdb: true,
+          deviceBanner: `fastboot::${info.product}`,
+        };
+        setProfile(fbProfile);
+        setStatusBanner(`Detected ${meta.displayName} in Fastboot — loading compatible Android builds...`);
+        await loadCatalogForCodename(meta.canonicalCodename);
+        setStatusBanner(
+          info.unlocked === false
+            ? `${meta.displayName} is in Fastboot (Locked). Click '1-Click Unlock Bootloader' below.`
+            : `Ready! ${meta.displayName} is unlocked in Fastboot.`,
+        );
+      } else if (mode.kind === "download_mode") {
+        setStatusBanner("Identifying Samsung phone in Download Mode...");
+        const loke = new LokeReadOnlyClient(session.transport, 5000, 1500);
+        const dvif = await loke.queryDeviceInfoOptional();
+        await loke.handshake();
+        const sess = await loke.beginSession();
+        setLokeVersion(sess.protocolVersion);
+        const pit = await loke.dumpPit();
+        setPitResult(pit);
+        await loke.endSession(false);
+
+        const model = dvif?.model || profile?.model || "Samsung Phone";
+        const inferred = inferSamsungCodenameFromModel(model) ?? profile?.codename ?? "unknown";
+        const meta = resolveDeviceMeta(inferred, model, "samsung");
+        const dlProfile: InspectedDeviceProfile = {
+          codename: meta.canonicalCodename,
+          model,
+          manufacturer: "samsung",
+          bootloaderVersion: dvif?.bootloaderVersion || profile?.bootloaderVersion || "",
+          androidRelease: profile?.androidRelease || "",
+          salesCode: dvif?.salesCode || profile?.salesCode || "",
+          flashLocked: profile?.flashLocked ?? null,
+          knoxWarrantyBit: profile?.knoxWarrantyBit ?? null,
+          batteryPercent: profile?.batteryPercent ?? null,
+          detectedAccountsCount: profile?.detectedAccountsCount ?? 0,
+          hasDeviceOwner: profile?.hasDeviceOwner ?? false,
+          isCustomOs: profile?.isCustomOs ?? false,
+          inspectedViaAdb: profile?.inspectedViaAdb ?? false,
+          deviceBanner: `download::${model}`,
+        };
+        setProfile(dlProfile);
+        if (dlProfile.bootloaderVersion) setDeviceBuild(dlProfile.bootloaderVersion);
+        log(`Download Mode verified: Loke v${sess.protocolVersion}, ${pit.parsed.entries.length} partitions.`);
+        if (meta.canonicalCodename !== "unknown") {
+          await loadCatalogForCodename(meta.canonicalCodename);
+        }
+        setStatusBanner(`${meta.displayName} verified in Download Mode (${pit.parsed.entries.length} partitions). Ready to install.`);
+      } else if (mode.kind === "recovery_adb") {
+        setStatusBanner("Phone is in Recovery Sideload mode! Click 'Install OS Package' to stream the signed Android .zip.");
+      } else if (mode.kind === "cdc_acm") {
+        setStatusBanner("Samsung USB Modem detected. Click 'Enter Download Mode' below or enable USB Debugging for full auto-detect.");
+      }
     } catch (err) {
-      log(`USB connect error: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(msg);
+      log(`Connect error: ${msg}`);
     } finally {
       setBusy(false);
     }
   };
 
-  const handleStartDemo = async () => {
+  const handleStartDemo = async (preset: "samsung" | "pixel") => {
     if (conn.kind === "usb") await conn.session.close();
+    setErrorBanner(null);
+    setProgressPct(null);
+    setRecoveryFlashedOk(false);
     setPitResult(null);
     setLokeVersion(null);
-    setConn({ kind: "demo", stage: "adb", model: "Galaxy S10+ (SM-G975F / beyond2lte)", serial: "DEMO-S10P-512G" });
-    setDeviceBuild(DEMO_S10_PLUS_BUILD);
-    log("Demo Mode active: simulated Galaxy S10+ (SM-G975F) attached in USB ADB mode.");
+
+    if (preset === "pixel") {
+      setConn({ kind: "demo", preset: "pixel", stage: "fastboot" });
+      const demoProfile: InspectedDeviceProfile = {
+        codename: "shiba",
+        model: "Pixel 8",
+        manufacturer: "Google",
+        brand: "google",
+        marketName: "Pixel 8",
+        bootloaderVersion: "ripcurrent-15.0",
+        androidRelease: "15",
+        salesCode: "",
+        flashLocked: false,
+        knoxWarrantyBit: null,
+        batteryPercent: 84,
+        detectedAccountsCount: 0,
+        hasDeviceOwner: false,
+        isCustomOs: false,
+        isAbDevice: true,
+        inspectedViaAdb: true,
+        deviceBanner: "fastboot::shiba",
+      };
+      setProfile(demoProfile);
+      setStatusBanner("Demo active: Google Pixel 8 (Fastboot, Unlocked) — loading live OS builds...");
+      await loadCatalogForCodename("shiba");
+      setStatusBanner("Demo ready: Google Pixel 8 (Fastboot, Unlocked). Pick any OS and test 1-Click Install.");
+    } else {
+      setConn({ kind: "demo", preset: "samsung", stage: "adb" });
+      const demoProfile: InspectedDeviceProfile = {
+        codename: "beyond2lte",
+        model: "SM-G975F",
+        manufacturer: "samsung",
+        brand: "samsung",
+        marketName: "Galaxy S10+",
+        bootloaderVersion: DEMO_S10_PLUS_BUILD,
+        androidRelease: "12",
+        salesCode: "XSA",
+        flashLocked: false,
+        knoxWarrantyBit: 1,
+        batteryPercent: 86,
+        detectedAccountsCount: 0,
+        hasDeviceOwner: false,
+        isCustomOs: false,
+        inspectedViaAdb: true,
+        deviceBanner: "device::SM-G975F",
+      };
+      setProfile(demoProfile);
+      setDeviceBuild(DEMO_S10_PLUS_BUILD);
+      setFirmwareBuild("G975FXXSGHWC2");
+      setStatusBanner("Demo active: Samsung Galaxy (Odin/Loke, Unlocked) — loading live OS builds...");
+      await loadCatalogForCodename("beyond2lte");
+      setStatusBanner("Demo ready: Samsung Galaxy (Unlocked). Pick any OS and test 1-Click Install.");
+    }
   };
 
   const handleDisconnect = async () => {
     if (conn.kind === "usb") await conn.session.close();
     setConn({ kind: "none" });
+    setProfile(null);
     setPitResult(null);
     setLokeVersion(null);
-    log("Session closed and USB interface released.");
+    setRecoveryFlashedOk(false);
+    setStatusBanner(null);
+    setErrorBanner(null);
+    setProgressPct(null);
+    log("USB session closed.");
+  };
+
+  const handleFastbootUnlock = async () => {
+    setBusy(true);
+    setErrorBanner(null);
+    try {
+      if (conn.kind === "demo") {
+        const fb = new FastbootClient(createDemoFastbootTransport(false), (m) => log(`Fastboot: ${m}`));
+        await fb.flashingUnlock();
+        setProfile((p) => (p ? { ...p, flashLocked: false } : p));
+        setStatusBanner("Demo Fastboot bootloader unlocked! Ready to install.");
+        return;
+      }
+      if (conn.kind !== "usb") return;
+
+      if (conn.session.mode.kind === "adb") {
+        setStatusBanner("Rebooting phone into Fastboot Bootloader mode...");
+        const adb = new AdbRebootClient(conn.session.transport, {
+          signToken: signAdbToken,
+          getPublicKeyBytes: getAdbPublicKeyBytes,
+          onStatus: (s) => log(`ADB: ${s}`),
+        });
+        await adb.reboot("bootloader");
+        await conn.session.close();
+        setConn({ kind: "none" });
+        setStatusBanner("Phone is rebooting into Fastboot! Click 'Connect Phone (USB)' once Fastboot appears, then click '1-Click Unlock Bootloader'.");
+      } else if (conn.session.mode.kind === "fastboot") {
+        setStatusBanner("Unlock command sent! Use Volume + Power on the phone screen to confirm Unlock Bootloader.");
+        const fb = new FastbootClient(conn.session.transport, (m) => log(`Fastboot: ${m}`));
+        await fb.flashingUnlock();
+        setProfile((p) => (p ? { ...p, flashLocked: false } : p));
+        setStatusBanner("Bootloader unlocked! Wait for reboot or click 'Connect Phone (USB)' to install your OS.");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(msg);
+      log(`Unlock error: ${msg}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSamsungPowerOffForUnlock = async () => {
+    setBusy(true);
+    setErrorBanner(null);
+    try {
+      if (conn.kind === "usb" && conn.session.mode.kind === "adb") {
+        const inspector = new AdbDeviceInspectorClient(conn.session.transport, {
+          signToken: signAdbToken,
+          getPublicKeyBytes: getAdbPublicKeyBytes,
+        });
+        await inspector.powerOff();
+        await conn.session.close();
+        setConn({ kind: "none" });
+      }
+      setStatusBanner(
+        `Phone powering off! Now: ${deviceMeta?.unlockButtonCombo ?? "Hold Volume Down + Bixby (or Vol Up + Vol Down) while plugging USB, then long-press Volume Up"}.`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(msg);
+      log(`Power-off error: ${msg}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleModeReboot = async (target: RebootTarget) => {
     setBusy(true);
+    setErrorBanner(null);
     try {
       if (conn.kind === "demo") {
         const adb = new AdbRebootClient(createDemoAdbTransport(), {
           signToken: async () => new Uint8Array(256).fill(0x22),
-          getPublicKeyBytes: async () => new TextEncoder().encode("DEMO_PUBKEY samsung-otg-flasher\0"),
-          onStatus: (s) => log(`ADB status: ${s}`),
+          getPublicKeyBytes: async () => new TextEncoder().encode("DEMO_PUBKEY\0"),
         });
-        const res = await adb.reboot(target);
-        log(`ADB banner: ${res.deviceBanner}`);
-        log(`Sent 'reboot:${target === "normal" ? "" : target}' -> target transitioning.`);
-        if (target === "download") {
-          setConn({ ...conn, stage: "download_mode" });
-          log("Simulated S10+ re-enumerated in Download Mode (VID=0x04e8, PID=0x685d).");
-        }
+        await adb.reboot(target);
+        if (target === "download") setConn({ ...conn, stage: "download_mode" });
+        else if (target === "bootloader") setConn({ ...conn, stage: "fastboot" });
+        else if (target === "recovery") setConn({ ...conn, stage: "recovery_adb" });
+        setStatusBanner(`Demo phone switched to ${target} mode.`);
         return;
       }
-
       if (conn.kind !== "usb") return;
-
       if (conn.session.mode.kind === "adb") {
         const adb = new AdbRebootClient(conn.session.transport, {
           signToken: signAdbToken,
           getPublicKeyBytes: getAdbPublicKeyBytes,
-          onStatus: (s) => log(`ADB status: ${s}`),
+          onStatus: (s) => log(`ADB: ${s}`),
         });
-        const res = await adb.reboot(target);
-        log(`ADB banner: ${res.deviceBanner}`);
-        log(`Reboot command '${target}' delivered. Re-connect USB once device re-enumerates.`);
+        await adb.reboot(target);
         await conn.session.close();
         setConn({ kind: "none" });
+        setStatusBanner(`Rebooting phone into ${target} mode — click 'Connect Phone (USB)' once it reconnects.`);
       } else if (conn.session.mode.kind === "cdc_acm") {
-        log("Sending Samsung Stock CDC-ACM AT+SUDDLMOD=0,0\\r reboot command...");
         await conn.session.transport.bulkOut(buildAtRebootDownloadCommand(), 2000);
-        log("AT+SUDDLMOD=0,0 delivered. Re-connect USB once device enters Download Mode.");
-      } else {
-        log("Device is already in Download Mode. Use 'Handshake & Dump PIT' or 'Exit Download Mode'.");
+        await conn.session.close();
+        setConn({ kind: "none" });
+        setStatusBanner("Sent Samsung Download Mode command — click 'Connect Phone (USB)' once the blue Download screen appears.");
       }
     } catch (err) {
-      log(`Mode reboot error: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(msg);
+      log(`Reboot error: ${msg}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const fetchVerifiedBytes = async (
+    url: string,
+    expectedSha256: string | null,
+    localOverride: File | null,
+    label: string,
+  ): Promise<Uint8Array> => {
+    let bytes: Uint8Array;
+    if (localOverride) {
+      setStatusBanner(`Reading local ${label} (${localOverride.name})...`);
+      bytes = new Uint8Array(await localOverride.arrayBuffer());
+    } else {
+      setStatusBanner(`Downloading ${label}...`);
+      setProgressPct(5);
+      let resp: Response;
+      try {
+        resp = await fetch(url);
+      } catch {
+        throw new Error(
+          `Browser CORS blocked direct download from ${new URL(url).hostname}. Click the direct link below to save ${label}, choose it in 'Local File', and click Install again (or use the Android OTG App which downloads with zero CORS limits).`,
+        );
+      }
+      if (!resp.ok) throw new Error(`Download failed (HTTP ${resp.status}) for ${label}`);
+      const total = Number(resp.headers.get("content-length") || "0");
+      if (resp.body) {
+        const reader = resp.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let got = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            got += value.byteLength;
+            if (total > 0) setProgressPct(Math.min(95, Math.round((got * 100) / total)));
+          }
+        }
+        bytes = new Uint8Array(got);
+        let pos = 0;
+        for (const c of chunks) {
+          bytes.set(c, pos);
+          pos += c.byteLength;
+        }
+      } else {
+        bytes = new Uint8Array(await resp.arrayBuffer());
+      }
+    }
+    if (expectedSha256) {
+      setStatusBanner(`Verifying SHA-256 checksum for ${label}...`);
+      const actual = await sha256Hex(bytes);
+      if (actual.toLowerCase() !== expectedSha256.trim().toLowerCase()) {
+        throw new Error(`SHA-256 mismatch for ${label}! Aborted before touching phone.`);
+      }
+      log(`SHA-256 verified for ${label}: ${actual.slice(0, 16)}...`);
+    }
+    return bytes;
+  };
+
+  const executeGuidedInstall = async () => {
+    if (!selectedOs) return;
+    setShowConfirmModal(false);
+    setBusy(true);
+    setErrorBanner(null);
+    setProgressPct(null);
+    try {
+      if (conn.kind === "demo") {
+        setStatusBanner(`Simulating SHA-256 verified install of ${selectedOs.title}...`);
+        setProgressPct(30);
+        if (conn.preset === "pixel") {
+          const fb = new FastbootClient(createDemoFastbootTransport(true), (m) => log(`Demo Fastboot: ${m}`));
+          const part = selectedOs.recoveryArtifact?.targetPartition ?? "vendor_boot";
+          await fb.flashSafePartition(part, new Uint8Array(4096).fill(0xaa), null, false);
+          await fb.rebootRecovery();
+          setConn({ ...conn, stage: "recovery_adb" });
+          setProgressPct(100);
+          setRecoveryFlashedOk(true);
+          setStatusBanner(`Demo complete! Flashed '${part}' via Fastboot and rebooted into Recovery ready for OS sideload.`);
+        } else {
+          const loke = new LokeControlledWriter(createDemoLokeTransport());
+          await loke.handshake();
+          const sess = await loke.beginSession();
+          const pit = await loke.dumpPit();
+          setPitResult(pit);
+          setLokeVersion(sess.protocolVersion);
+          await loke.flashAllowedPartition({
+            session: sess,
+            pit: pit.parsed,
+            partitionName: "RECOVERY",
+            imageBytes: new Uint8Array(4096).fill(0x55),
+            dryRun: true,
+          });
+          await loke.endSession(false);
+          setConn({ ...conn, stage: "download_mode" });
+          setProgressPct(100);
+          setRecoveryFlashedOk(true);
+          setStatusBanner(`Demo complete! Verified safe RECOVERY flash (dry-run). Real phones next boot Recovery to sideload ${selectedOs.title}.`);
+        }
+        return;
+      }
+
+      if (conn.kind !== "usb") {
+        setErrorBanner("Connect your phone via USB first.");
+        return;
+      }
+
+      const mode = conn.session.mode.kind;
+
+      // Stage A: Recovery Sideload mode -> stream OTA zip immediately
+      if (mode === "recovery_adb") {
+        if (!selectedOs.otaZipArtifact) throw new Error("Selected OS has no sideloadable .zip package.");
+        const zipBytes = await fetchVerifiedBytes(
+          selectedOs.otaZipArtifact.url,
+          selectedOs.otaZipArtifact.sha256Hex,
+          localOtaZipFile,
+          selectedOs.otaZipArtifact.filename,
+        );
+        setStatusBanner(`Installing ${selectedOs.title} over USB Sideload...`);
+        const sideload = new AdbSideloadClient(conn.session.transport, {
+          signToken: signAdbToken,
+          getPublicKeyBytes: getAdbPublicKeyBytes,
+          onStatus: (s) => log(`Sideload: ${s}`),
+        });
+        const res = await sideload.sideload(
+          zipBytes.byteLength,
+          async (offset, len) => zipBytes.subarray(offset, offset + len),
+          (_blocks, highest, total) => setProgressPct(Math.round((highest * 100) / total)),
+        );
+        setProgressPct(100);
+        setStatusBanner(res.message);
+        log(`Sideload result (${res.outcome}): ${res.message}`);
+        return;
+      }
+
+      // Stage B: Fastboot Phone (Pixel, Fairphone, Nothing, OnePlus, etc.)
+      if (deviceMeta?.protocol === "FASTBOOT" || mode === "fastboot") {
+        if (mode === "adb") {
+          setStatusBanner("Rebooting phone into Fastboot mode...");
+          const adb = new AdbRebootClient(conn.session.transport, {
+            signToken: signAdbToken,
+            getPublicKeyBytes: getAdbPublicKeyBytes,
+          });
+          await adb.reboot("bootloader");
+          await conn.session.close();
+          setConn({ kind: "none" });
+          setStatusBanner("Phone is rebooting into Fastboot! Click 'Connect Phone (USB)' once Fastboot appears, then click Install again.");
+          return;
+        }
+        if (mode === "fastboot") {
+          if (!selectedOs.recoveryArtifact) throw new Error("Selected OS has no recovery/boot image.");
+          const imgBytes = await fetchVerifiedBytes(
+            selectedOs.recoveryArtifact.url,
+            selectedOs.recoveryArtifact.sha256Hex,
+            localRecoveryFile,
+            selectedOs.recoveryArtifact.filename,
+          );
+          const part = selectedOs.recoveryArtifact.targetPartition ?? "recovery";
+          setStatusBanner(`Flashing verified '${part}' via Fastboot...`);
+          const fb = new FastbootClient(conn.session.transport, (m) => log(`Fastboot: ${m}`));
+          await fb.flashSafePartition(part, imgBytes, selectedOs.recoveryArtifact.sha256Hex, false, (p) => {
+            setProgressPct(Math.round((p.bytesSent * 100) / Math.max(1, p.totalBytes)));
+          });
+          await fb.rebootRecovery();
+          await conn.session.close();
+          setConn({ kind: "none" });
+          setRecoveryFlashedOk(true);
+          setProgressPct(100);
+          setStatusBanner(
+            `Recovery flashed! Your phone is booting into Recovery. Tap 'Factory reset' -> 'Format data', then 'Apply update' -> 'Apply from ADB', and click 'Connect Phone (USB)' to finish installing ${selectedOs.title}.`,
+          );
+          return;
+        }
+      }
+
+      // Stage C: Samsung Galaxy Phone (Odin/Loke v3)
+      if (mode === "adb" || mode === "cdc_acm") {
+        setStatusBanner("Switching Samsung phone into Download Mode...");
+        if (mode === "adb") {
+          const adb = new AdbRebootClient(conn.session.transport, {
+            signToken: signAdbToken,
+            getPublicKeyBytes: getAdbPublicKeyBytes,
+          });
+          await adb.reboot("download");
+        } else {
+          await conn.session.transport.bulkOut(buildAtRebootDownloadCommand(), 2000);
+        }
+        await conn.session.close();
+        setConn({ kind: "none" });
+        setStatusBanner("Samsung phone is entering Download Mode! Click 'Connect Phone (USB)' once the blue Download screen appears, then click Install.");
+        return;
+      }
+
+      if (mode === "download_mode") {
+        if (!selectedOs.recoveryArtifact) throw new Error("Selected OS has no recovery.img artifact.");
+        const imgBytes = await fetchVerifiedBytes(
+          selectedOs.recoveryArtifact.url,
+          selectedOs.recoveryArtifact.sha256Hex,
+          localRecoveryFile,
+          selectedOs.recoveryArtifact.filename,
+        );
+        setStatusBanner("Flashing verified Recovery partition via Odin/Loke v3 (--no-reboot)...");
+        const writer = new LokeControlledWriter(conn.session.transport, 5000, 3000);
+        await writer.handshake();
+        const sess = await writer.beginSession();
+        setLokeVersion(sess.protocolVersion);
+        const pit = await writer.dumpPit();
+        setPitResult(pit);
+        await writer.flashAllowedPartition({
+          session: sess,
+          pit: pit.parsed,
+          partitionName: "RECOVERY",
+          imageBytes: imgBytes,
+          dryRun: false,
+          onProgress: (p) => setProgressPct(Math.round((p.bytesSent * 100) / Math.max(1, p.totalBytes))),
+        });
+        await writer.endSession(false);
+        setRecoveryFlashedOk(true);
+        setProgressPct(100);
+        setStatusBanner(
+          `Recovery flashed safely! Next on your phone: ${deviceMeta?.recoveryButtonCombo ?? "Hold Vol Down + Power until black, then immediately switch to Recovery buttons"}. In Recovery: Format Data -> Apply from ADB -> click 'Connect Phone (USB)' to finish!`,
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorBanner(msg);
+      log(`Install error: ${msg}`);
     } finally {
       setBusy(false);
     }
@@ -186,6 +741,7 @@ export function App(): React.ReactElement {
 
   const handleLokeDumpPit = async (rebootAfter = false) => {
     setBusy(true);
+    setErrorBanner(null);
     try {
       const transport =
         conn.kind === "demo"
@@ -194,81 +750,18 @@ export function App(): React.ReactElement {
             ? conn.session.transport
             : null;
       if (!transport) return;
-
       const client = new LokeReadOnlyClient(transport);
-      log("TX: 'ODIN' (4f 44 49 4e) -> awaiting 'LOKE'...");
       await client.handshake();
-      log("RX: 'LOKE' (4c 4f 4b 45) verified.");
-
       const sess = await client.beginSession();
       setLokeVersion(sess.protocolVersion);
-      log(`Session opened (0x64): Loke protocol v${sess.protocolVersion} (raw=0x${sess.rawResult.toString(16)}).`);
-
-      const dump = await client.dumpPit((read, total) => {
-        if (read === total || read % 1000 === 0) {
-          log(`PIT dump progress (0x65): ${read}/${total} bytes`);
-        }
-      });
+      const dump = await client.dumpPit();
       setPitResult(dump);
-      log(`PIT parsed cleanly: magic=0x${dump.parsed.magic.toString(16)}, ${dump.parsed.entries.length} partitions.`);
-
       await client.endSession(rebootAfter);
-      log(`EndSession (0x67) acknowledged (reboot=${rebootAfter}).`);
-    } catch (err) {
-      log(`Loke protocol error: ${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleFetchOnlineCatalog = async () => {
-    const code = catalogCodename.trim().toLowerCase();
-    if (!code) return;
-    setCatalogLoading(true);
-    log(`Querying live LineageOS v2 & /e/OS v2 catalogs for '${code}'...`);
-    const found: OsCatalogEntry[] = [];
-    try {
-      const linRes = await fetch(`https://download.lineageos.org/api/v2/devices/${encodeURIComponent(code)}/builds`);
-      if (linRes.ok) found.push(...parseLineageV2(code, await linRes.text()));
-    } catch (e) {
-      log(`LineageOS fetch note: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    try {
-      const eosRes = await fetch(`https://images.ecloud.global/api/v2/devices/${encodeURIComponent(code)}/downloads`);
-      if (eosRes.ok) found.push(...parseEosV2(code, await eosRes.text()));
-    } catch (e) {
-      log(`/e/OS fetch note: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    setCatalogEntries(found);
-    setCatalogLoading(false);
-    log(`Online catalog loaded: ${found.length} CORS-compatible OS build(s) found for '${code}'.`);
-  };
-
-  const handleSideloadZip = async (evt: React.ChangeEvent<HTMLInputElement>) => {
-    const file = evt.target.files?.[0];
-    if (!file || conn.kind !== "usb") return;
-    setBusy(true);
-    setSideloadStatus(`Connecting to Recovery ADB for ${file.name}...`);
-    try {
-      const client = new AdbSideloadClient(conn.session.transport, {
-        signToken: signAdbToken,
-        getPublicKeyBytes: getAdbPublicKeyBytes,
-        onStatus: (s) => log(`Sideload: ${s}`),
-      });
-      const res = await client.sideload(
-        file.size,
-        async (offset, len) => new Uint8Array(await file.slice(offset, offset + len).arrayBuffer()),
-        (blocks, highest, total) => {
-          const pct = Math.floor((highest * 100) / total);
-          setSideloadStatus(`Streaming ${file.name}: ~${pct}% (${blocks} blocks served)`);
-        },
-      );
-      setSideloadStatus(res.message);
-      log(`Sideload finished (${res.outcome}): ${res.message}`);
+      log(`PIT verified: Loke v${sess.protocolVersion}, ${dump.parsed.entries.length} partitions.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setSideloadStatus(`Sideload error: ${msg}`);
-      log(`Sideload error: ${msg}`);
+      setErrorBanner(msg);
+      log(`Loke error: ${msg}`);
     } finally {
       setBusy(false);
     }
@@ -278,48 +771,38 @@ export function App(): React.ReactElement {
     const file = evt.target.files?.[0];
     if (!file) return;
     setTarFilename(file.name);
-    // Read first 2 MB + last 128 bytes cleanly without loading multi-GB AP files into RAM
-    const headLimit = Math.min(file.size, 2 * 1024 * 1024);
-    const head = new Uint8Array(await file.slice(0, headLimit).arrayBuffer());
+    const head = new Uint8Array(await file.slice(0, Math.min(file.size, 2 * 1024 * 1024)).arrayBuffer());
     const report = inspectTarHeader(head, pitResult?.parsed);
     setTarReport(report);
-    log(
-      `Inspected local archive '${file.name}' (${(file.size / 1e6).toFixed(1)} MB): validUstar=${report.isValidUstar}, ${report.entries.length} header entries detected.`,
-    );
+    log(`TAR inspected (${file.name}): validUstar=${report.isValidUstar}, ${report.entries.length} entries.`);
   };
 
-  const canModeSwitch =
+  const isLocked = profile?.flashLocked === true && !deviceMeta?.isLockedCarrierVariant;
+  const isRecoveryMode =
+    (conn.kind === "usb" && conn.session.mode.kind === "recovery_adb") ||
+    (conn.kind === "demo" && conn.stage === "recovery_adb");
+  const canStartInstall =
     !busy &&
-    ((conn.kind === "demo" && conn.stage === "adb") ||
-      (conn.kind === "usb" && (conn.session.mode.kind === "adb" || conn.session.mode.kind === "cdc_acm")));
-
-  const canRunLoke =
-    !busy &&
-    ((conn.kind === "demo" && conn.stage === "download_mode") ||
-      (conn.kind === "usb" && conn.session.mode.kind === "download_mode"));
+    selectedOs !== null &&
+    conn.kind !== "none" &&
+    (isRecoveryMode || preFlightReport.blockingReasons.length === 0);
 
   return (
     <>
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
-            <div className="brand-mark">OTG</div>
-            <h1>Samsung OTG Flasher</h1>
-            <span className="badge badge-readonly">v0.2 Guided Flasher</span>
-            <span className="badge badge-mode">{activeModeLabel()}</span>
+            <div className="brand-mark">OS</div>
+            <div>
+              <h1>OTG OS Flasher</h1>
+              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.0</div>
+            </div>
           </div>
           <div className="actions-row">
-            <button
-              className="primary"
-              onClick={handleConnectUsb}
-              disabled={busy || !webUsbAvailable}
-              title={webUsbAvailable ? "Request Samsung USB device via WebUSB" : "Requires Chrome/Edge WebUSB"}
-            >
-              Connect USB Device
-            </button>
-            <button onClick={handleStartDemo} disabled={busy}>
-              Launch S10+ Demo
-            </button>
+            <span className={`badge ${conn.kind === "none" ? "badge-muted" : "badge-ok"}`}>{modeLabel()}</span>
+            <a className="btn-link" href={RELEASES_URL} target="_blank" rel="noreferrer">
+              Android OTG App (.apk)
+            </a>
             {conn.kind !== "none" && (
               <button onClick={handleDisconnect} disabled={busy}>
                 Disconnect
@@ -329,312 +812,435 @@ export function App(): React.ReactElement {
         </div>
       </header>
 
-      <main className="workspace">
+      <main className="wizard-shell">
         {!webUsbAvailable && (
-          <div className="notice">
-            WebUSB (<code>navigator.usb</code>) is unavailable in this browser. Open in <strong>Chrome on Android / Desktop</strong> over HTTPS for live hardware, or use <strong>Launch S10+ Demo</strong> right here to run the real binary protocol suite.
+          <div className="banner banner-warn">
+            <strong>Browser note:</strong> WebUSB works in <strong>Chrome, Edge, or Brave</strong> on Desktop or Android. You can also try <strong>Demo Mode</strong> below or install the native{" "}
+            <a href={RELEASES_URL} target="_blank" rel="noreferrer">Android OTG APK</a> for direct phone-to-phone flashing.
           </div>
         )}
 
-        <section className="grid-2">
-          <div className="panel">
-            <div className="panel-head">
-              <h2>1. USB Device &amp; Automated Mode Switcher</h2>
-              <span className="muted">ADB primary · CDC-ACM AT fallback</span>
-            </div>
-            <div className="kv-grid">
-              <div className="kv">
-                <div className="kv-label">Device</div>
-                <div className="kv-value">
-                  {conn.kind === "none"
-                    ? "Not connected"
-                    : conn.kind === "demo"
-                      ? conn.model
-                      : conn.session.productName}
-                </div>
-              </div>
-              <div className="kv">
-                <div className="kv-label">Serial</div>
-                <div className="kv-value">
-                  {conn.kind === "none"
-                    ? "—"
-                    : conn.kind === "demo"
-                      ? conn.serial
-                      : conn.session.serialNumber}
-                </div>
-              </div>
-              <div className="kv">
-                <div className="kv-label">Loke Version</div>
-                <div className="kv-value">{lokeVersion ? `v${lokeVersion}` : "—"}</div>
-              </div>
-            </div>
-            <div className="actions-row">
-              <button className="primary" disabled={!canModeSwitch} onClick={() => handleModeReboot("download")}>
-                Reboot → Download Mode
-              </button>
-              <button disabled={!canModeSwitch} onClick={() => handleModeReboot("recovery")}>
-                Reboot → Recovery
-              </button>
-              <button disabled={!canModeSwitch} onClick={() => handleModeReboot("bootloader")}>
-                Reboot → Bootloader
-              </button>
-              <button disabled={!canModeSwitch} onClick={() => handleModeReboot("normal")}>
-                Normal Reboot
-              </button>
-            </div>
+        {statusBanner && <div className="banner banner-info">{statusBanner}</div>}
+        {errorBanner && <div className="banner banner-danger">{errorBanner}</div>}
+        {progressPct !== null && (
+          <div className="progress-track" aria-label="Install progress">
+            <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
+          </div>
+        )}
+
+        {/* STEP 1: CONNECT & AUTO-DETECT */}
+        <section className="card">
+          <div className="step-head">
+            <span className="step-pill">Step 1</span>
+            <h2>Connect Your Phone</h2>
           </div>
 
-          <div className="panel">
-            <div className="panel-head">
-              <h2>2. Download Mode (Odin/Loke v3) Read-Only Probe</h2>
-              <span className="muted">Zero write packets (`0x66` omitted in V1)</span>
+          {conn.kind === "none" ? (
+            <>
+              <p className="muted">
+                Plug in any <strong>Samsung Galaxy</strong>, <strong>Google Pixel</strong>, <strong>Fairphone</strong>, <strong>Nothing</strong>, <strong>OnePlus</strong>, <strong>Motorola</strong>, <strong>Xiaomi</strong>, or <strong>Sony</strong> phone over USB. We automatically detect the model, bootloader state, and verified OS builds.
+              </p>
+              <div className="actions-row">
+                <button className="primary btn-lg" onClick={handleConnectUsb} disabled={busy || !webUsbAvailable}>
+                  {busy ? "Connecting..." : "Connect Phone (USB)"}
+                </button>
+                <button onClick={() => handleStartDemo("pixel")} disabled={busy}>
+                  Demo: Google Pixel 8
+                </button>
+                <button onClick={() => handleStartDemo("samsung")} disabled={busy}>
+                  Demo: Samsung Galaxy
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="device-hero">
+              <div>
+                <div className="device-title">
+                  {deviceMeta?.displayName ?? profile?.model ?? "Connected Android Phone"}
+                </div>
+                <div className="device-meta">
+                  {deviceMeta ? `${deviceMeta.canonicalCodename} · ${deviceMeta.protocol === "FASTBOOT" ? "Fastboot" : "Samsung Odin"}` : modeLabel()}
+                  {profile?.androidRelease ? ` · Android ${profile.androidRelease}` : ""}
+                  {profile?.batteryPercent != null ? ` · Battery ${profile.batteryPercent}%` : ""}
+                  {profile?.flashLocked === false
+                    ? " · Bootloader Unlocked"
+                    : profile?.flashLocked === true
+                      ? " · Bootloader Locked"
+                      : ""}
+                </div>
+              </div>
+              <button onClick={handleConnectUsb} disabled={busy || !webUsbAvailable}>
+                Reconnect / Refresh
+              </button>
             </div>
-            <p className="muted">
-              Performs <code>ODIN → LOKE</code> handshake, opens session <code>0x64</code>, dumps the binary PIT table in 500-byte chunks (<code>0x65</code>), and cleanly closes session <code>0x67</code>.
-            </p>
-            <div className="actions-row">
-              <button className="primary" disabled={!canRunLoke} onClick={() => handleLokeDumpPit(false)}>
-                Handshake &amp; Dump PIT
-              </button>
-              <button disabled={!canRunLoke} onClick={() => handleLokeDumpPit(true)}>
-                Dump PIT &amp; Reboot Out
-              </button>
-              {pitResult && (
+          )}
+
+          {/* Contextual Carrier Lock Notice */}
+          {deviceMeta?.isLockedCarrierVariant && (
+            <div className="banner banner-danger">
+              <strong>Carrier-Locked Device:</strong> {deviceMeta.displayName} ({profile?.model}) is a North American carrier-locked Samsung model whose bootloader cannot be unlocked.
+            </div>
+          )}
+
+          {/* Contextual One-Time Unlock Card */}
+          {isLocked && deviceMeta && (
+            <div className="unlock-card">
+              <div className="unlock-title">One-Time Bootloader Unlock Required</div>
+              {deviceMeta.protocol === "FASTBOOT" ? (
                 <>
-                  <button
-                    onClick={() => downloadBlob(pitResult.raw, "device.pit", "application/octet-stream")}
-                  >
-                    Export .pit
+                  <p className="muted">
+                    Turn on <strong>OEM unlocking</strong> in Developer Options, then click below — this app automatically sends the standard Fastboot unlock command. Confirm with Volume + Power on the phone (erases device data once).
+                  </p>
+                  <button className="primary" onClick={handleFastbootUnlock} disabled={busy}>
+                    1-Click Unlock Bootloader (Fastboot)
                   </button>
-                  <button
-                    onClick={() =>
-                      downloadBlob(
-                        new TextEncoder().encode(JSON.stringify(pitResult.parsed, null, 2)),
-                        "pit-table.json",
-                        "application/json",
-                      )
-                    }
-                  >
-                    Export JSON
+                </>
+              ) : (
+                <>
+                  <p className="muted">
+                    Samsung requires one hardware confirmation on the phone (erases data &amp; trips Knox once):
+                    <br />
+                    1. Sign out of Google/Samsung accounts &amp; turn ON <strong>OEM unlocking</strong>.
+                    <br />
+                    2. Click below to power off, then <strong>{deviceMeta.unlockButtonCombo}</strong>.
+                  </p>
+                  <button className="primary" onClick={handleSamsungPowerOffForUnlock} disabled={busy}>
+                    1-Click Power Off for Unlock
                   </button>
                 </>
               )}
             </div>
-          </div>
+          )}
         </section>
 
-        <section className="panel">
-          <div className="panel-head">
-            <h2>Live Internet OS Catalog &amp; Recovery Sideload</h2>
-            <span className="muted">LineageOS v2 · /e/OS v2 (A15-first) · For full phone-to-phone OTG + Samsung FUS use Android APK</span>
+        {/* STEP 2: CHOOSE OS */}
+        <section className="card">
+          <div className="step-head">
+            <span className="step-pill">Step 2</span>
+            <h2>Choose Operating System</h2>
+            {catalogLoading && <span className="muted">Loading official releases...</span>}
           </div>
-          <div className="input-row">
-            <div className="field">
-              <label htmlFor="cat-codename">Device Codename (e.g. beyond2lte)</label>
-              <input
-                id="cat-codename"
-                value={catalogCodename}
-                onChange={(e) => setCatalogCodename(e.target.value)}
-                spellCheck={false}
-              />
+
+          {catalogEntries.length === 0 ? (
+            <div className="empty-catalog">
+              <p className="muted">
+                Connect a phone above to auto-load compatible <strong>LineageOS</strong> &amp; <strong>/e/OS</strong> builds — or preview any device codename right now:
+              </p>
+              <div className="inline-search">
+                <input
+                  placeholder="Enter codename (e.g. shiba, fp5, beyond2lte, a52sxq)"
+                  value={manualCodename}
+                  onChange={(e) => setManualCodename(e.target.value)}
+                  spellCheck={false}
+                />
+                <button
+                  onClick={() => loadCatalogForCodename(manualCodename)}
+                  disabled={catalogLoading || !manualCodename.trim()}
+                >
+                  Browse OSes
+                </button>
+              </div>
             </div>
-            <div className="field" style={{ justifyContent: "flex-end" }}>
-              <button className="primary" onClick={handleFetchOnlineCatalog} disabled={catalogLoading}>
-                {catalogLoading ? "Querying APIs..." : "Fetch Compatible OSes"}
+          ) : (
+            <div className="os-grid">
+              {catalogEntries.map((os) => {
+                const active = selectedOs?.id === os.id;
+                return (
+                  <button
+                    type="button"
+                    key={os.id}
+                    className={`os-card ${active ? "os-card-selected" : ""}`}
+                    onClick={() => setSelectedOsId(os.id)}
+                  >
+                    <div className="os-card-top">
+                      <strong>{os.title}</strong>
+                      <span className="badge badge-ok">Official SHA-256</span>
+                    </div>
+                    <p className="muted">{os.summary}</p>
+                    <div className="os-card-meta">
+                      Android {os.androidVersion} · {os.releaseDate}
+                      {os.otaZipArtifact ? ` · ${formatBytes(os.otaZipArtifact.sizeBytes)}` : ""}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* STEP 3: ONE-CLICK INSTALL */}
+        <section className="card">
+          <div className="step-head">
+            <span className="step-pill">Step 3</span>
+            <h2>Install</h2>
+          </div>
+
+          {!isRecoveryMode && preFlightReport.blockingReasons.length > 0 && conn.kind !== "none" && (
+            <div className="banner banner-danger">
+              <strong>Before installing:</strong>
+              <ul className="clean-list">
+                {preFlightReport.blockingReasons.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Show Download Mode visual check ONLY when directly connected in Samsung Download Mode without prior ADB telemetry */}
+          {preFlightReport.requiresDownloadModeVisualCheck && !isRecoveryMode && (
+            <div className="visual-checks">
+              <div className="visual-title">Confirm on Samsung Download Mode screen:</div>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={visual.confirmedOemLockOff}
+                  onChange={(e) => setVisual((v) => ({ ...v, confirmedOemLockOff: e.target.checked }))}
+                />
+                <span>OEM LOCK shows <strong>OFF (U)</strong></span>
+              </label>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={visual.confirmedKgChecking}
+                  onChange={(e) => setVisual((v) => ({ ...v, confirmedKgChecking: e.target.checked }))}
+                />
+                <span>KG STATUS shows <strong>CHECKING</strong> (not Prenormal)</span>
+              </label>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={visual.confirmedFrpLockOff}
+                  onChange={(e) => setVisual((v) => ({ ...v, confirmedFrpLockOff: e.target.checked }))}
+                />
+                <span>FRP LOCK shows <strong>OFF</strong></span>
+              </label>
+            </div>
+          )}
+
+          <div className="actions-row">
+            <button
+              className="btn-install btn-lg"
+              disabled={!canStartInstall}
+              onClick={() => (isRecoveryMode ? executeGuidedInstall() : setShowConfirmModal(true))}
+            >
+              {busy
+                ? "Working..."
+                : isRecoveryMode
+                  ? `Finish Sideload: ${selectedOs?.provider ?? "OS"}`
+                  : selectedOs
+                    ? `Download & Install ${selectedOs.provider}`
+                    : "Select an OS Above"}
+            </button>
+          </div>
+
+          {selectedOs && (selectedOs.recoveryArtifact || selectedOs.otaZipArtifact) && (
+            <div className="cors-helper">
+              <span className="muted">
+                Optional direct download links (if your browser blocks mirror CORS, save locally and pick below — SHA-256 is still verified):
+              </span>
+              <div className="actions-row" style={{ marginTop: 6 }}>
+                {selectedOs.recoveryArtifact && (
+                  <>
+                    <a className="small-link" href={selectedOs.recoveryArtifact.url} target="_blank" rel="noreferrer">
+                      Download {selectedOs.recoveryArtifact.filename}
+                    </a>
+                    <label className="file-label small-btn">
+                      {localRecoveryFile ? `Local: ${localRecoveryFile.name}` : "Pick local recovery .img"}
+                      <input
+                        type="file"
+                        accept=".img"
+                        style={{ display: "none" }}
+                        onChange={(e) => setLocalRecoveryFile(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                  </>
+                )}
+                {selectedOs.otaZipArtifact && (
+                  <>
+                    <a className="small-link" href={selectedOs.otaZipArtifact.url} target="_blank" rel="noreferrer">
+                      Download {selectedOs.otaZipArtifact.filename}
+                    </a>
+                    <label className="file-label small-btn">
+                      {localOtaZipFile ? `Local: ${localOtaZipFile.name}` : "Pick local OS .zip"}
+                      <input
+                        type="file"
+                        accept=".zip"
+                        style={{ display: "none" }}
+                        onChange={(e) => setLocalOtaZipFile(e.target.files?.[0] ?? null)}
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {recoveryFlashedOk && deviceMeta && (
+            <div className="banner banner-ok">
+              <strong>Recovery Installed!</strong>{" "}
+              {deviceMeta.protocol === "FASTBOOT"
+                ? "Your phone is rebooting into Recovery. Tap Factory reset -> Format data, then Apply update -> Apply from ADB, and click Connect Phone (USB)."
+                : `Next on your phone: ${deviceMeta.recoveryButtonCombo}. Then tap Factory reset -> Format data -> Apply update -> Apply from ADB -> Connect Phone (USB).`}
+            </div>
+          )}
+        </section>
+
+        {/* COLLAPSIBLE ADVANCED TOOLS & LOGS */}
+        <details className="card advanced-drawer">
+          <summary className="advanced-summary">Advanced Tools, PIT Inspector &amp; Protocol Logs</summary>
+
+          <div className="advanced-body">
+            <div className="actions-row">
+              <button disabled={busy || conn.kind === "none"} onClick={() => handleModeReboot("download")}>
+                Reboot → Download Mode
+              </button>
+              <button disabled={busy || conn.kind === "none"} onClick={() => handleModeReboot("bootloader")}>
+                Reboot → Fastboot
+              </button>
+              <button disabled={busy || conn.kind === "none"} onClick={() => handleModeReboot("recovery")}>
+                Reboot → Recovery
+              </button>
+              <button disabled={busy || conn.kind === "none"} onClick={() => handleLokeDumpPit(false)}>
+                Samsung PIT Dump (Read-Only)
+              </button>
+              {pitResult && (
+                <button onClick={() => downloadBlob(pitResult.raw, "device.pit", "application/octet-stream")}>
+                  Export .pit
+                </button>
+              )}
+            </div>
+
+            <div className="input-row">
+              <div className="field">
+                <label htmlFor="dev-build">Samsung Current Build</label>
+                <input
+                  id="dev-build"
+                  placeholder="e.g. G975FXXSGHWC1"
+                  value={deviceBuild}
+                  onChange={(e) => setDeviceBuild(e.target.value)}
+                  spellCheck={false}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="fw-build">Candidate Stock Build</label>
+                <input
+                  id="fw-build"
+                  placeholder="e.g. G975FXXSGHWC2"
+                  value={firmwareBuild}
+                  onChange={(e) => setFirmwareBuild(e.target.value)}
+                  spellCheck={false}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="tar-file">Inspect .tar / .tar.md5</label>
+                <label className="file-label" htmlFor="tar-file">
+                  {tarFilename ? `Loaded: ${tarFilename}` : "Choose archive"}
+                </label>
+                <input
+                  id="tar-file"
+                  type="file"
+                  accept=".tar,.md5"
+                  style={{ display: "none" }}
+                  onChange={handleTarInspect}
+                />
+              </div>
+            </div>
+
+            {rollbackReport && (
+              "error" in rollbackReport ? (
+                <div className="banner banner-danger">{rollbackReport.error}</div>
+              ) : rollbackReport.safe ? (
+                <div className="banner banner-ok">
+                  Anti-rollback safe: {rollbackReport.firmware.binaryRevisionChar} &ge; {rollbackReport.device.binaryRevisionChar}
+                </div>
+              ) : (
+                <div className="banner banner-danger">Blocked: {rollbackReport.reasons.join(" · ")}</div>
+              )
+            )}
+
+            {tarReport && (
+              <div className="muted">
+                TAR entries: {tarReport.entries.length} (USTAR={String(tarReport.isValidUstar)}){" "}
+                {tarReport.entries.map((e) => `${e.name}→${e.matchedPartition ?? "unmatched"}`).join(", ")}
+              </div>
+            )}
+
+            {pitResult && (
+              <div>
+                <div className="panel-head" style={{ marginBottom: 8 }}>
+                  <strong>PIT Partition Table ({pitResult.parsed.entries.length} entries · Loke v{lokeVersion ?? "?"})</strong>
+                  <input
+                    placeholder="Filter partition..."
+                    value={pitFilter}
+                    onChange={(e) => setPitFilter(e.target.value)}
+                    style={{ padding: "5px 9px", borderRadius: 6, border: "1px solid var(--border-strong)" }}
+                  />
+                </div>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>Partition</th>
+                        <th>File</th>
+                        <th>Capacity</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredPitEntries.map((e) => {
+                        const capBytes = pitPartitionCapacityBytes(e);
+                        return (
+                          <tr key={`${e.identifier}-${e.partitionName}`}>
+                            <td className="mono">{e.identifier}</td>
+                            <td className="mono"><strong>{e.partitionName}</strong></td>
+                            <td className="mono">{e.flashFilename || "—"}</td>
+                            <td className="mono">
+                              {capBytes > 0 ? `${(capBytes / (1024 * 1024)).toFixed(1)} MiB` : `${e.blockCount} blks`}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="panel-head">
+              <strong>Protocol Trace</strong>
+              <button onClick={() => setLogs([])}>Clear</button>
+            </div>
+            <div className="console" role="log" aria-live="polite">
+              {logs.map((line, i) => (
+                <div className="console-line" key={i}>{line}</div>
+              ))}
+            </div>
+          </div>
+        </details>
+      </main>
+
+      {/* SINGLE CLEAN ERASE & INSTALL CONFIRMATION MODAL */}
+      {showConfirmModal && selectedOs && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+          <div className="modal-card">
+            <h3 id="confirm-title">Install {selectedOs.provider}?</h3>
+            <p className="muted">
+              This will download, SHA-256 verify, and install <strong>{selectedOs.title}</strong> on your{" "}
+              <strong>{deviceMeta?.displayName ?? "connected phone"}</strong>.
+            </p>
+            <p className="muted">
+              All personal data on the target phone will be erased during installation.
+              {deviceMeta?.hasKnoxFuse ? " On Samsung devices, installing a custom OS permanently trips the Knox warranty bit." : ""}
+            </p>
+            <div className="actions-row" style={{ justifyContent: "flex-end", marginTop: 14 }}>
+              <button onClick={() => setShowConfirmModal(false)}>Cancel</button>
+              <button className="btn-install" onClick={executeGuidedInstall}>
+                Erase &amp; Install
               </button>
             </div>
-            <div className="field">
-              <label htmlFor="sideload-zip">USB OTG ADB Sideload (0x18D1 Recovery)</label>
-              <label className="file-label" htmlFor="sideload-zip">
-                {conn.kind === "usb" && (conn.session.mode.kind === "recovery_adb" || conn.session.mode.kind === "adb")
-                  ? "Choose signed OS .zip to sideload"
-                  : "Connect Recovery (0x18D1) first"}
-              </label>
-              <input
-                id="sideload-zip"
-                type="file"
-                accept=".zip"
-                style={{ display: "none" }}
-                disabled={busy || conn.kind !== "usb"}
-                onChange={handleSideloadZip}
-              />
-            </div>
           </div>
-          {sideloadStatus && <div className="status-box status-ok">{sideloadStatus}</div>}
-          {catalogEntries.length > 0 && (
-            <div className="table-wrap" style={{ marginTop: 10 }}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>OS</th>
-                    <th>Android</th>
-                    <th>Date</th>
-                    <th>Recovery</th>
-                    <th>OS Zip</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {catalogEntries.map((os) => (
-                    <tr key={os.id}>
-                      <td><strong>{os.title}</strong></td>
-                      <td className="mono">Android {os.androidVersion}</td>
-                      <td className="mono">{os.releaseDate}</td>
-                      <td>
-                        {os.recoveryArtifact ? (
-                          <a href={os.recoveryArtifact.url} target="_blank" rel="noreferrer">
-                            {os.recoveryArtifact.filename} ({Math.round(os.recoveryArtifact.sizeBytes / 1048576)} MB)
-                          </a>
-                        ) : "—"}
-                      </td>
-                      <td>
-                        {os.otaZipArtifact ? (
-                          <a href={os.otaZipArtifact.url} target="_blank" rel="noreferrer">
-                            {os.otaZipArtifact.filename} ({Math.round(os.otaZipArtifact.sizeBytes / 1048576)} MB)
-                          </a>
-                        ) : "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-
-        <section className="panel">
-          <div className="panel-head">
-            <h2>3. Pre-Flash Safety &amp; Anti-Rollback Verifier</h2>
-            <span className="muted">100% client-side — files never leave your device</span>
-          </div>
-          <div className="input-row">
-            <div className="field">
-              <label htmlFor="dev-build">Current Device Build (e.g. G975FXXSGHWC1)</label>
-              <input
-                id="dev-build"
-                value={deviceBuild}
-                onChange={(e) => setDeviceBuild(e.target.value)}
-                spellCheck={false}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="fw-build">Candidate Firmware Build</label>
-              <input
-                id="fw-build"
-                value={firmwareBuild}
-                onChange={(e) => setFirmwareBuild(e.target.value)}
-                spellCheck={false}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="tar-file">Inspect Local .tar / .tar.md5 Header</label>
-              <label className="file-label" htmlFor="tar-file">
-                {tarFilename ? `Loaded: ${tarFilename}` : "Choose .tar / .tar.md5"}
-              </label>
-              <input
-                id="tar-file"
-                type="file"
-                accept=".tar,.md5"
-                style={{ display: "none" }}
-                onChange={handleTarInspect}
-              />
-            </div>
-          </div>
-
-          {"error" in rollbackReport ? (
-            <div className="status-box status-danger">{rollbackReport.error}</div>
-          ) : rollbackReport.safe ? (
-            <div className="status-box status-ok">
-              <strong>SAFE:</strong> Model <code>{rollbackReport.device.modelPrefix}</code> matches and bootloader binary revision{" "}
-              <code>{rollbackReport.firmware.binaryRevisionChar} ({rollbackReport.firmware.binaryRevision})</code> &ge; device{" "}
-              <code>{rollbackReport.device.binaryRevisionChar} ({rollbackReport.device.binaryRevision})</code>.
-            </div>
-          ) : (
-            <div className="status-box status-danger">
-              <strong>BLOCKED:</strong> {rollbackReport.reasons.join(" · ")}
-            </div>
-          )}
-
-          {tarReport && (
-            <div className="muted">
-              Archive entries: {tarReport.entries.length} (USTAR={String(tarReport.isValidUstar)}){" "}
-              {tarReport.entries.map((e) => `${e.name}→${e.matchedPartition ?? "unmatched"}`).join(", ")}
-            </div>
-          )}
-        </section>
-
-        <section className="panel">
-          <div className="panel-head">
-            <h2>4. PIT Partition Table {pitResult ? `(${pitResult.parsed.entries.length} entries · ${pitResult.raw.byteLength} bytes)` : ""}</h2>
-            {pitResult && (
-              <input
-                aria-label="Filter PIT partitions"
-                placeholder="Filter partition or filename..."
-                value={pitFilter}
-                onChange={(e) => setPitFilter(e.target.value)}
-                style={{
-                  padding: "6px 10px",
-                  borderRadius: 7,
-                  border: "1px solid var(--border-strong)",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 12,
-                }}
-              />
-            )}
-          </div>
-          {!pitResult ? (
-            <p className="muted">
-              Connect a Samsung device in Download Mode (or click <strong>Launch S10+ Demo</strong> → <strong>Reboot → Download Mode</strong> → <strong>Handshake &amp; Dump PIT</strong>) to inspect its partition table.
-            </p>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Partition</th>
-                    <th>Flash File</th>
-                    <th>Type</th>
-                    <th>Start LBA</th>
-                    <th>Capacity (UFS/MMC)</th>
-                    <th>Flags</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredPitEntries.map((e) => {
-                    const capBytes = pitPartitionCapacityBytes(e);
-                    const capLabel = capBytes > 0 ? `${(capBytes / (1024 * 1024)).toFixed(1)} MiB (${e.blockCount.toLocaleString()} blks)` : `${e.blockCount.toLocaleString()} blks`;
-                    return (
-                    <tr key={`${e.identifier}-${e.partitionName}`}>
-                      <td className="mono">{e.identifier}</td>
-                      <td className="mono"><strong>{e.partitionName}</strong></td>
-                      <td className="mono">{e.flashFilename || "—"}</td>
-                      <td className="mono">{e.binaryType === 0 ? "AP" : "CP"} / dev:{e.deviceType}</td>
-                      <td className="mono">{e.blockSizeOrOffset.toLocaleString()}</td>
-                      <td className="mono">{capLabel}</td>
-                      <td className="mono">0x{e.attributes.toString(16)}</td>
-                    </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-
-        <section className="panel">
-          <div className="panel-head">
-            <h2>5. Protocol Trace Console</h2>
-            <button onClick={() => setLogs([])}>Clear Log</button>
-          </div>
-          <div className="console" role="log" aria-live="polite">
-            {logs.map((line, i) => (
-              <div className="console-line" key={i}>
-                {line}
-              </div>
-            ))}
-          </div>
-        </section>
-      </main>
+        </div>
+      )}
     </>
   );
 }

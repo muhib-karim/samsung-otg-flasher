@@ -230,4 +230,67 @@ class ModeSwitcherTest {
         }
         assertTrue(ex.message.orEmpty().contains("timed out"))
     }
+
+    @Test
+    fun `classifies Fastboot across vendors and Pixel ADB vs Custom Recovery`() {
+        val fb = SamsungUsbClassifier.classify(
+            UsbDeviceDesc(GOOGLE_VID, 0x4EE0, listOf(UsbInterfaceDesc(0, 0xFF, 0x42, 0x03))),
+        )
+        assertTrue(fb is SamsungUsbMode.Fastboot)
+
+        val pixelAdb = SamsungUsbClassifier.classify(
+            UsbDeviceDesc(GOOGLE_VID, 0x4EE2, listOf(UsbInterfaceDesc(1, 0xFF, 0x42, 0x01))),
+        )
+        assertTrue(pixelAdb is SamsungUsbMode.Adb)
+
+        val oneplusAdb = SamsungUsbClassifier.classify(
+            UsbDeviceDesc(ONEPLUS_VID, 0x9011, listOf(UsbInterfaceDesc(0, 0xFF, 0x42, 0x01))),
+        )
+        assertTrue(oneplusAdb is SamsungUsbMode.Adb)
+    }
+
+    @Test
+    fun `FastbootClient inspects vars, flashes allowlisted recovery, and blocks forbidden partitions`() = runTest {
+        val image = ByteArray(1024) { (it and 0xFF).toByte() }
+        val sent = mutableListOf<String>()
+        val replies = ArrayDeque(
+            listOf(
+                "OKAYshiba".toByteArray(),
+                "OKAYyes".toByteArray(),
+                "OKAYa".toByteArray(),
+                "OKAY0x10000000".toByteArray(),
+                "OKAYripcurrent-1.0".toByteArray(),
+                "OKAYno".toByteArray(),
+                "OKAY12345678".toByteArray(),
+                "DATA00000400".toByteArray(),
+                "OKAY".toByteArray(),
+                "INFOwriting 'vendor_boot'...".toByteArray(),
+                "OKAY".toByteArray(),
+            ),
+        )
+        val transport = object : UsbBulkTransport {
+            override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int {
+                if (data.size <= 64) sent.add(String(data, Charsets.US_ASCII))
+                return data.size
+            }
+            override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray = replies.removeFirst()
+        }
+
+        val fb = FastbootClient(transport)
+        val info = fb.inspectDevice()
+        assertEquals("shiba", info.product)
+        assertEquals(true, info.unlocked)
+        assertEquals("a", info.currentSlot)
+        assertEquals(0x10000000L, info.maxDownloadSize)
+
+        val report = fb.flashSafePartition("vendor_boot", image)
+        assertEquals("vendor_boot", report.partition)
+        assertEquals(1024L, report.bytesWritten)
+        assertTrue(sent.contains("download:00000400"))
+        assertTrue(sent.contains("flash:vendor_boot"))
+
+        assertThrows(FastbootException::class.java) {
+            kotlinx.coroutines.runBlocking { fb.flashSafePartition("bootloader", image) }
+        }
+    }
 }

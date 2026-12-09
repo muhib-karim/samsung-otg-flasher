@@ -111,8 +111,8 @@ class OsCatalogAndSafetyTest {
         assertFalse(blocked.canFlashRecovery)
         assertFalse(blocked.canStartSideload)
         assertTrue(blocked.blockingReasons.any { it.contains("Android 12") })
-        assertTrue(blocked.blockingReasons.any { it.contains("LOCKED") })
-        assertTrue(blocked.blockingReasons.any { it.contains("account") })
+        assertTrue(blocked.blockingReasons.any { it.contains("locked", ignoreCase = true) })
+        assertTrue(blocked.blockingReasons.any { it.contains("account", ignoreCase = true) })
         assertTrue(blocked.blockingReasons.any { it.contains("35%") })
 
         val readyDevice = unsafeDevice.copy(
@@ -121,34 +121,89 @@ class OsCatalogAndSafetyTest {
             flashLocked = false,
             batteryPercent = 84,
             detectedAccountsCount = 0,
+            inspectedViaAdb = true,
         )
-        // Still blocked until visual KG/OEM/FRP & Knox consent are confirmed!
-        val awaitingVisual = PreFlightSafetyEngine.evaluate(
-            PreFlightContext(readyDevice, sampleOs, hostBatteryPercent = 78, hostFreeStorageGb = 40.0, recoveryVerifiedSha256 = true, otaZipVerifiedSha256 = true),
+        // ADB-verified unlocked phone only needs the single erase confirmation — NO redundant Download Mode checkboxes!
+        val awaitingConsent = PreFlightSafetyEngine.evaluate(
+            PreFlightContext(readyDevice, sampleOs, hostBatteryPercent = 35, hostFreeStorageGb = 40.0, recoveryVerifiedSha256 = true, otaZipVerifiedSha256 = true),
         )
-        assertFalse(awaitingVisual.canFlashRecovery)
-        assertTrue(awaitingVisual.gates.any { it.status == GateStatus.REQUIRES_VISUAL })
+        assertFalse(awaitingConsent.canFlashRecovery)
+        assertFalse(awaitingConsent.requiresDownloadModeVisualCheck)
+        assertEquals(1, awaitingConsent.gates.count { it.status == GateStatus.REQUIRES_VISUAL })
 
-        // All gates green once visual checks + Knox consent confirmed!
-        val green = PreFlightSafetyEngine.evaluate(
+        // Passes cleanly at 35% host battery with ONLY single erase consent!
+        val greenAdb = PreFlightSafetyEngine.evaluate(
             PreFlightContext(
                 readyDevice,
                 sampleOs,
-                hostBatteryPercent = 78,
+                hostBatteryPercent = 35,
                 hostFreeStorageGb = 40.0,
                 recoveryVerifiedSha256 = true,
                 otaZipVerifiedSha256 = true,
-                visual = VisualConfirmations(
-                    confirmedKgChecking = true,
-                    confirmedOemLockOff = true,
-                    confirmedFrpLockOff = true,
-                    confirmedKnoxAndWipeConsent = true,
-                ),
+                visual = VisualConfirmations(confirmedKnoxAndWipeConsent = true),
             ),
         )
-        assertTrue(green.canFlashRecovery)
-        assertTrue(green.canStartSideload)
-        assertTrue(green.blockingReasons.isEmpty())
+        assertTrue(greenAdb.canFlashRecovery)
+        assertTrue(greenAdb.canStartSideload)
+        assertTrue(greenAdb.blockingReasons.isEmpty())
+
+        // Direct Download Mode connect (no ADB) still enforces Samsung visual KG/OEM/FRP check!
+        val directDlDevice = readyDevice.copy(flashLocked = null, inspectedViaAdb = false)
+        val dlNeedsVisual = PreFlightSafetyEngine.evaluate(
+            PreFlightContext(
+                directDlDevice,
+                sampleOs,
+                hostBatteryPercent = 35,
+                hostFreeStorageGb = 40.0,
+                recoveryVerifiedSha256 = true,
+                otaZipVerifiedSha256 = true,
+                visual = VisualConfirmations(confirmedKnoxAndWipeConsent = true),
+            ),
+        )
+        assertTrue(dlNeedsVisual.requiresDownloadModeVisualCheck)
+        assertFalse(dlNeedsVisual.canFlashRecovery)
+
+        // Universal Fastboot device (Google Pixel 8 `shiba`) works with ZERO Samsung checks & vendor_boot.img!
+        val pixelOs = OsCatalogParsers.parseLineageV2(
+            "shiba",
+            """[{"version":"23.2","date":"2026-12-05","files":[{"filename":"vendor_boot.img","size":67108864,"sha256":"aaa","url":"https://mirrorbits.lineageos.org/vendor_boot.img"},{"filename":"lineage-23.2-shiba.zip","size":1200000000,"sha256":"bbb","url":"https://mirrorbits.lineageos.org/lineage-23.2-shiba.zip"}]}]""",
+        ).first()
+        assertEquals("vendor_boot", pixelOs.recoveryArtifact?.targetPartition)
+        assertFalse(pixelOs.requiresAndroid12Baseline)
+        val pixel = InspectedDeviceProfile(
+            codename = "shiba",
+            model = "Pixel 8",
+            manufacturer = "Google",
+            bootloaderVersion = "ripcurrent-1.0",
+            androidRelease = "15",
+            salesCode = "",
+            flashLocked = false,
+            knoxWarrantyBit = null,
+            batteryPercent = 45,
+            detectedAccountsCount = 0,
+            hasDeviceOwner = false,
+            isCustomOs = false,
+            isAbDevice = true,
+            deviceBanner = "device::shiba",
+        )
+        val pixelGreen = PreFlightSafetyEngine.evaluate(
+            PreFlightContext(
+                pixel,
+                pixelOs,
+                hostBatteryPercent = 25,
+                hostFreeStorageGb = 20.0,
+                recoveryVerifiedSha256 = true,
+                otaZipVerifiedSha256 = true,
+                visual = VisualConfirmations(confirmedKnoxAndWipeConsent = true),
+            ),
+        )
+        assertTrue(pixelGreen.canFlashRecovery)
+        assertFalse(pixelGreen.requiresDownloadModeVisualCheck)
+
+        // North American locked Snapdragon Samsung (SM-G975U / beyond2q) is cleanly blocked with clear explanation!
+        val usSnapdragon = DeviceRegistry.resolve("beyond2q", "SM-G975U", "samsung")
+        assertTrue(usSnapdragon.isLockedCarrierVariant)
+        assertEquals(SamsungButtonStyle.VOL_UP_VOL_DOWN, DeviceRegistry.resolve("a52sxq", "SM-A528B", "samsung").samsungButtonStyle)
     }
 
     @Test

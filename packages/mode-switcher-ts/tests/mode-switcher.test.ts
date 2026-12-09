@@ -2,7 +2,11 @@ import { describe, it, expect } from "vitest";
 import {
   SAMSUNG_VID,
   GOOGLE_VID,
+  ONEPLUS_VID,
+  SUPPORTED_ANDROID_VIDS,
   classifySamsungUsbDevice,
+  canonicalizeSamsungCodename,
+  FastbootClient,
   encodeAdbMessage,
   decodeAdbMessage,
   ADB_CMD_CNXN,
@@ -196,5 +200,94 @@ describe("Samsung CDC-ACM AT probe fallback", () => {
     expect(out.outcome).toBe("AWAITING_VISUAL_STATUS_0");
     expect(out.blocksServed).toBe(1);
     expect(out.bytesServed).toBe(70_000 - 65536);
+  });
+});
+
+describe("Universal multi-vendor Fastboot & codename canonicalization", () => {
+  it("classifies Fastboot and ADB across non-Samsung Android vendors", () => {
+    expect(SUPPORTED_ANDROID_VIDS).toContain(GOOGLE_VID);
+    expect(SUPPORTED_ANDROID_VIDS).toContain(ONEPLUS_VID);
+    expect(
+      classifySamsungUsbDevice({
+        vendorId: GOOGLE_VID,
+        productId: 0x4ee0,
+        interfaces: [{ interfaceNumber: 0, interfaceClass: 0xff, interfaceSubclass: 0x42, interfaceProtocol: 0x03 }],
+      }),
+    ).toEqual({ kind: "fastboot", vid: GOOGLE_VID, pid: 0x4ee0, interfaceNumber: 0 });
+
+    expect(
+      classifySamsungUsbDevice({
+        vendorId: ONEPLUS_VID,
+        productId: 0x9011,
+        interfaces: [{ interfaceNumber: 1, interfaceClass: 0xff, interfaceSubclass: 0x42, interfaceProtocol: 0x01 }],
+      }),
+    ).toEqual({ kind: "adb", vid: ONEPLUS_VID, pid: 0x9011, interfaceNumber: 1 });
+
+    expect(canonicalizeSamsungCodename("beyond2", "SM-G975F")).toBe("beyond2lte");
+    expect(canonicalizeSamsungCodename("beyond2q", "SM-G975U")).toBe("beyond2q");
+    expect(canonicalizeSamsungCodename("shiba", "Pixel 8")).toBe("shiba");
+  });
+
+  it("inspects Fastboot vars, flashes allowlisted recovery, and blocks critical bootloader partition", async () => {
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    const queue: Uint8Array[] = [];
+    const sentCmds: string[] = [];
+
+    const transport: UsbBulkTransport = {
+      async bulkOut(data) {
+        const text = dec.decode(data);
+        if (text.startsWith("getvar:")) {
+          sentCmds.push(text);
+          const v = text.slice("getvar:".length);
+          const replies: Record<string, string> = {
+            product: "OKAYshiba",
+            unlocked: "OKAYyes",
+            "current-slot": "OKAYa",
+            "max-download-size": "OKAY0x10000000",
+            "version-bootloader": "OKAYripcurrent-14.1",
+            "is-userspace": "OKAYno",
+            serialno: "PIXEL8DEMO",
+          };
+          queue.push(enc.encode(replies[v] ?? "FAILunknown"));
+        } else if (text.startsWith("download:")) {
+          sentCmds.push(text);
+          queue.push(enc.encode(`DATA${text.slice("download:".length)}`));
+        } else if (text.startsWith("flash:")) {
+          sentCmds.push(text);
+          queue.push(enc.encode("INFOWriting vendor_boot..."), enc.encode("OKAY"));
+        } else if (text === "flashing unlock") {
+          sentCmds.push(text);
+          queue.push(enc.encode("OKAY"));
+        } else {
+          // Raw image payload upload finished
+          queue.push(enc.encode("OKAY"));
+        }
+        return data.byteLength;
+      },
+      async bulkIn() {
+        const next = queue.shift();
+        if (!next) throw new Error("Fastboot mock queue empty");
+        return next;
+      },
+    };
+
+    const infos: string[] = [];
+    const fb = new FastbootClient(transport, (m) => infos.push(m));
+    const info = await fb.inspectDevice();
+    expect(info.product).toBe("shiba");
+    expect(info.unlocked).toBe(true);
+    expect(info.currentSlot).toBe("a");
+
+    await expect(fb.flashSafePartition("bootloader", new Uint8Array([1, 2, 3, 4]))).rejects.toThrow(/critical/i);
+    await expect(fb.flashSafePartition("userdata", new Uint8Array([1, 2, 3, 4]))).rejects.toThrow(/allowlist/i);
+
+    const img = new Uint8Array(1024).fill(0xab);
+    const report = await fb.flashSafePartition("vendor_boot", img);
+    expect(report.partition).toBe("vendor_boot");
+    expect(report.bytesWritten).toBe(1024);
+    expect(report.dryRun).toBe(false);
+    expect(infos).toContain("Writing vendor_boot...");
+    expect(sentCmds).toContain("flash:vendor_boot");
   });
 });

@@ -29,6 +29,7 @@ data class OsArtifact(
     val url: String,
     val sizeBytes: Long,
     val sha256Hex: String?,
+    val targetPartition: String = "recovery",
 )
 
 data class OsCatalogEntry(
@@ -74,6 +75,7 @@ object OsCatalogParsers {
         val files = latest.getAsJsonArray("files") ?: return emptyList()
 
         var recovery: OsArtifact? = null
+        var fallbackBoot: OsArtifact? = null
         var otaZip: OsArtifact? = null
         for (el in files) {
             val f = el.asJsonObject
@@ -83,13 +85,25 @@ object OsCatalogParsers {
             val sha = f.get("sha256")?.asString
             when {
                 name.equals("recovery.img", ignoreCase = true) ->
-                    recovery = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha)
+                    recovery = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = "recovery")
+                name.equals("vendor_boot.img", ignoreCase = true) && fallbackBoot == null ->
+                    fallbackBoot = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = "vendor_boot")
+                name.equals("boot.img", ignoreCase = true) && fallbackBoot == null ->
+                    fallbackBoot = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = "boot")
                 name.endsWith(".zip", ignoreCase = true) && name.contains(codename, ignoreCase = true) ->
                     otaZip = OsArtifact(ArtifactRole.OTA_ZIP, name, url, size, sha)
             }
         }
-        if (recovery == null || otaZip == null) return emptyList()
+        val selectedRecovery = recovery ?: fallbackBoot
+        if (selectedRecovery == null || otaZip == null) return emptyList()
         val androidVer = lineageVersionToAndroid(version)
+        val deviceMeta = DeviceRegistry.resolve(codename)
+        val warnings = buildList {
+            if (deviceMeta.requiresExynos9820Android12Baseline) {
+                add("Requires Stock Android 12 firmware baseline before install.")
+                add("Keep target battery >=50% during first reboot.")
+            }
+        }
         return listOf(
             OsCatalogEntry(
                 id = "lineage-$codename-$version-$date",
@@ -100,15 +114,12 @@ object OsCatalogParsers {
                 releaseDate = date,
                 codename = codename,
                 tier = OsTier.TIER_1_VERIFIED,
-                summary = "Clean, battery-focused AOSP Android $androidVer. Official SHA-256 verified recovery + signed OTA zip.",
-                recoveryArtifact = recovery,
+                summary = "Clean, battery-focused AOSP Android $androidVer. Official SHA-256 verified recovery + signed OS package.",
+                recoveryArtifact = selectedRecovery,
                 otaZipArtifact = otaZip,
-                warnings = listOf(
-                    "Requires Stock Android 12 firmware baseline before install.",
-                    "LineageOS OTA stages updated firmware (bota0/1/2) applied on first reboot — keep S10+ >=50% charged!",
-                ),
+                warnings = warnings,
                 requiresBootloaderUnlock = true,
-                requiresAndroid12Baseline = true,
+                requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
                 requiredHostStorageGb = 4,
             ),
         )
@@ -150,6 +161,7 @@ object OsCatalogParsers {
                 }
             }
             if (recovery == null || otaZip == null) continue
+            val deviceMeta = DeviceRegistry.resolve(codename)
             candidates.add(
                 EosCandidate(
                     androidVer = androidVer,
@@ -163,15 +175,14 @@ object OsCatalogParsers {
                         releaseDate = date,
                         codename = codename,
                         tier = OsTier.TIER_1_VERIFIED,
-                        summary = "Privacy-first de-Googled Android $androidVer with MicroG built-in. SHA-256 verified recovery + OTA zip.",
+                        summary = "Privacy-first de-Googled Android $androidVer with MicroG built-in. Official SHA-256 verified recovery + OS package.",
                         recoveryArtifact = recovery,
                         otaZipArtifact = otaZip,
-                        warnings = listOf(
-                            "Requires Stock Android 12 firmware baseline before install.",
-                            "Keep target battery >=50% during first boot after sideload.",
-                        ),
+                        warnings = if (deviceMeta.requiresExynos9820Android12Baseline) {
+                            listOf("Requires Stock Android 12 firmware baseline before install.")
+                        } else emptyList(),
                         requiresBootloaderUnlock = true,
-                        requiresAndroid12Baseline = true,
+                        requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
                         requiredHostStorageGb = 4,
                     ),
                 ),
@@ -198,6 +209,7 @@ object OsCatalogParsers {
             "${it.substring(0, 4)}-${it.substring(4, 6)}-${it.substring(6, 8)}"
         }.orEmpty()
 
+        val deviceMeta = DeviceRegistry.resolve(codename)
         return listOf(
             OsCatalogEntry(
                 id = "crdroid-$codename-$version-a$androidVersion",
@@ -208,15 +220,14 @@ object OsCatalogParsers {
                 releaseDate = date,
                 codename = codename,
                 tier = OsTier.TIER_2_ADVANCED,
-                summary = "Highly customizable LineageOS-based Android $androidVersion. APK-only (SourceForge mirror).",
+                summary = "Highly customizable LineageOS-based Android $androidVersion.",
                 recoveryArtifact = null,
                 otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, filename, url, size, sha),
                 warnings = listOf(
-                    "Tier-2 Advanced: crDroid OTA JSON does not provide a SHA-256 for recovery.img.",
-                    "Do NOT use legacy TWRP (lacks retrofit dynamic partition support); use crDroid/Lineage Recovery and expect a manual 'Install anyway: Yes' signature tap.",
+                    "Advanced build: recovery image is not listed with SHA-256 in crDroid OTA metadata.",
                 ),
                 requiresBootloaderUnlock = true,
-                requiresAndroid12Baseline = true,
+                requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
                 requiredHostStorageGb = 4,
             ),
         )
@@ -230,6 +241,7 @@ object OsCatalogParsers {
         val androidVer = osMatch?.groupValues?.get(1)?.toIntOrNull() ?: 12
         val normalizedModel = SamsungSafetyValidator.normalizeModelCode(model)
         val pda = versionTriplet.substringBefore('/')
+        val resolvedCodename = DeviceRegistry.inferSamsungCodenameFromModel(model) ?: normalizedModel.lowercase()
 
         return OsCatalogEntry(
             id = "samsung-stock-$normalizedModel-$csc-$pda",
@@ -238,7 +250,7 @@ object OsCatalogParsers {
             version = versionTriplet,
             androidVersion = androidVer,
             releaseDate = "Official Latest",
-            codename = if (normalizedModel == "G975F" || normalizedModel == "G975N") "beyond2lte" else normalizedModel.lowercase(),
+            codename = resolvedCodename,
             modelFilter = normalizedModel,
             tier = OsTier.STOCK_RECOVERY_ANCHOR,
             summary = "Guaranteed return-to-stock unbrick anchor (PDA $pda · Android $androidVer). Exact model $model only.",
@@ -267,18 +279,18 @@ class OsCatalogClient(
     suspend fun fetchCatalogForDevice(
         codename: String,
         model: String,
-        salesCode: String = "XSA",
+        salesCode: String = "",
     ): CatalogFetchResult {
         val entries = mutableListOf<OsCatalogEntry>()
         val errors = mutableListOf<String>()
         val cleanCodename = codename.trim().lowercase()
         val cleanModel = model.trim().uppercase()
-        val cleanCsc = salesCode.trim().uppercase().ifBlank { "XSA" }
+        val cleanCsc = salesCode.trim().uppercase()
 
         runCatching {
             val json = httpGet(
                 "https://download.lineageos.org/api/v2/devices/$cleanCodename/builds",
-                "samsung-otg-flasher/0.2",
+                "universal-otg-flasher/0.3",
             )
             entries.addAll(OsCatalogParsers.parseLineageV2(cleanCodename, json))
         }.onFailure { errors.add("LineageOS: ${it.message}") }
@@ -286,7 +298,7 @@ class OsCatalogClient(
         runCatching {
             val json = httpGet(
                 "https://images.ecloud.global/api/v2/devices/$cleanCodename/downloads",
-                "samsung-otg-flasher/0.2",
+                "universal-otg-flasher/0.3",
             )
             entries.addAll(OsCatalogParsers.parseEosV2(cleanCodename, json))
         }.onFailure { errors.add("/e/OS: ${it.message}") }
@@ -294,12 +306,12 @@ class OsCatalogClient(
         runCatching {
             val json = httpGet(
                 "https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/16.0/$cleanCodename.json",
-                "samsung-otg-flasher/0.2",
+                "universal-otg-flasher/0.3",
             )
             entries.addAll(OsCatalogParsers.parseCrDroidOta(cleanCodename, 16, json))
         }.onFailure { errors.add("crDroid 16: ${it.message}") }
 
-        if (cleanModel.startsWith("SM-")) {
+        if (cleanModel.startsWith("SM-") && cleanCsc.isNotBlank()) {
             runCatching {
                 // Samsung FOTA requires Kies2.0_FUS User-Agent (raw GET returns HTTP 403)
                 val xml = httpGet(

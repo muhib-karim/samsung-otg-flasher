@@ -1,0 +1,555 @@
+package dev.muhibkarim.samsungotg.app.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.muhibkarim.samsungotg.app.BuildConfig
+import dev.muhibkarim.samsungotg.app.usb.ShizukuState
+import dev.muhibkarim.samsungotg.catalog.*
+
+@Composable
+internal fun UniversalFlasherScreen(
+    state: UiState,
+    onScanUsb: () -> Unit,
+    onCancelActive: () -> Unit,
+    onBannerSecondaryAction: () -> Unit,
+    onRetryInspect: () -> Unit,
+    onDirectDownloadMode: () -> Unit,
+    onEnableAutoUsb: () -> Unit,
+    onOpenUsbSettings: () -> Unit,
+    onInstallAppUpdate: () -> Unit,
+    onCheckAppUpdate: () -> Unit,
+    onPrepareUnlock: () -> Unit,
+    onOneTapAutoCheck: () -> Unit,
+    onConfirmAndInstall: () -> Unit,
+    onSelectOs: (OsCatalogEntry) -> Unit,
+    onUpdateVisual: ((VisualConfirmations) -> VisualConfirmations) -> Unit,
+    onToggleUnlockWizard: () -> Unit,
+    onToggleAdvanced: () -> Unit,
+    onStartDemo: () -> Unit,
+    onReadOnlyPitTest: () -> Unit,
+    onFlashRecoveryDryRun: () -> Unit,
+    onRunSideload: () -> Unit,
+    onClearLog: () -> Unit,
+) {
+    val deviceMeta = remember(state.inspectedDevice) {
+        state.inspectedDevice?.let { d ->
+            DeviceRegistry.resolve(d.codename, d.model, d.manufacturer, d.brand, d.marketName)
+        }
+    }
+    val safety = remember(
+        state.inspectedDevice,
+        state.selectedOsId,
+        state.catalogEntries,
+        state.hostBatteryPercent,
+        state.hostFreeStorageGb,
+        state.recoverySha256,
+        state.otaZipSha256,
+        state.visualConfirmations,
+    ) {
+        PreFlightSafetyEngine.evaluate(
+            PreFlightContext(
+                device = state.inspectedDevice,
+                selectedOs = state.selectedOs,
+                hostBatteryPercent = state.hostBatteryPercent,
+                hostFreeStorageGb = state.hostFreeStorageGb,
+                recoveryVerifiedSha256 = state.recoverySha256 != null,
+                otaZipVerifiedSha256 = state.otaZipSha256 != null,
+                visual = state.visualConfirmations,
+            ),
+        )
+    }
+
+    var showInstallConfirmDialog by remember { mutableStateOf(false) }
+
+    val isConnected = state.modeLabel != "DISCONNECTED"
+    val installableEntries = remember(state.catalogEntries) {
+        state.catalogEntries.filter { it.tier != OsTier.STOCK_RECOVERY_ANCHOR }
+    }
+    val realBlockers = safety.gates.filter { it.status == GateStatus.BLOCK && it.id != "SHA256_INTEGRITY" }
+    val missingDownloadModeVisual = safety.requiresDownloadModeVisualCheck && (
+        !state.visualConfirmations.confirmedKgChecking ||
+            !state.visualConfirmations.confirmedOemLockOff ||
+            !state.visualConfirmations.confirmedFrpLockOff
+        )
+
+    if (showInstallConfirmDialog && state.selectedOs != null) {
+        val os = state.selectedOs!!
+        val targetName = deviceMeta?.displayName ?: "your connected phone"
+        val knoxNote = if (deviceMeta?.hasKnoxFuse == true) {
+            "\n\nNote: Installing a custom OS on Samsung permanently sets the Knox warranty bit (0x1)."
+        } else {
+            ""
+        }
+        AlertDialog(
+            onDismissRequest = { showInstallConfirmDialog = false },
+            title = { Text("Install ${os.provider} ${os.version}?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "All data on $targetName will be erased to cleanly install ${os.title}. Keep the USB cable connected during download and flashing.$knoxNote",
+                    fontSize = 13.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showInstallConfirmDialog = false
+                        onConfirmAndInstall()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                ) {
+                    Text("Erase & Install", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInstallConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF3F5F8)) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "OTG OS Flasher",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0F1C2E),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val badgeColor = if (isConnected) Color(0xFF0E7A48) else Color(0xFF64748B)
+                        val badgeText = when {
+                            state.demoMode -> "v${BuildConfig.VERSION_NAME} · Demo Mode"
+                            isConnected -> "v${BuildConfig.VERSION_NAME} · Connected (${state.modeLabel})"
+                            state.shizukuState == ShizukuState.READY -> "v${BuildConfig.VERSION_NAME} · Auto-USB Ready"
+                            else -> "v${BuildConfig.VERSION_NAME} · Samsung & Android Fastboot"
+                        }
+                        Text(badgeText, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = badgeColor)
+                    }
+                    OutlinedButton(onClick = onScanUsb, enabled = !state.busy) {
+                        Text("Scan", maxLines = 1)
+                    }
+                }
+            }
+
+            // Built-in 1-Tap In-App Update Banner
+            state.availableUpdate?.let { upd ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
+                        border = BorderStroke(1.dp, Color(0xFF0E7A48)),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Update Ready: ${upd.tagName}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF065F46))
+                                val mb = if (upd.apkSizeBytes > 0) "${"%.1f".format(upd.apkSizeBytes / (1024.0 * 1024.0))} MB · " else ""
+                                Text("${mb}Installs in-place (SHA-256 verified)", fontSize = 11.sp, color = Color(0xFF047857))
+                            }
+                            Button(
+                                onClick = onInstallAppUpdate,
+                                enabled = !state.busy,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                            ) {
+                                Text("Update", maxLines = 1, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Progress / Speed & ETA Banner
+            state.transferBanner?.let { tb ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
+                        border = BorderStroke(1.dp, Color(0xFF0B5FFF)),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(tb.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF0F1C2E), modifier = Modifier.weight(1f))
+                                if (tb.cancellable) {
+                                    TextButton(onClick = onCancelActive) {
+                                        Text("Cancel", color = Color(0xFFBE123C), fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+                            }
+                            tb.subtitle?.let { Text(it, fontSize = 12.sp, color = Color(0xFF1E3A8A)) }
+                            if (tb.indeterminate) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            } else {
+                                LinearProgressIndicator(progress = { (tb.percent / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                                Text(
+                                    "${tb.percent}%  ·  ${tb.speedLabel}  ·  ETA ${tb.etaLabel}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Color(0xFF0B5FFF),
+                                )
+                            }
+                            tb.secondaryActionLabel?.let { actionLabel ->
+                                Button(onClick = onBannerSecondaryAction, modifier = Modifier.fillMaxWidth()) {
+                                    Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Step 1: Connected Device
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("1. Target Phone", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF0F1C2E))
+                        Text(state.deviceSummary, fontSize = 13.sp, color = Color(0xFF334155))
+
+                        state.inspectedDevice?.let { d ->
+                            val meta = deviceMeta ?: DeviceRegistry.resolve(d.codename, d.model, d.manufacturer, d.brand, d.marketName)
+                            val lockLabel = when (d.flashLocked) {
+                                false -> "Unlocked"
+                                true -> "Locked"
+                                null -> if (meta.protocol == FlashProtocol.SAMSUNG_ODIN) "Verify on Download screen" else "Unknown"
+                            }
+                            val cardBg = if (d.flashLocked == true) Color(0xFFFFFBEB) else Color(0xFFECFDF5)
+                            val titleFg = if (d.flashLocked == true) Color(0xFF92400E) else Color(0xFF065F46)
+                            val subFg = if (d.flashLocked == true) Color(0xFFB45309) else Color(0xFF047857)
+                            val protoTag = if (meta.protocol == FlashProtocol.FASTBOOT) "Fastboot" else "Samsung Odin"
+
+                            Surface(color = cardBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(meta.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = titleFg)
+                                    Text(
+                                        "${d.model} (${meta.canonicalCodename}) · $protoTag",
+                                        fontSize = 12.sp,
+                                        color = subFg,
+                                    )
+                                    Text(
+                                        "Android ${d.androidRelease.ifBlank { "?" }} · Battery ${d.batteryPercent?.let { "$it%" } ?: "?"} · Bootloader: $lockLabel",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = subFg,
+                                    )
+                                }
+                            }
+                        }
+
+                        state.pipelineMessage?.let { msg ->
+                            val bg = if (state.isWarningMessage) Color(0xFFFEF3C7) else Color(0xFFF0F9FF)
+                            val fg = if (state.isWarningMessage) Color(0xFF92400E) else Color(0xFF0C4A6E)
+                            Surface(color = bg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(msg, fontSize = 12.sp, color = fg, modifier = Modifier.padding(10.dp))
+                            }
+                        }
+
+                        if (isConnected) {
+                            if (state.inspectedDevice == null && state.modeLabel == "ADB") {
+                                if (state.isSamsungConnected) {
+                                    Button(onClick = onDirectDownloadMode, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Boot Download Mode (No Popup Needed)", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                OutlinedButton(onClick = onRetryInspect, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Retry Connecting to Phone", maxLines = 1)
+                                }
+                            } else if (deviceMeta?.protocol == FlashProtocol.SAMSUNG_ODIN && state.modeLabel != "FASTBOOT") {
+                                OutlinedButton(onClick = onOneTapAutoCheck, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        if (state.modeLabel == "DOWNLOAD_MODE") "Verify Download Mode Link (Safe)"
+                                        else "Test Download Mode Link (Safe · Read-Only)",
+                                    )
+                                }
+                            }
+                        } else {
+                            when (state.shizukuState) {
+                                ShizukuState.NEEDS_PERMISSION -> {
+                                    Button(onClick = onEnableAutoUsb, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Enable Auto USB Host Mode (Shizuku)", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    OutlinedButton(onClick = onOpenUsbSettings, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Open Android USB Settings", maxLines = 1)
+                                    }
+                                }
+                                ShizukuState.READY -> {
+                                    Button(onClick = onEnableAutoUsb, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Auto-Switch USB to Host + Charging", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    OutlinedButton(onClick = onOpenUsbSettings, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Open Android USB Settings", maxLines = 1)
+                                    }
+                                }
+                                ShizukuState.NOT_RUNNING -> {
+                                    OutlinedButton(onClick = onOpenUsbSettings, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Open Android USB Settings", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Contextual Guided Bootloader Unlock Card (ONLY shown if connected phone is locked!)
+            if (state.inspectedDevice?.flashLocked == true && deviceMeta?.isLockedCarrierVariant != true) {
+                item {
+                    val meta = deviceMeta!!
+                    val isFastboot = meta.protocol == FlashProtocol.FASTBOOT
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB)),
+                        border = BorderStroke(1.dp, Color(0xFFD97706)),
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "One-Time Bootloader Unlock Required",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = Color(0xFF92400E),
+                            )
+                            Text(
+                                "Toggling 'OEM unlocking' in Android Settings only grants permission — ${meta.displayName}'s bootloader stays locked until confirmed once on the hardware screen (this erases the phone).",
+                                fontSize = 12.sp,
+                                color = Color(0xFF78350F),
+                            )
+                            Button(
+                                onClick = onPrepareUnlock,
+                                enabled = !state.busy,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    if (isFastboot) "Reboot & Unlock Bootloader (1-Tap)"
+                                    else "Power Off ${meta.displayName} to Start Unlock",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                if (isFastboot) {
+                                    "Next: ${meta.unlockButtonCombo()}. The phone will wipe and reboot unlocked."
+                                } else {
+                                    "1. Remove Google & Samsung accounts first.\n" +
+                                        "2. Tap the button above (or power off ${meta.displayName}).\n" +
+                                        "3. ${meta.unlockButtonCombo()} -> tap Volume Up to confirm.\n" +
+                                        "4. After reboot: skip account sign-in, connect Wi-Fi, re-enable USB Debugging, and plug back in."
+                                },
+                                fontSize = 12.sp,
+                                color = Color(0xFF78350F),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Step 2: Choose Operating System
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("2. Choose Operating System", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF0F1C2E))
+                        if (state.catalogLoading) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text("Finding compatible Android builds online...", fontSize = 13.sp, color = Color(0xFF475569))
+                        } else if (installableEntries.isEmpty()) {
+                            Text(
+                                if (state.inspectedDevice != null) {
+                                    "No official LineageOS / /e/OS / crDroid builds found online for '${deviceMeta?.canonicalCodename ?: state.inspectedDevice.codename}'."
+                                } else {
+                                    "Connect any supported Samsung or Android phone above to automatically load compatible OS versions."
+                                },
+                                fontSize = 13.sp,
+                                color = Color(0xFF64748B),
+                            )
+                        } else {
+                            installableEntries.forEach { entry ->
+                                val selected = entry.id == state.selectedOsId
+                                Surface(
+                                    onClick = { onSelectOs(entry) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) Color(0xFFEFF6FF) else Color(0xFFF8FAFC),
+                                    border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF0B5FFF) else Color(0xFFCBD5E1)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text(entry.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF0F1C2E), modifier = Modifier.weight(1f))
+                                            val tag = if (entry.tier == OsTier.TIER_1_VERIFIED) "Verified" else "Advanced"
+                                            Text(tag, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0E7A48))
+                                        }
+                                        Text(entry.summary, fontSize = 12.sp, color = Color(0xFF475569))
+                                        val gb = entry.otaZipArtifact?.sizeBytes?.let { "${"%.2f".format(it / (1024.0 * 1024.0 * 1024.0))} GB" } ?: ""
+                                        Text("Android ${entry.androidVersion} · ${entry.releaseDate}${if (gb.isNotEmpty()) " · $gb" else ""}", fontSize = 11.sp, color = Color(0xFF0B5FFF))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Step 3: 1-Tap Install
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("3. Install", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF0F1C2E))
+
+                        if (realBlockers.isNotEmpty() && state.selectedOs != null) {
+                            Surface(color = Color(0xFFFFF1F2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Action needed first:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF9F1239))
+                                    realBlockers.forEach { g ->
+                                        Text("• ${g.detail}", fontSize = 12.sp, color = Color(0xFF881337))
+                                    }
+                                }
+                            }
+                        }
+
+                        // Only show Download Mode visual checkboxes if Samsung device was connected directly in Download Mode without ADB!
+                        if (state.selectedOs != null && safety.requiresDownloadModeVisualCheck) {
+                            HorizontalDivider()
+                            Text("Confirm on your phone's Download Mode screen:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF334155))
+                            SimpleCheckRow("KG STATUS shows CHECKING", state.visualConfirmations.confirmedKgChecking) { v ->
+                                onUpdateVisual { it.copy(confirmedKgChecking = v) }
+                            }
+                            SimpleCheckRow("OEM LOCK shows OFF (U)", state.visualConfirmations.confirmedOemLockOff) { v ->
+                                onUpdateVisual { it.copy(confirmedOemLockOff = v) }
+                            }
+                            SimpleCheckRow("FRP LOCK shows OFF", state.visualConfirmations.confirmedFrpLockOff) { v ->
+                                onUpdateVisual { it.copy(confirmedFrpLockOff = v) }
+                            }
+                        }
+
+                        val canTapInstall = !state.busy &&
+                            state.selectedOs != null &&
+                            state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR &&
+                            realBlockers.isEmpty() &&
+                            !missingDownloadModeVisual
+
+                        Button(
+                            onClick = { showInstallConfirmDialog = true },
+                            enabled = canTapInstall,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                        ) {
+                            Text(
+                                state.selectedOs?.let { "Install ${it.provider} ${it.version}" } ?: "Select an OS in Step 2",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        state.sideloadStatusBanner?.let { banner ->
+                            Surface(color = Color(0xFFECFDF5), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(banner, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF065F46), modifier = Modifier.padding(10.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Advanced Tools & Logs
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onToggleAdvanced, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (state.showAdvanced) "Hide Advanced & Logs ▲" else "Advanced Tools & Logs ▼", color = Color(0xFF475569))
+                        }
+                        if (state.showAdvanced) {
+                            Text(
+                                "v${BuildConfig.VERSION_NAME} · Shizuku ${state.shizukuState.name} · Host ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)} GB free · Loke ${state.lokeVersion?.let { "v$it" } ?: "—"} · PIT ${state.pitData?.entries?.size ?: 0}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFF475569),
+                            )
+                            state.updateStatusMessage?.let { updMsg ->
+                                Text(updMsg, fontSize = 11.sp, color = Color(0xFF0B5FFF), fontWeight = FontWeight.Medium)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onCheckAppUpdate, enabled = !state.checkingUpdate && !state.busy, modifier = Modifier.weight(1f)) {
+                                    Text(if (state.checkingUpdate) "Checking..." else "Check Update", fontSize = 12.sp, maxLines = 1)
+                                }
+                                state.availableUpdate?.let { upd ->
+                                    Button(
+                                        onClick = onInstallAppUpdate,
+                                        enabled = !state.busy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                                        modifier = Modifier.weight(1.2f),
+                                    ) {
+                                        Text("Update ${upd.tagName}", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                } ?: OutlinedButton(onClick = onStartDemo, enabled = !state.busy, modifier = Modifier.weight(1f)) {
+                                    Text("Demo", fontSize = 12.sp, maxLines = 1)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onReadOnlyPitTest, enabled = !state.busy && (state.modeLabel == "DOWNLOAD_MODE" || state.modeLabel == "DEMO:DOWNLOAD_MODE"), modifier = Modifier.weight(1f)) {
+                                    Text("PIT Dump", fontSize = 12.sp, maxLines = 1)
+                                }
+                                OutlinedButton(onClick = onFlashRecoveryDryRun, enabled = !state.busy && state.recoverySha256 != null, modifier = Modifier.weight(1f)) {
+                                    Text("Dry-Run", fontSize = 12.sp, maxLines = 1)
+                                }
+                                OutlinedButton(onClick = onRunSideload, enabled = !state.busy && state.otaZipSha256 != null, modifier = Modifier.weight(1f)) {
+                                    Text("Sideload", fontSize = 12.sp, maxLines = 1)
+                                }
+                            }
+                            Surface(color = Color(0xFF0D1520), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Trace Log (otg_trace.log)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        TextButton(onClick = onClearLog) { Text("Clear", color = Color(0xFF93C5FD), fontSize = 11.sp) }
+                                    }
+                                    state.logs.takeLast(16).forEach { line ->
+                                        Text(line, color = Color(0xFFD5E2F2), fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimpleCheckRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Text(label, fontSize = 12.sp, color = Color(0xFF1E293B), modifier = Modifier.padding(start = 4.dp))
+    }
+}

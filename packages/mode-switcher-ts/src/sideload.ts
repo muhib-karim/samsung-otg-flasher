@@ -21,6 +21,9 @@ import {
 export interface InspectedDeviceProfile {
   codename: string;
   model: string;
+  manufacturer?: string;
+  brand?: string;
+  marketName?: string;
   bootloaderVersion: string;
   androidRelease: string;
   salesCode: string;
@@ -30,7 +33,24 @@ export interface InspectedDeviceProfile {
   detectedAccountsCount: number;
   hasDeviceOwner: boolean;
   isCustomOs: boolean;
+  isAbDevice?: boolean;
+  inspectedViaAdb?: boolean;
   deviceBanner: string;
+}
+
+export function canonicalizeSamsungCodename(rawDevice: string, model: string): string {
+  const dev = rawDevice.trim().toLowerCase();
+  const normModel = model.trim().toUpperCase().replace(/^SM-/, "");
+  if ((dev === "beyond2" || dev === "beyond2ltexx") && (normModel.startsWith("G975F") || normModel.startsWith("G975N"))) {
+    return "beyond2lte";
+  }
+  if ((dev === "beyond1" || dev === "beyond1ltexx") && (normModel.startsWith("G973F") || normModel.startsWith("G973N"))) {
+    return "beyond1lte";
+  }
+  if ((dev === "beyond0" || dev === "beyond0ltexx") && (normModel.startsWith("G970F") || normModel.startsWith("G970N"))) {
+    return "beyond0lte";
+  }
+  return dev || "unknown";
 }
 
 export class BufferedUsbReader {
@@ -69,15 +89,27 @@ export function parseDeviceInspectionOutput(raw: string, deviceBanner: string): 
     if (eq > 0) kv[line.slice(0, eq).trim().toUpperCase()] = line.slice(eq + 1).trim();
   }
   const model = kv["MODEL"] || kv["PROD_MODEL"] || "UNKNOWN";
-  const flashLocked = kv["FLASH_LOCKED"] === "1" ? true : kv["FLASH_LOCKED"] === "0" ? false : null;
+  const flashLocked =
+    kv["FLASH_LOCKED"] === "1"
+      ? true
+      : kv["FLASH_LOCKED"] === "0"
+        ? false
+        : kv["VERIFIED_BOOT"]?.toLowerCase() === "orange"
+          ? false
+          : kv["VERIFIED_BOOT"]?.toLowerCase() === "green"
+            ? true
+            : null;
   const parseIntOrNull = (v?: string): number | null => {
     if (!v) return null;
     const n = Number.parseInt(v, 10);
     return Number.isFinite(n) ? n : null;
   };
   return {
-    codename: kv["DEVICE"] || "unknown",
+    codename: canonicalizeSamsungCodename(kv["DEVICE"] || "", model),
     model,
+    manufacturer: kv["MANUFACTURER"] || "",
+    brand: kv["BRAND"] || "",
+    marketName: kv["MARKET_NAME"] || "",
     bootloaderVersion: kv["BOOTLOADER"] || "",
     androidRelease: kv["RELEASE"] || "",
     salesCode: kv["CSC"] || "",
@@ -87,6 +119,8 @@ export function parseDeviceInspectionOutput(raw: string, deviceBanner: string): 
     detectedAccountsCount: parseIntOrNull(kv["ACCOUNTS"]) ?? 0,
     hasDeviceOwner: (parseIntOrNull(kv["DEVOWNER"]) ?? 0) > 0,
     isCustomOs: Boolean(kv["LINEAGE"] || kv["CRD"] || kv["EOS"]),
+    isAbDevice: kv["AB_UPDATE"]?.toLowerCase() === "true",
+    inspectedViaAdb: true,
     deviceBanner,
   };
 }
@@ -232,6 +266,125 @@ export class AdbSideloadClient {
         highestOffset = Math.max(highestOffset, offset + chunk.byteLength);
         onProgress?.(blocksServed, highestOffset, fileSize);
       }
+    }
+  }
+}
+
+export class AdbDeviceInspectorClient {
+  private readonly reader: BufferedUsbReader;
+  private readonly timeoutMs: number;
+
+  constructor(
+    private readonly transport: UsbBulkTransport,
+    private readonly options: AdbClientOptions,
+  ) {
+    this.reader = new BufferedUsbReader(transport);
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  private async send(cmd: number, arg0: number, arg1: number, payload: Uint8Array, t = this.timeoutMs): Promise<void> {
+    const frame = encodeAdbMessage(cmd, arg0, arg1, payload);
+    await this.transport.bulkOut(frame.header, t);
+    if (frame.payload.byteLength > 0) {
+      await this.transport.bulkOut(frame.payload, t);
+      if (frame.payload.byteLength % 512 === 0 && this.transport.sendZlp) {
+        await this.transport.sendZlp(t);
+      }
+    }
+  }
+
+  private async recv(t = this.timeoutMs): Promise<AdbMessage> {
+    const hdr = await this.reader.readExact(ADB_HEADER_SIZE, t);
+    const view = new DataView(hdr.buffer, hdr.byteOffset, hdr.byteLength);
+    const len = view.getUint32(12, true);
+    const payload = len > 0 ? await this.reader.readExact(len, t) : new Uint8Array(0);
+    return decodeAdbMessage(hdr, payload);
+  }
+
+  private async connect(): Promise<string> {
+    this.options.onStatus?.("CONNECTING");
+    await this.send(ADB_CMD_CNXN, ADB_VERSION, ADB_MAXDATA, new TextEncoder().encode("host::features=stat_v2\0"));
+    let signed = false;
+    for (let i = 0; i < 12; i++) {
+      const frame = await this.recv();
+      if (frame.command === ADB_CMD_CNXN) {
+        this.options.onStatus?.("CONNECTED");
+        return new TextDecoder().decode(frame.payload).replace(/\0+$/, "");
+      }
+      if (frame.command === ADB_CMD_AUTH && frame.arg0 === ADB_AUTH_TOKEN) {
+        this.options.onStatus?.("AWAITING_ADB_RSA_CONFIRMATION");
+        if (!signed) {
+          signed = true;
+          await this.send(ADB_CMD_AUTH, ADB_AUTH_SIGNATURE, 0, await this.options.signToken(frame.payload));
+        } else {
+          await this.send(ADB_CMD_AUTH, ADB_AUTH_RSAPUBLICKEY, 0, await this.options.getPublicKeyBytes());
+        }
+      }
+    }
+    throw new Error("ADB handshake did not return CNXN");
+  }
+
+  async runShell(command: string): Promise<string> {
+    const localId = 9;
+    await this.send(ADB_CMD_OPEN, localId, 0, new TextEncoder().encode(`shell:${command}\0`));
+    const decoder = new TextDecoder();
+    let out = "";
+    let remoteId = 0;
+    while (true) {
+      const frame = await this.recv();
+      if (frame.command === ADB_CMD_OKAY) {
+        remoteId = frame.arg0;
+      } else if (frame.command === ADB_CMD_WRTE) {
+        remoteId = frame.arg0;
+        out += decoder.decode(frame.payload, { stream: true });
+        await this.send(ADB_CMD_OKAY, localId, remoteId, new Uint8Array(0));
+      } else {
+        if (remoteId !== 0) {
+          try {
+            await this.send(ADB_CMD_CLSE, localId, remoteId, new Uint8Array(0));
+          } catch {
+            // ignore
+          }
+        }
+        break;
+      }
+    }
+    return out;
+  }
+
+  async inspect(): Promise<InspectedDeviceProfile> {
+    const banner = await this.connect();
+    const cmd = [
+      "echo DEVICE=$(getprop ro.product.device)",
+      "echo MODEL=$(getprop ro.boot.em.model)",
+      "echo PROD_MODEL=$(getprop ro.product.model)",
+      "echo MANUFACTURER=$(getprop ro.product.manufacturer)",
+      "echo BRAND=$(getprop ro.product.brand)",
+      "echo MARKET_NAME=$(getprop ro.product.marketname)",
+      "echo BOOTLOADER=$(getprop ro.boot.bootloader)",
+      "echo RELEASE=$(getprop ro.build.version.release)",
+      "echo CSC=$(getprop ro.csc.sales_code)",
+      "echo FLASH_LOCKED=$(getprop ro.boot.flash.locked)",
+      "echo VERIFIED_BOOT=$(getprop ro.boot.verifiedbootstate)",
+      "echo WARRANTY_BIT=$(getprop ro.boot.warranty_bit)",
+      "echo AB_UPDATE=$(getprop ro.build.ab_update)",
+      "echo LINEAGE=$(getprop ro.lineage.version)",
+      "echo CRD=$(getprop ro.crdroid.version)",
+      "echo EOS=$(getprop ro.e.version)",
+      "echo BATTERY=$(dumpsys battery 2>/dev/null | grep -m1 'level:' | tr -dc '0-9')",
+      "echo ACCOUNTS=$(dumpsys account 2>/dev/null | grep -Ec 'type=(com\\.google|com\\.osp\\.app\\.signin)' || echo 0)",
+      "echo DEVOWNER=$(dumpsys device_policy 2>/dev/null | grep -c 'Device Owner:' || echo 0)",
+    ].join("; ");
+    const output = await this.runShell(cmd);
+    return parseDeviceInspectionOutput(output, banner);
+  }
+
+  async powerOff(): Promise<void> {
+    await this.connect();
+    try {
+      await this.runShell("reboot -p || svc power shutdown");
+    } catch {
+      // disconnects immediately
     }
   }
 }

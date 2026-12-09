@@ -10,7 +10,32 @@ import kotlin.math.min
 
 const val SAMSUNG_VID = 0x04E8
 const val GOOGLE_VID = 0x18D1
+const val ONEPLUS_VID = 0x2A70
+const val MOTOROLA_VID = 0x22B8
+const val XIAOMI_VID = 0x2717
+const val FAIRPHONE_VID = 0x2E17
+const val NOTHING_VID = 0x2B4C
+const val SONY_VID = 0x0FCE
+const val ASUS_VID = 0x0B05
+const val LENOVO_VID = 0x17EF
+const val OPPO_VID = 0x22D9
+
+val SUPPORTED_ANDROID_VIDS = setOf(
+    SAMSUNG_VID,
+    GOOGLE_VID,
+    ONEPLUS_VID,
+    MOTOROLA_VID,
+    XIAOMI_VID,
+    FAIRPHONE_VID,
+    NOTHING_VID,
+    SONY_VID,
+    ASUS_VID,
+    LENOVO_VID,
+    OPPO_VID,
+)
+
 val SAMSUNG_DOWNLOAD_PIDS = setOf(0x685D, 0x68C3, 0x6601)
+val GOOGLE_RECOVERY_PIDS = setOf(0x4EE7, 0xD001)
 
 data class UsbInterfaceDesc(
     val interfaceNumber: Int,
@@ -30,8 +55,10 @@ sealed interface SamsungUsbMode {
     val vid: Int
     val pid: Int
     data class Adb(override val vid: Int, override val pid: Int, val interfaceNumber: Int) : SamsungUsbMode
-    /** Custom Recovery (LineageOS / /e/OS / crDroid) exposes Google VID 0x18D1, PID 0x4EE7 with ADB/Sideload. */
+    /** Custom Recovery (LineageOS / /e/OS / crDroid) exposes Google VID 0x18D1, PID 0x4EE7/0xD001 with ADB/Sideload. */
     data class RecoveryAdb(override val vid: Int, override val pid: Int, val interfaceNumber: Int) : SamsungUsbMode
+    /** Standard AOSP Fastboot bootloader/fastbootd interface (0xFF / 0x42 / 0x03) across Pixel, OnePlus, Fairphone, Nothing, Motorola, Xiaomi, etc. */
+    data class Fastboot(override val vid: Int, override val pid: Int, val interfaceNumber: Int) : SamsungUsbMode
     data class DownloadMode(override val vid: Int, override val pid: Int, val interfaceNumber: Int) : SamsungUsbMode
     data class CdcAcm(override val vid: Int, override val pid: Int, val interfaceNumber: Int) : SamsungUsbMode
     data class Unknown(override val vid: Int, override val pid: Int) : SamsungUsbMode
@@ -41,21 +68,34 @@ enum class RebootTarget(val streamName: String) {
     DOWNLOAD("reboot:download\u0000"),
     RECOVERY("reboot:recovery\u0000"),
     BOOTLOADER("reboot:bootloader\u0000"),
+    FASTBOOTD("reboot:fastboot\u0000"),
     NORMAL("reboot:\u0000"),
 }
 
 object SamsungUsbClassifier {
     fun classify(desc: UsbDeviceDesc): SamsungUsbMode {
+        val fastboot = desc.interfaces.firstOrNull {
+            it.interfaceClass == 0xFF && it.interfaceSubclass == 0x42 && it.interfaceProtocol == 0x03
+        }
+        if (fastboot != null) {
+            return SamsungUsbMode.Fastboot(desc.vendorId, desc.productId, fastboot.interfaceNumber)
+        }
+
         val adb = desc.interfaces.firstOrNull {
             it.interfaceClass == 0xFF && it.interfaceSubclass == 0x42 && it.interfaceProtocol == 0x01
         }
-        if (desc.vendorId == GOOGLE_VID) {
-            if (adb != null) return SamsungUsbMode.RecoveryAdb(desc.vendorId, desc.productId, adb.interfaceNumber)
-            return SamsungUsbMode.Unknown(desc.vendorId, desc.productId)
+        if (adb != null) {
+            val isRecovery = (desc.vendorId == GOOGLE_VID && desc.productId in GOOGLE_RECOVERY_PIDS) ||
+                (desc.productName?.contains("recovery", ignoreCase = true) == true) ||
+                (desc.productName?.contains("sideload", ignoreCase = true) == true)
+            if (isRecovery) {
+                return SamsungUsbMode.RecoveryAdb(desc.vendorId, desc.productId, adb.interfaceNumber)
+            }
+            return SamsungUsbMode.Adb(desc.vendorId, desc.productId, adb.interfaceNumber)
         }
+
         if (desc.vendorId != SAMSUNG_VID) return SamsungUsbMode.Unknown(desc.vendorId, desc.productId)
 
-        if (adb != null) return SamsungUsbMode.Adb(desc.vendorId, desc.productId, adb.interfaceNumber)
         if (desc.productId in SAMSUNG_DOWNLOAD_PIDS) {
             val dataIf = desc.interfaces.firstOrNull { it.interfaceClass == 0x0A }
             return SamsungUsbMode.DownloadMode(desc.vendorId, desc.productId, dataIf?.interfaceNumber ?: 1)
