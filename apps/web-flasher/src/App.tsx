@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   LokeControlledWriter,
   LokeReadOnlyClient,
@@ -121,6 +121,8 @@ export function App(): React.ReactElement {
   });
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [recoveryFlashedOk, setRecoveryFlashedOk] = useState(false);
+  const [waitingRecoveryReboot, setWaitingRecoveryReboot] = useState(false);
+  const recoveryRebootResolverRef = useRef<((reboot: boolean) => void) | null>(null);
 
   // Optional local override files (in case a remote CDN blocks browser CORS)
   const [localRecoveryFile, setLocalRecoveryFile] = useState<File | null>(null);
@@ -708,7 +710,7 @@ export function App(): React.ReactElement {
           localRecoveryFile,
           selectedOs.recoveryArtifact.filename,
         );
-        setStatusBanner("Flashing verified Recovery partition via Odin/Loke v3 (--no-reboot)...");
+        setStatusBanner("Flashing verified Recovery partition via Odin/Loke v3...");
         const writer = new LokeControlledWriter(conn.session.transport, 5000, 3000);
         await writer.handshake();
         const sess = await writer.beginSession();
@@ -723,12 +725,27 @@ export function App(): React.ReactElement {
           dryRun: false,
           onProgress: (p) => setProgressPct(Math.round((p.bytesSent * 100) / Math.max(1, p.totalBytes))),
         });
-        await writer.endSession(false);
-        setRecoveryFlashedOk(true);
         setProgressPct(100);
-        setStatusBanner(
-          `Recovery flashed safely! Next on your phone: ${deviceMeta?.recoveryButtonCombo ?? "Hold Vol Down + Power until black, then immediately switch to Recovery buttons"}. In Recovery: Format Data -> Apply from ADB -> click 'Connect Phone (USB)' to finish!`,
-        );
+        setWaitingRecoveryReboot(true);
+        setStatusBanner("Recovery installed! Calmly hold your Recovery buttons on the phone, then click 'Reboot Into Recovery Now' below (no finger-swapping!).");
+        const shouldReboot = await new Promise<boolean>((resolve) => {
+          recoveryRebootResolverRef.current = resolve;
+        });
+        recoveryRebootResolverRef.current = null;
+        setWaitingRecoveryReboot(false);
+        try {
+          await writer.endSession(shouldReboot);
+        } catch {
+          // Device reboots cleanly out of Download Mode
+        }
+        if (shouldReboot) {
+          await conn.session.close();
+          setConn({ kind: "none" });
+          setRecoveryFlashedOk(true);
+          setStatusBanner(
+            "Rebooting into Custom Recovery! Keep holding until Recovery opens -> tap Factory reset -> Format data -> Apply update -> Apply from ADB -> click 'Connect Phone (USB)' to finish!",
+          );
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -795,7 +812,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.2</div>
+              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.3</div>
             </div>
           </div>
           <div className="actions-row">
@@ -826,6 +843,31 @@ export function App(): React.ReactElement {
           <div className="progress-track" aria-label="Install progress">
             <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
           </div>
+        )}
+
+        {waitingRecoveryReboot && (
+          <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
+            <div className="step-head">
+              <span className="badge badge-ok">Step 1 Done</span>
+              <h2>Recovery Installed — 1-Click Reboot Into Recovery</h2>
+            </div>
+            <p className="muted" style={{ color: "#0a5230" }}>
+              Zero finger-swapping — nothing reboots until you click below:
+              <br />
+              1. Keep USB plugged in and calmly hold <strong>{deviceMeta?.recoveryHoldOnlyButtons || "Volume Up + Power"}</strong> on your phone.
+              <br />
+              2. While holding those buttons, click the green button below and keep holding ~5 seconds until Custom Recovery appears!
+            </p>
+            <div className="actions-row">
+              <button
+                className="btn-install btn-lg"
+                onClick={() => recoveryRebootResolverRef.current?.(true)}
+              >
+                Reboot Into Recovery Now (1-Click)
+              </button>
+              <button onClick={() => recoveryRebootResolverRef.current?.(false)}>Cancel</button>
+            </div>
+          </section>
         )}
 
         {/* STEP 1: CONNECT & AUTO-DETECT */}

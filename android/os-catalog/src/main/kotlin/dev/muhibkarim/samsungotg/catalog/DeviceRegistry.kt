@@ -31,6 +31,12 @@ data class DeviceProfileMeta(
         else -> "Hold Volume Up + Volume Down right as it restarts (keep USB plugged in), then long-press Volume Up"
     }
 
+    fun recoveryHoldOnlyButtons(): String = when {
+        protocol == FlashProtocol.FASTBOOT -> ""
+        samsungButtonStyle == SamsungButtonStyle.BIXBY_VOL_DOWN -> "Volume Up + Bixby + Power (top-left + bottom-left + right)"
+        else -> "Volume Up + Power"
+    }
+
     fun recoveryButtonCombo(): String = when {
         protocol == FlashProtocol.FASTBOOT -> "Device reboots into Recovery automatically (or select 'Recovery mode' with Volume + Power)"
         samsungButtonStyle == SamsungButtonStyle.BIXBY_VOL_DOWN -> "Hold Volume Down + Power until screen turns black, then immediately hold Volume Up + Bixby + Power"

@@ -14,6 +14,7 @@ export interface DeviceProfileMeta {
   minTargetBatteryPercent: number;
   isLockedCarrierVariant: boolean;
   unlockButtonCombo: string;
+  recoveryHoldOnlyButtons: string;
   recoveryButtonCombo: string;
 }
 
@@ -131,6 +132,10 @@ export function resolveDeviceMeta(
         btnStyle === "BIXBY_VOL_DOWN"
           ? "Hold Volume Down + Bixby (bottom 2 buttons on the LEFT edge) right as it restarts (keep USB plugged in), then long-press Volume Up"
           : "Hold Volume Up + Volume Down right as it restarts (keep USB plugged in), then long-press Volume Up",
+      recoveryHoldOnlyButtons:
+        btnStyle === "BIXBY_VOL_DOWN"
+          ? "Volume Up + Bixby + Power (top-left + bottom-left + right)"
+          : "Volume Up + Power",
       recoveryButtonCombo:
         btnStyle === "BIXBY_VOL_DOWN"
           ? "Hold Volume Down + Power until black, then immediately hold Volume Up + Bixby + Power"
@@ -154,6 +159,7 @@ export function resolveDeviceMeta(
     minTargetBatteryPercent: 30,
     isLockedCarrierVariant: false,
     unlockButtonCombo: "Press Volume Up + Power on the phone when prompted",
+    recoveryHoldOnlyButtons: "",
     recoveryButtonCombo: "Device reboots into Recovery automatically (or pick Recovery mode using Volume + Power)",
   };
 }

@@ -36,6 +36,7 @@ import dev.muhibkarim.samsungotg.catalog.*
 import dev.muhibkarim.samsungotg.loke.*
 import dev.muhibkarim.samsungotg.modeswitcher.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -56,6 +57,7 @@ enum class AutoPipelineStage {
     IDLE,
     AUTO_CHECK_WAITING_DOWNLOAD_MODE,
     AUTO_FLASH_WAITING_DOWNLOAD_MODE,
+    WAITING_USER_HOLD_RECOVERY_REBOOT,
     AUTO_FLASH_WAITING_FASTBOOT,
     AUTO_UNLOCK_WAITING_FASTBOOT,
     AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
@@ -244,6 +246,8 @@ class MainActivity : ComponentActivity() {
     private var activeJob: Job? = null
     private var watchJob: Job? = null
     private var idleScanJob: Job? = null
+    @Volatile
+    private var pendingRecoveryRebootGate: CompletableDeferred<Boolean>? = null
     private var lastAutoRoleSwitchMs: Long = 0L
     private var lastAutoUpdateCheckMs: Long = 0L
     private var pendingUpdateApkPath: String? = null
@@ -361,6 +365,7 @@ class MainActivity : ComponentActivity() {
                     onInstallAppUpdate = { uiState.value.availableUpdate?.let { downloadAndInstallAppUpdate(it) } },
                     onPrepareUnlock = { prepareBootloaderUnlock() },
                     onPreDownloadOs = { preDownloadSelectedOsOnHost() },
+                    onTriggerRecoveryReboot = { triggerPendingRecoveryReboot() },
                     onOneTapAutoCheck = { runOneTapAutoCheck(skipAdbInspect = false) },
                     onConfirmAndInstall = { confirmAndInstallSelectedOs() },
                     onSelectOs = { selectOs(it) },
@@ -551,8 +556,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun triggerPendingRecoveryReboot() {
+        val gate = pendingRecoveryRebootGate
+        if (gate != null && !gate.isCompleted) {
+            appendLog("User tapped 1-Tap Reboot Into Recovery.")
+            gate.complete(true)
+        } else {
+            appendLog("No pending Odin recovery reboot gate active.")
+        }
+    }
+
     private fun cancelActiveOperation() {
         activeRunSeq++
+        pendingRecoveryRebootGate?.complete(false)
+        pendingRecoveryRebootGate = null
         closeActiveTransport()
         activeJob?.cancel()
         watchJob?.cancel()
@@ -740,10 +757,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
             is SamsungUsbMode.RecoveryAdb -> {
+                if (uiState.value.otaZipFilePath == null) {
+                    val cachedZip = ArtifactDownloader.cacheDir(applicationContext)
+                        .listFiles()
+                        ?.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) && it.length() > 50_000_000L }
+                        ?.maxByOrNull { it.lastModified() }
+                    if (cachedZip != null) {
+                        uiState.update { it.copy(otaZipFilePath = cachedZip.absolutePath, otaZipSha256 = "cached") }
+                        appendLog("Found cached OS package ready to install: ${cachedZip.name}")
+                    }
+                }
                 if (stage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD) {
                     watchJob?.cancel()
                     uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Custom Recovery connected! Streaming OS now...", isWarningMessage = false) }
                     runOtgSideload()
+                } else if (uiState.value.otaZipFilePath != null && !uiState.value.busy) {
+                    uiState.update { it.copy(pipelineMessage = "Custom Recovery connected! Tap 'Install Now' above to finish streaming your OS.", isWarningMessage = false) }
                 }
             }
             is SamsungUsbMode.CdcAcm -> {
@@ -1798,20 +1827,48 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
-                writer.endSession(rebootDevice = false)
-                appendLog("RECOVERY flash complete (${report.bytesWritten} B, dryRun=${report.dryRun}).")
                 if (!dryRun && chainSideloadWatch) {
-                    val combo = meta?.recoveryButtonCombo() ?: "Hold Volume Down + Power until black, then Volume Up + Power"
-                    val targetName = meta?.displayName ?: "your target phone"
+                    val gate = CompletableDeferred<Boolean>()
+                    pendingRecoveryRebootGate = gate
+                    appendLog("RECOVERY flash complete (${report.bytesWritten} B). Holding Odin session open for 1-tap Recovery reboot...")
                     uiState.update {
                         it.copy(
-                            pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
-                            pipelineMessage = "Recovery installed! Now on $targetName (keep USB plugged in):\n1. $combo\n2. Tap Factory Reset -> Format data\n3. Tap Apply update -> Apply from ADB (OS installs automatically!)",
+                            pipelineStage = AutoPipelineStage.WAITING_USER_HOLD_RECOVERY_REBOOT,
+                            pipelineMessage = null,
                             isWarningMessage = false,
-                            transferBanner = ActiveTransferBanner("Waiting for Custom Recovery...", "Follow the 3 steps below — OS streams automatically", indeterminate = true, cancellable = true),
+                            transferBanner = null,
                         )
                     }
-                    watchForUsbMode(WatchTarget.RECOVERY_ADB)
+                    val shouldReboot = try {
+                        gate.await()
+                    } finally {
+                        if (pendingRecoveryRebootGate === gate) pendingRecoveryRebootGate = null
+                    }
+                    if (shouldReboot) {
+                        appendLog("Sending Odin endSession(reboot=true) while user holds Recovery buttons...")
+                        runCatching { writer.endSession(rebootDevice = true) }
+                            .onFailure { appendLog("Odin reboot note (device rebooting): ${it.message}") }
+                        uiState.update {
+                            it.copy(
+                                pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                                pipelineMessage = null,
+                                isWarningMessage = false,
+                                transferBanner = ActiveTransferBanner(
+                                    title = "Waiting for Custom Recovery (Apply from ADB)...",
+                                    subtitle = "Keep holding until Recovery opens, then Format data -> Apply from ADB!",
+                                    indeterminate = true,
+                                    cancellable = true,
+                                ),
+                            )
+                        }
+                        watchForUsbMode(WatchTarget.RECOVERY_ADB)
+                    } else {
+                        runCatching { writer.endSession(rebootDevice = false) }
+                        uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE) }
+                    }
+                } else {
+                    writer.endSession(rebootDevice = false)
+                    appendLog("RECOVERY flash complete (${report.bytesWritten} B, dryRun=${report.dryRun}).")
                 }
             } catch (e: CancellationException) {
                 throw e
