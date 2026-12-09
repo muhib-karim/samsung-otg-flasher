@@ -327,13 +327,15 @@ object ArtifactDownloader {
         withContext(Dispatchers.IO) {
             if (ref.sizeBytes <= 0L) return@withContext null
             val md = MessageDigest.getInstance("SHA-256")
-            val stream = if (ref.contentUri != null) {
-                context.contentResolver.openInputStream(ref.contentUri)
-            } else if (ref.file != null && ref.file.exists()) {
-                FileInputStream(ref.file)
-            } else {
-                null
-            } ?: return@withContext null
+            val stream = (
+                if (ref.contentUri != null) {
+                    context.contentResolver.openInputStream(ref.contentUri)
+                } else if (ref.file != null && ref.file.exists()) {
+                    FileInputStream(ref.file)
+                } else {
+                    null
+                }
+            ) ?: return@withContext null
 
             stream.use { fis ->
                 val buf = ByteArray(65536)
@@ -636,7 +638,8 @@ object ArtifactDownloader {
                         }
                     }
                     val actualSha = md.digest().joinToString("") { "%02x".format(it) }
-                    if (artifact.sha256Hex != null && !actualSha.equals(artifact.sha256Hex.trim(), ignoreCase = true)) {
+                    val expectedSha = artifact.sha256Hex
+                    if (expectedSha != null && !actualSha.equals(expectedSha.trim(), ignoreCase = true)) {
                         runCatching { DocumentsContract.deleteDocument(context.contentResolver, docUri) }
                         error("SHA-256 verification FAILED for ${artifact.filename}! Corrupt file deleted.")
                     }
