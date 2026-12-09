@@ -121,6 +121,7 @@ export function App(): React.ReactElement {
   });
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [recoveryFlashedOk, setRecoveryFlashedOk] = useState(false);
+  const [installCompleteTitle, setInstallCompleteTitle] = useState<string | null>(null);
   const [waitingRecoveryReboot, setWaitingRecoveryReboot] = useState(false);
   const recoveryRebootResolverRef = useRef<((reboot: boolean) => void) | null>(null);
 
@@ -639,6 +640,9 @@ export function App(): React.ReactElement {
           (_blocks, highest, total) => setProgressPct(Math.round((highest * 100) / total)),
         );
         setProgressPct(100);
+        if (res.outcome === "AWAITING_VISUAL_STATUS_0") {
+          setInstallCompleteTitle(selectedOs.title);
+        }
         setStatusBanner(res.message);
         log(`Sideload result (${res.outcome}): ${res.message}`);
         return;
@@ -812,7 +816,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.3</div>
+              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.4</div>
             </div>
           </div>
           <div className="actions-row">
@@ -843,6 +847,25 @@ export function App(): React.ReactElement {
           <div className="progress-track" aria-label="Install progress">
             <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
           </div>
+        )}
+
+        {installCompleteTitle && (
+          <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
+            <div className="step-head">
+              <span className="badge badge-ok">Done!</span>
+              <h2>Installation Complete — {installCompleteTitle}</h2>
+            </div>
+            <p className="muted" style={{ color: "#0a5230" }}>
+              1. Verify the bottom of the target phone says <strong>Install completed with status 0</strong>.
+              <br />
+              2. Tap Back arrow → <strong>Reboot system now</strong> on the target phone.
+              <br />
+              3. First boot takes 2–4 minutes — you can safely unplug the USB cable now!
+            </p>
+            <div className="actions-row">
+              <button onClick={() => setInstallCompleteTitle(null)}>Dismiss</button>
+            </div>
+          </section>
         )}
 
         {waitingRecoveryReboot && (
@@ -882,6 +905,12 @@ export function App(): React.ReactElement {
               <p className="muted">
                 Plug in any <strong>Samsung Galaxy</strong>, <strong>Google Pixel</strong>, <strong>Fairphone</strong>, <strong>Nothing</strong>, <strong>OnePlus</strong>, <strong>Motorola</strong>, <strong>Xiaomi</strong>, or <strong>Sony</strong> phone over USB. We automatically detect the model, bootloader state, and verified OS builds.
               </p>
+              <div className="visual-checks">
+                <div className="visual-title">First-Time Quick Start (1 min):</div>
+                <div className="muted">1. Back up important photos &amp; files from the phone you want to flash.</div>
+                <div className="muted">2. On that target phone: Settings → About phone → Software info → tap Build number 7× → Developer options → turn ON <strong>OEM unlocking</strong> &amp; <strong>USB debugging</strong>.</div>
+                <div className="muted">3. Connect via USB and click <strong>Connect Phone (USB)</strong> below.</div>
+              </div>
               <div className="actions-row">
                 <button className="primary btn-lg" onClick={handleConnectUsb} disabled={busy || !webUsbAvailable}>
                   {busy ? "Connecting..." : "Connect Phone (USB)"}

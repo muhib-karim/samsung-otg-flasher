@@ -32,6 +32,11 @@ internal fun UniversalFlasherScreen(
     onPrepareUnlock: () -> Unit,
     onPreDownloadOs: () -> Unit,
     onTriggerRecoveryReboot: () -> Unit,
+    onChooseDownloadFolder: () -> Unit,
+    onResetDownloadFolder: () -> Unit,
+    onDeleteOsDownloads: (OsCatalogEntry) -> Unit,
+    onClearAllDownloads: () -> Unit,
+    onDismissInstallComplete: () -> Unit,
     onOneTapAutoCheck: () -> Unit,
     onConfirmAndInstall: () -> Unit,
     onSelectOs: (OsCatalogEntry) -> Unit,
@@ -183,6 +188,54 @@ internal fun UniversalFlasherScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
                             ) {
                                 Text("Update", maxLines = 1, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // CELEBRATION COMPLETION CARD: Clear finish guidance + 1-tap cleanup to reclaim gigabytes!
+            state.installCompletedOsTitle?.let { finishedTitle ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
+                        border = BorderStroke(2.dp, Color(0xFF0E7A48)),
+                    ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Installation Complete!",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = Color(0xFF065F46),
+                            )
+                            Text(
+                                "$finishedTitle has been streamed to your target phone.",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF047857),
+                            )
+                            Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("1. Check the bottom of the target phone says 'Install completed with status 0'.", fontSize = 13.sp, color = Color(0xFF0F1C2E))
+                                    Text("2. Tap Back arrow -> 'Reboot system now' on the target phone.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F1C2E))
+                                    Text("3. First boot takes 2–4 minutes — you can unplug the USB cable now!", fontSize = 13.sp, color = Color(0xFF334155))
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (state.totalCachedBytes > 0L) {
+                                    val savedGb = state.totalCachedBytes / (1024.0 * 1024.0 * 1024.0)
+                                    Button(
+                                        onClick = onClearAllDownloads,
+                                        enabled = !state.busy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("Free ${"%.2f".format(savedGb)} GB Cache", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+                                OutlinedButton(onClick = onDismissInstallComplete) {
+                                    Text("Done", fontSize = 12.sp)
+                                }
                             }
                         }
                     }
@@ -398,6 +451,15 @@ internal fun UniversalFlasherScreen(
                                 }
                             }
                         } else {
+                            // First-Time Non-Technical Quick Start Checklist (shown only when no phone is connected)
+                            Surface(color = Color(0xFFF8FAFC), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, Color(0xFFE2E8F0)), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text("First-Time Quick Start (1 min)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F1C2E))
+                                    Text("1. Back up important photos/files from the phone you want to flash.", fontSize = 12.sp, color = Color(0xFF334155))
+                                    Text("2. On that target phone: Settings -> About phone -> Software info -> tap Build number 7x -> Developer options -> turn ON 'OEM unlocking' & 'USB debugging'.", fontSize = 12.sp, color = Color(0xFF334155))
+                                    Text("3. Plug both phones together with a USB-C cable — this phone downloads the OS and installs it across the cable.", fontSize = 12.sp, color = Color(0xFF334155))
+                                }
+                            }
                             when (state.shizukuState) {
                                 ShizukuState.NEEDS_PERMISSION -> {
                                     Button(onClick = onEnableAutoUsb, modifier = Modifier.fillMaxWidth()) {
@@ -508,6 +570,7 @@ internal fun UniversalFlasherScreen(
                         } else {
                             installableEntries.forEach { entry ->
                                 val selected = entry.id == state.selectedOsId
+                                val cachedBytes = state.cachedBytesByOsId[entry.id] ?: 0L
                                 Surface(
                                     onClick = { onSelectOs(entry) },
                                     shape = RoundedCornerShape(10.dp),
@@ -523,7 +586,81 @@ internal fun UniversalFlasherScreen(
                                         }
                                         Text(entry.summary, fontSize = 12.sp, color = Color(0xFF475569))
                                         val gb = entry.otaZipArtifact?.sizeBytes?.let { "${"%.2f".format(it / (1024.0 * 1024.0 * 1024.0))} GB" } ?: ""
-                                        Text("Android ${entry.androidVersion} · ${entry.releaseDate}${if (gb.isNotEmpty()) " · $gb" else ""}", fontSize = 11.sp, color = Color(0xFF0B5FFF))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                "Android ${entry.androidVersion} · ${entry.releaseDate}${if (gb.isNotEmpty()) " · $gb" else ""}",
+                                                fontSize = 11.sp,
+                                                color = Color(0xFF0B5FFF),
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (cachedBytes > 0L) {
+                                                val savedLabel = if (cachedBytes >= 1024L * 1024L * 1024L) {
+                                                    "${"%.2f".format(cachedBytes / (1024.0 * 1024.0 * 1024.0))} GB"
+                                                } else {
+                                                    "${cachedBytes / (1024L * 1024L)} MB"
+                                                }
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Text("Saved $savedLabel", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF065F46))
+                                                    TextButton(
+                                                        onClick = { onDeleteOsDownloads(entry) },
+                                                        enabled = !state.busy,
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    ) {
+                                                        Text("Delete", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFBE123C))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Download Folder & Storage Control Bar
+                        HorizontalDivider()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val usedStr = if (state.totalCachedBytes >= 1024L * 1024L * 1024L) {
+                                "${"%.2f".format(state.totalCachedBytes / (1024.0 * 1024.0 * 1024.0))} GB"
+                            } else {
+                                "${state.totalCachedBytes / (1024L * 1024L)} MB"
+                            }
+                            Text(
+                                "Download Folder: ${state.downloadFolderLabel}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF334155),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "Downloaded OS files: $usedStr · ${"%.1f".format(state.hostFreeStorageGb)} GB free on this phone",
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B),
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onChooseDownloadFolder,
+                                    enabled = !state.busy,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Choose Folder", fontSize = 12.sp, maxLines = 1)
+                                }
+                                if (state.hasCustomDownloadFolder) {
+                                    OutlinedButton(onClick = onResetDownloadFolder, enabled = !state.busy) {
+                                        Text("Default", fontSize = 12.sp, maxLines = 1)
+                                    }
+                                }
+                                if (state.totalCachedBytes > 0L) {
+                                    OutlinedButton(
+                                        onClick = onClearAllDownloads,
+                                        enabled = !state.busy,
+                                        border = BorderStroke(1.dp, Color(0xFFBE123C)),
+                                    ) {
+                                        Text("Clear All", fontSize = 12.sp, color = Color(0xFFBE123C), fontWeight = FontWeight.SemiBold, maxLines = 1)
                                     }
                                 }
                             }

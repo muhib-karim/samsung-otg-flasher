@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.collectAsState
@@ -46,7 +47,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.io.File
-import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.text.SimpleDateFormat
@@ -105,6 +105,11 @@ data class UiState(
     val isWarningMessage: Boolean = false,
     val transferBanner: ActiveTransferBanner? = null,
     val sideloadStatusBanner: String? = null,
+    val installCompletedOsTitle: String? = null,
+    val downloadFolderLabel: String = "App Storage (default)",
+    val hasCustomDownloadFolder: Boolean = false,
+    val totalCachedBytes: Long = 0L,
+    val cachedBytesByOsId: Map<String, Long> = emptyMap(),
     val logs: List<String> = listOf("Ready (v${BuildConfig.VERSION_NAME}). Connect any supported Samsung or Fastboot Android phone via USB-C."),
 ) {
     val selectedOs: OsCatalogEntry?
@@ -252,6 +257,19 @@ class MainActivity : ComponentActivity() {
     private var lastAutoUpdateCheckMs: Long = 0L
     private var pendingUpdateApkPath: String? = null
 
+    private val pickDownloadFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            ArtifactDownloader.setCustomDownloadTreeUri(applicationContext, treeUri)
+            val label = ArtifactDownloader.downloadFolderLabel(applicationContext)
+            appendLog("Download folder set to: $label")
+            uiState.update { it.copy(pipelineMessage = "Downloads will now be saved to: $label", isWarningMessage = false) }
+            refreshStorageOverview()
+            uiState.value.selectedOs?.let { checkCachedArtifacts(it) }
+        }
+    }
+
     private val shizukuBinderReceivedListener = Shizuku.OnBinderReceivedListener {
         refreshShizukuState(autoSwitchIfDisconnected = true)
     }
@@ -323,6 +341,7 @@ class MainActivity : ComponentActivity() {
         }
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         refreshHostTelemetry()
+        refreshStorageOverview()
 
         runCatching {
             Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener)
@@ -366,6 +385,11 @@ class MainActivity : ComponentActivity() {
                     onPrepareUnlock = { prepareBootloaderUnlock() },
                     onPreDownloadOs = { preDownloadSelectedOsOnHost() },
                     onTriggerRecoveryReboot = { triggerPendingRecoveryReboot() },
+                    onChooseDownloadFolder = { pickDownloadFolderLauncher.launch(null) },
+                    onResetDownloadFolder = { resetDownloadFolder() },
+                    onDeleteOsDownloads = { deleteOsDownloads(it) },
+                    onClearAllDownloads = { clearAllDownloads() },
+                    onDismissInstallComplete = { uiState.update { it.copy(installCompletedOsTitle = null) } },
                     onOneTapAutoCheck = { runOneTapAutoCheck(skipAdbInspect = false) },
                     onConfirmAndInstall = { confirmAndInstallSelectedOs() },
                     onSelectOs = { selectOs(it) },
@@ -623,6 +647,77 @@ class MainActivity : ComponentActivity() {
         uiState.update { it.copy(hostBatteryPercent = batt, hostFreeStorageGb = freeGb) }
     }
 
+    private fun refreshStorageOverview() {
+        lifecycleScope.launch {
+            val entries = uiState.value.catalogEntries
+            val snapshot = withContext(Dispatchers.IO) {
+                val label = ArtifactDownloader.downloadFolderLabel(applicationContext)
+                val custom = ArtifactDownloader.getCustomDownloadTreeUri(applicationContext) != null
+                val total = ArtifactDownloader.totalCachedBytes(applicationContext)
+                val freeGb = runCatching { ArtifactDownloader.freeStorageGb(applicationContext) }.getOrDefault(16.0)
+                val byId = entries.associate { e -> e.id to ArtifactDownloader.cachedBytesForEntry(applicationContext, e) }
+                    .filterValues { it > 0L }
+                Triple(Triple(label, custom, total), freeGb, byId)
+            }
+            uiState.update {
+                it.copy(
+                    downloadFolderLabel = snapshot.first.first,
+                    hasCustomDownloadFolder = snapshot.first.second,
+                    totalCachedBytes = snapshot.first.third,
+                    hostFreeStorageGb = snapshot.second,
+                    cachedBytesByOsId = snapshot.third,
+                )
+            }
+        }
+    }
+
+    private fun resetDownloadFolder() {
+        ArtifactDownloader.setCustomDownloadTreeUri(applicationContext, null)
+        appendLog("Reset download folder to App Storage (default).")
+        uiState.update { it.copy(pipelineMessage = "Download folder reset to App Storage (default).", isWarningMessage = false) }
+        refreshStorageOverview()
+        uiState.value.selectedOs?.let { checkCachedArtifacts(it) }
+    }
+
+    private fun deleteOsDownloads(entry: OsCatalogEntry) {
+        lifecycleScope.launch {
+            val freed = withContext(Dispatchers.IO) { ArtifactDownloader.deleteEntryFiles(applicationContext, entry) }
+            val mb = freed / (1024.0 * 1024.0)
+            appendLog("Deleted cached files for ${entry.title} (${"%.1f".format(mb)} MB freed).")
+            uiState.update {
+                val clearedSelected = it.selectedOsId == entry.id
+                it.copy(
+                    recoveryFilePath = if (clearedSelected) null else it.recoveryFilePath,
+                    recoverySha256 = if (clearedSelected) null else it.recoverySha256,
+                    otaZipFilePath = if (clearedSelected) null else it.otaZipFilePath,
+                    otaZipSha256 = if (clearedSelected) null else it.otaZipSha256,
+                    pipelineMessage = "Deleted ${entry.provider} ${entry.version} downloads (freed ${"%.1f".format(mb)} MB).",
+                    isWarningMessage = false,
+                )
+            }
+            refreshStorageOverview()
+        }
+    }
+
+    private fun clearAllDownloads() {
+        lifecycleScope.launch {
+            val freed = withContext(Dispatchers.IO) { ArtifactDownloader.clearAllDownloads(applicationContext) }
+            val mb = freed / (1024.0 * 1024.0)
+            appendLog("Cleared all cached OS downloads (${"%.1f".format(mb)} MB freed).")
+            uiState.update {
+                it.copy(
+                    recoveryFilePath = null,
+                    recoverySha256 = null,
+                    otaZipFilePath = null,
+                    otaZipSha256 = null,
+                    pipelineMessage = "Cleared all OS downloads (freed ${"%.1f".format(mb)} MB).",
+                    isWarningMessage = false,
+                )
+            }
+            refreshStorageOverview()
+        }
+    }
+
     private fun extractUsbDevice(intent: Intent): UsbDevice? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
@@ -758,13 +853,9 @@ class MainActivity : ComponentActivity() {
             }
             is SamsungUsbMode.RecoveryAdb -> {
                 if (uiState.value.otaZipFilePath == null) {
-                    val cachedZip = ArtifactDownloader.cacheDir(applicationContext)
-                        .listFiles()
-                        ?.filter { it.isFile && it.name.endsWith(".zip", ignoreCase = true) && it.length() > 50_000_000L }
-                        ?.maxByOrNull { it.lastModified() }
-                    if (cachedZip != null) {
-                        uiState.update { it.copy(otaZipFilePath = cachedZip.absolutePath, otaZipSha256 = "cached") }
-                        appendLog("Found cached OS package ready to install: ${cachedZip.name}")
+                    ArtifactDownloader.findNewestCachedZip(applicationContext)?.let { cachedZip ->
+                        uiState.update { it.copy(otaZipFilePath = cachedZip.locationId, otaZipSha256 = "cached") }
+                        appendLog("Found cached OS package ready to install: ${cachedZip.displayName}")
                     }
                 }
                 if (stage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD) {
@@ -1319,8 +1410,9 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        uiState.update { it.copy(recoveryFilePath = verified.file.absolutePath, recoverySha256 = verified.sha256Hex) }
+                        uiState.update { it.copy(recoveryFilePath = verified.locationId, recoverySha256 = verified.sha256Hex) }
                         appendLog("Verified ${rec.filename} (${verified.sha256Hex.take(12)}...)")
+                        refreshStorageOverview()
                     }
                 }
                 if (uiState.value.otaZipSha256 == null) {
@@ -1342,8 +1434,9 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        uiState.update { it.copy(otaZipFilePath = verified.file.absolutePath, otaZipSha256 = verified.sha256Hex) }
+                        uiState.update { it.copy(otaZipFilePath = verified.locationId, otaZipSha256 = verified.sha256Hex) }
                         appendLog("Verified ${ota.filename} (${verified.sha256Hex.take(12)}...)")
+                        refreshStorageOverview()
                     }
                 }
 
@@ -1505,6 +1598,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 appendLog("Loaded ${entries.size} compatible OS option(s).")
+                refreshStorageOverview()
                 uiState.value.selectedOs?.let { checkCachedArtifacts(it) }
                 res.sourceErrors.forEach { appendLog("Catalog note: $it") }
             } catch (e: Exception) {
@@ -1534,15 +1628,19 @@ class MainActivity : ComponentActivity() {
             var otaPath: String? = null
             var otaSha: String? = null
             entry.recoveryArtifact?.let { art ->
-                ArtifactDownloader.verifyFileSha256(ArtifactDownloader.cachedFileFor(applicationContext, art), art.sha256Hex)?.let {
-                    recPath = it.file.absolutePath
-                    recSha = it.sha256Hex
+                ArtifactDownloader.findStoredArtifact(applicationContext, art)?.let { ref ->
+                    ArtifactDownloader.verifyStoredSha256(applicationContext, ref, art.sha256Hex)?.let {
+                        recPath = it.locationId
+                        recSha = it.sha256Hex
+                    }
                 }
             }
             entry.otaZipArtifact?.takeIf { entry.tier != OsTier.STOCK_RECOVERY_ANCHOR }?.let { art ->
-                ArtifactDownloader.verifyFileSha256(ArtifactDownloader.cachedFileFor(applicationContext, art), art.sha256Hex)?.let {
-                    otaPath = it.file.absolutePath
-                    otaSha = it.sha256Hex
+                ArtifactDownloader.findStoredArtifact(applicationContext, art)?.let { ref ->
+                    ArtifactDownloader.verifyStoredSha256(applicationContext, ref, art.sha256Hex)?.let {
+                        otaPath = it.locationId
+                        otaSha = it.sha256Hex
+                    }
                 }
             }
             uiState.update {
@@ -1702,7 +1800,7 @@ class MainActivity : ComponentActivity() {
             }
             var openedToClose: AndroidUsbBulkTransport? = null
             try {
-                val imageBytes = withContext(Dispatchers.IO) { File(recPath).readBytes() }
+                val imageBytes = ArtifactDownloader.readAllBytes(applicationContext, recPath)
                 val dev = activeDevice ?: error("Phone must be in Fastboot mode.")
                 OtgSessionService.start(this@MainActivity, "Flashing Recovery via Fastboot")
                 val opened = AndroidUsbHelper.open(usbManager, dev)
@@ -1784,7 +1882,7 @@ class MainActivity : ComponentActivity() {
             }
             var openedToClose: AndroidUsbBulkTransport? = null
             try {
-                val imageBytes = withContext(Dispatchers.IO) { File(recPath).readBytes() }
+                val imageBytes = ArtifactDownloader.readAllBytes(applicationContext, recPath)
                 val transport = if (dryRun || st.demoMode) {
                     DemoHardware.createLokeTransport()
                 } else {
@@ -1912,26 +2010,20 @@ class MainActivity : ComponentActivity() {
                 require(opened.mode is SamsungUsbMode.RecoveryAdb || opened.mode is SamsungUsbMode.Adb) {
                     "Phone must be in Custom Recovery (Apply from ADB)."
                 }
-                val file = File(zipPath)
-                OtgSessionService.start(this@MainActivity, "Installing ${file.name}")
+                val reader = withContext(Dispatchers.IO) { ArtifactDownloader.openRandomAccessReader(applicationContext, zipPath) }
+                OtgSessionService.start(this@MainActivity, "Installing ${uiState.value.selectedOs?.title ?: "OS"}")
                 val client = AdbSideloadClient(
                     transport = opened.transport,
                     signToken = { AdbRsaSigner.signToken(applicationContext, it) },
                     getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
                     onStatus = { appendLog("Sideload: $it") },
                 )
-                val eta = TransferEtaTracker(file.length())
-                val raf = withContext(Dispatchers.IO) { RandomAccessFile(file, "r") }
+                val eta = TransferEtaTracker(reader.sizeBytes)
                 try {
                     val result = client.sideload(
-                        fileSize = file.length(),
+                        fileSize = reader.sizeBytes,
                         readSlice = { offset, len ->
-                            withContext(Dispatchers.IO) {
-                                val buf = ByteArray(len)
-                                raf.seek(offset)
-                                raf.readFully(buf)
-                                buf
-                            }
+                            withContext(Dispatchers.IO) { reader.readSlice(offset, len) }
                         },
                         onProgress = { prog ->
                             val stats = eta.update(prog.bytesServed, prog.totalBytes)
@@ -1949,16 +2041,18 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                     )
+                    val succeeded = result.outcome == SideloadOutcome.AWAITING_VISUAL_STATUS_0
                     uiState.update {
                         it.copy(
                             sideloadStatusBanner = result.message,
-                            pipelineMessage = result.message,
-                            isWarningMessage = result.outcome != SideloadOutcome.AWAITING_VISUAL_STATUS_0,
+                            pipelineMessage = if (succeeded) null else result.message,
+                            installCompletedOsTitle = if (succeeded) (it.selectedOs?.title ?: "your new OS") else it.installCompletedOsTitle,
+                            isWarningMessage = !succeeded,
                         )
                     }
                     appendLog("Sideload done (${result.outcome}): ${result.message}")
                 } finally {
-                    runCatching { raf.close() }
+                    runCatching { reader.close() }
                 }
             } catch (e: CancellationException) {
                 throw e
