@@ -167,6 +167,18 @@ class LokeProtocolTest {
         assertEquals(150_000, endPkt.getInt(12))
         assertEquals(11, endPkt.getInt(24))
         assertEquals(1, endPkt.getInt(28))
+
+        // 4. Verify endSession(reboot=true) ALWAYS sends (0x67, 0x00) CloseConnection BEFORE (0x67, 0x01) RebootDevice!
+        replies.add(resp(0x67, 0))
+        val endStartIdx = sentPackets.size
+        writer.endSession(rebootDevice = true)
+        assertEquals(2, sentPackets.size - endStartIdx)
+        val closePkt = ByteBuffer.wrap(sentPackets[endStartIdx]).order(ByteOrder.LITTLE_ENDIAN)
+        val rebootPkt = ByteBuffer.wrap(sentPackets[endStartIdx + 1]).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0x67, closePkt.getInt(0))
+        assertEquals(0x00, closePkt.getInt(4))
+        assertEquals(0x67, rebootPkt.getInt(0))
+        assertEquals(0x01, rebootPkt.getInt(4))
     }
 
     @Test

@@ -81,13 +81,14 @@ export class LokeReadOnlyClient {
     let lastAscii = "";
     for (let attempt = 0; attempt < 4; attempt++) {
       const reply = await this.readNonEmpty(1024, this.timeoutMs);
+      lastAscii = new TextDecoder("ascii").decode(reply);
       if (
-        reply.byteLength >= HANDSHAKE_EXPECTED.byteLength &&
-        HANDSHAKE_EXPECTED.every((b, idx) => reply[idx] === b)
+        (reply.byteLength >= HANDSHAKE_EXPECTED.byteLength &&
+          HANDSHAKE_EXPECTED.every((b, idx) => reply[idx] === b)) ||
+        (lastAscii.toUpperCase().startsWith("FAIL") && lastAscii.endsWith("LOKE"))
       ) {
         return;
       }
-      lastAscii = new TextDecoder("ascii").decode(reply);
       if (!lastAscii.toUpperCase().startsWith("FAIL")) {
         throw new LokeProtocolError(
           "BAD_HANDSHAKE",
@@ -148,9 +149,23 @@ export class LokeReadOnlyClient {
   }
 
   async endSession(rebootDevice = false): Promise<void> {
-    await this.sendControl(encodeEndSession(rebootDevice));
+    // Per Samsung LOKE / odin4 / samloader-rs: ALWAYS send (0x67, 0x00) CloseConnection first
+    // to clear Samsung's dirty-flash flag, then send (0x67, 0x01) RebootDevice.
+    await this.sendControl(encodeEndSession(false));
     const reply = await this.readNonEmpty(512, this.timeoutMs);
     decodeResponse(reply, CONTROL_TYPE_END_SESSION);
+    if (rebootDevice) {
+      try {
+        await this.sendControl(encodeEndSession(true), 1000);
+      } catch {
+        // Device resets immediately
+      }
+      try {
+        await this.transport.bulkIn(512, 200);
+      } catch {
+        // Ignore optional pre-reset ACK timeout
+      }
+    }
   }
 }
 
@@ -208,8 +223,6 @@ export class LokeControlledWriter extends LokeReadOnlyClient {
       }
       await this.sendControl(encodeTotalBytes(options.imageBytes.byteLength));
       decodeResponse(await this.readNonEmpty(512, this.timeoutMs), CONTROL_TYPE_SESSION);
-      await this.sendControl(encodeFileTransferStart());
-      decodeResponse(await this.readNonEmpty(512, this.timeoutMs), CONTROL_TYPE_FILE_TRANSFER);
     }
 
     let offset = 0;
@@ -219,6 +232,10 @@ export class LokeControlledWriter extends LokeReadOnlyClient {
       const isLastSlice = offset + unalignedLen >= options.imageBytes.byteLength;
 
       if (!dryRun) {
+        // Per odin4 / samloader-rs: (0x66, 0x00) TransmitCommand::Flash MUST precede EVERY slice!
+        await this.sendControl(encodeFileTransferStart());
+        decodeResponse(await this.readNonEmpty(512, this.timeoutMs), CONTROL_TYPE_FILE_TRANSFER);
+
         await this.sendControl(encodeFileTransferSlice(unalignedLen));
         decodeResponse(await this.readNonEmpty(512, this.timeoutMs), CONTROL_TYPE_FILE_TRANSFER);
 

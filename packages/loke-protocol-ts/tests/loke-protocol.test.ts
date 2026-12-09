@@ -179,6 +179,14 @@ describe("LokeReadOnlyClient full mock session", () => {
 
     await client.endSession(false);
     expect(sent).toHaveLength(7);
+
+    // Verify endSession(true) ALWAYS sends (0x67, 0x00) CloseConnection BEFORE (0x67, 0x01) RebootDevice
+    responses.push(fromHex(golden.responses.endSessionOkHex));
+    const beforeRebootLen = sent.length;
+    await client.endSession(true);
+    expect(sent.length - beforeRebootLen).toBe(2);
+    expect(new DataView(sent[beforeRebootLen]!.buffer).getUint32(4, true)).toBe(0);
+    expect(new DataView(sent[beforeRebootLen + 1]!.buffer).getUint32(4, true)).toBe(1);
   });
 
   it("throws typed error when handshake response is not LOKE", async () => {

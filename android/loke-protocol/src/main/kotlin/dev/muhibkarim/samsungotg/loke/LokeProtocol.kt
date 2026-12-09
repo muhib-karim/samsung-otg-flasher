@@ -516,10 +516,13 @@ open class LokeReadOnlyClient(
         var lastAscii = ""
         repeat(4) {
             val reply = readNonEmpty(1024, timeoutMs)
-            if (reply.size >= 4 && reply.copyOfRange(0, 4).contentEquals(LokePackets.HANDSHAKE_EXPECTED)) {
+            lastAscii = String(reply, Charsets.US_ASCII)
+            if (
+                (reply.size >= 4 && reply.copyOfRange(0, 4).contentEquals(LokePackets.HANDSHAKE_EXPECTED)) ||
+                (lastAscii.startsWith("FAIL", ignoreCase = true) && lastAscii.endsWith("LOKE"))
+            ) {
                 return
             }
-            lastAscii = String(reply, Charsets.US_ASCII)
             if (!lastAscii.startsWith("FAIL", ignoreCase = true)) {
                 throw LokeProtocolException("BAD_HANDSHAKE", "Expected 'LOKE', received '$lastAscii'")
             }
@@ -563,9 +566,16 @@ open class LokeReadOnlyClient(
     }
 
     suspend fun endSession(rebootDevice: Boolean = false) {
-        sendControl(LokePackets.encodeEndSession(rebootDevice))
+        // Per Samsung LOKE / odin4 / Heimdall / samloader-rs:
+        // ALWAYS send (0x67, 0x00) CloseConnection FIRST to clear the bootloader's dirty-flash flag,
+        // then send (0x67, 0x01) RebootDevice. Skipping (0x67, 0x00) boots into Emergency Download Mode!
+        sendControl(LokePackets.encodeEndSession(false))
         val reply = readNonEmpty(512, timeoutMs)
         LokePackets.decodeResponse(reply, LokePackets.CONTROL_TYPE_END_SESSION)
+        if (rebootDevice) {
+            runCatching { sendControl(LokePackets.encodeEndSession(true), opTimeoutMs = 1000) }
+            runCatching { transport.bulkIn(512, 200) }
+        }
     }
 }
 
@@ -649,9 +659,6 @@ class LokeControlledWriter(
             }
             sendControl(LokePackets.encodeTotalBytes(imageBytes.size.toLong()))
             LokePackets.decodeResponse(readNonEmpty(512, timeoutMs), LokePackets.CONTROL_TYPE_SESSION)
-
-            sendControl(LokePackets.encodeFileTransferStart())
-            LokePackets.decodeResponse(readNonEmpty(512, timeoutMs), LokePackets.CONTROL_TYPE_FILE_TRANSFER)
         }
 
         var offset = 0
@@ -661,6 +668,10 @@ class LokeControlledWriter(
             val isLastSlice = (offset + unalignedLen) >= imageBytes.size
 
             if (!dryRun) {
+                // Per odin4 / samloader-rs: (0x66, 0x00) TransmitCommand::Flash MUST precede EVERY slice!
+                sendControl(LokePackets.encodeFileTransferStart())
+                LokePackets.decodeResponse(readNonEmpty(512, timeoutMs), LokePackets.CONTROL_TYPE_FILE_TRANSFER)
+
                 sendControl(LokePackets.encodeFileTransferSlice(unalignedLen))
                 LokePackets.decodeResponse(readNonEmpty(512, timeoutMs), LokePackets.CONTROL_TYPE_FILE_TRANSFER)
 

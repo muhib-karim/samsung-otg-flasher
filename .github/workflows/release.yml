@@ -44,15 +44,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v0.3.4"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v0.3.5"; fi
           OUT="android/app/build/outputs/apk/release"
           cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
           (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
           gh release create "$TAG" \
             "$OUT/samsung-otg-flasher-${TAG}.apk" \
             "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
-            --title "OTG OS Flasher ${TAG} — Storage Control & First-Time Guided UX" \
-            --notes "Permanent-key in-place update (${TAG}): adds per-OS Delete buttons next to each downloaded OS (showing exact GB used), a native Android Download Folder picker (Downloads, SD card, or custom folder) + Clear All Downloads button, a First-Time Non-Technical Quick Start guide when unplugged, and a full Completion Celebration Card with 1-tap cleanup after flashing." \
+            --title "OTG OS Flasher ${TAG} — Exact Odin/LOKE Wire Fix & Progress Placement" \
+            --notes "Critical protocol fix (${TAG}, permanent-key in-place update!): matches samloader-rs/odin4 wire framing byte-for-byte — sends (0x67, 0x00) CloseConnection BEFORE (0x67, 0x01) RebootDevice (eliminating Samsung's 'An error has occurred while updating the device software' Emergency Download screen!), sends (0x66, 0x00) TransmitCommand::Flash before every 30 MiB slice, probes Download Mode via non-destructive DVIF only without consuming the Odin session, remembers verified unlocked status across Download Mode reconnects, and moves the live download/flash progress bar directly underneath the OS list." \
             || gh release upload "$TAG" \
               "$OUT/samsung-otg-flasher-${TAG}.apk" \
               "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber

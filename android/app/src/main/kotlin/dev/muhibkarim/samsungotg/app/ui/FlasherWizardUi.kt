@@ -38,6 +38,7 @@ internal fun UniversalFlasherScreen(
     onClearAllDownloads: () -> Unit,
     onDismissInstallComplete: () -> Unit,
     onOneTapAutoCheck: () -> Unit,
+    onManualDeviceLookup: (String) -> Unit,
     onConfirmAndInstall: () -> Unit,
     onSelectOs: (OsCatalogEntry) -> Unit,
     onUpdateVisual: ((VisualConfirmations) -> VisualConfirmations) -> Unit,
@@ -337,49 +338,6 @@ internal fun UniversalFlasherScreen(
                 }
             }
 
-            // Live Progress / Speed & ETA Banner
-            state.transferBanner?.let { tb ->
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
-                        border = BorderStroke(1.dp, Color(0xFF0B5FFF)),
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(tb.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF0F1C2E), modifier = Modifier.weight(1f))
-                                if (tb.cancellable) {
-                                    TextButton(onClick = onCancelActive) {
-                                        Text("Cancel", color = Color(0xFFBE123C), fontWeight = FontWeight.Bold, maxLines = 1)
-                                    }
-                                }
-                            }
-                            tb.subtitle?.let { Text(it, fontSize = 12.sp, color = Color(0xFF1E3A8A)) }
-                            if (tb.indeterminate) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            } else {
-                                LinearProgressIndicator(progress = { (tb.percent / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                                Text(
-                                    "${tb.percent}%  ·  ${tb.speedLabel}  ·  ETA ${tb.etaLabel}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = Color(0xFF0B5FFF),
-                                )
-                            }
-                            tb.secondaryActionLabel?.let { actionLabel ->
-                                Button(onClick = onBannerSecondaryAction, modifier = Modifier.fillMaxWidth()) {
-                                    Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             // Step 1: Connected Device
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
@@ -436,18 +394,6 @@ internal fun UniversalFlasherScreen(
                                     OutlinedButton(onClick = onRetryInspect, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
                                         Text("Retry Connecting to Phone", maxLines = 1)
                                     }
-                                }
-                            } else if (
-                                state.pipelineStage == AutoPipelineStage.IDLE &&
-                                deviceMeta?.protocol == FlashProtocol.SAMSUNG_ODIN &&
-                                state.modeLabel != "FASTBOOT" &&
-                                state.modeLabel != "RECOVERY_ADB"
-                            ) {
-                                OutlinedButton(onClick = onOneTapAutoCheck, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        if (state.modeLabel == "DOWNLOAD_MODE") "Verify Download Mode Link (Safe)"
-                                        else "Test Download Mode Link (Safe · Read-Only)",
-                                    )
                                 }
                             }
                         } else {
@@ -561,12 +507,32 @@ internal fun UniversalFlasherScreen(
                             Text(
                                 if (state.inspectedDevice != null) {
                                     "No official LineageOS / /e/OS / crDroid builds found online for '${deviceMeta?.canonicalCodename ?: state.inspectedDevice.codename}'."
+                                } else if (state.modeLabel == "DOWNLOAD_MODE") {
+                                    "Enter your Samsung model (e.g. SM-G975F, S10+, beyond2lte, or a52sxq) to load verified OS builds:"
                                 } else {
                                     "Connect any supported Samsung or Android phone above to automatically load compatible OS versions."
                                 },
                                 fontSize = 13.sp,
                                 color = Color(0xFF64748B),
                             )
+                            if (state.modeLabel == "DOWNLOAD_MODE" && state.inspectedDevice == null) {
+                                var manualModelText by remember { mutableStateOf("") }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = manualModelText,
+                                        onValueChange = { manualModelText = it },
+                                        placeholder = { Text("SM-G975F or S10+", fontSize = 13.sp) },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Button(
+                                        onClick = { onManualDeviceLookup(manualModelText) },
+                                        enabled = !state.busy && manualModelText.isNotBlank(),
+                                    ) {
+                                        Text("Load", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         } else {
                             installableEntries.forEach { entry ->
                                 val selected = entry.id == state.selectedOsId
@@ -662,6 +628,49 @@ internal fun UniversalFlasherScreen(
                                     ) {
                                         Text("Clear All", fontSize = 12.sp, color = Color(0xFFBE123C), fontWeight = FontWeight.SemiBold, maxLines = 1)
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Download / Flash Progress Banner (placed directly underneath the OS list!)
+            state.transferBanner?.let { tb ->
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
+                        border = BorderStroke(1.5.dp, Color(0xFF0B5FFF)),
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(tb.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF0F1C2E), modifier = Modifier.weight(1f))
+                                if (tb.cancellable) {
+                                    TextButton(onClick = onCancelActive) {
+                                        Text("Cancel", color = Color(0xFFBE123C), fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+                            }
+                            tb.subtitle?.let { Text(it, fontSize = 12.sp, color = Color(0xFF1E3A8A)) }
+                            if (tb.indeterminate) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            } else {
+                                LinearProgressIndicator(progress = { (tb.percent / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                                Text(
+                                    "${tb.percent}%  ·  ${tb.speedLabel}  ·  ETA ${tb.etaLabel}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Color(0xFF0B5FFF),
+                                )
+                            }
+                            tb.secondaryActionLabel?.let { actionLabel ->
+                                Button(onClick = onBannerSecondaryAction, modifier = Modifier.fillMaxWidth()) {
+                                    Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }

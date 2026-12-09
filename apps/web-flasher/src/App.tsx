@@ -138,7 +138,7 @@ export function App(): React.ReactElement {
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarFilename, setTarFilename] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([
-    `[${nowStamp()}] OTG OS Flasher v0.3.0 ready — supports Samsung Galaxy & Fastboot Android phones.`,
+    `[${nowStamp()}] OTG OS Flasher v0.3.5 ready — supports Samsung Galaxy & Fastboot Android phones.`,
   ]);
 
   const log = (msg: string) => {
@@ -282,14 +282,9 @@ export function App(): React.ReactElement {
         );
       } else if (mode.kind === "download_mode") {
         setStatusBanner("Identifying Samsung phone in Download Mode...");
-        const loke = new LokeReadOnlyClient(session.transport, 5000, 1500);
+        // Pre-handshake DVIF ONLY — never burn/close the one-shot Odin session before flashing!
+        const loke = new LokeReadOnlyClient(session.transport, 5000, 0);
         const dvif = await loke.queryDeviceInfoOptional();
-        await loke.handshake();
-        const sess = await loke.beginSession();
-        setLokeVersion(sess.protocolVersion);
-        const pit = await loke.dumpPit();
-        setPitResult(pit);
-        await loke.endSession(false);
 
         const model = dvif?.model || profile?.model || "Samsung Phone";
         const inferred = inferSamsungCodenameFromModel(model) ?? profile?.codename ?? "unknown";
@@ -312,11 +307,15 @@ export function App(): React.ReactElement {
         };
         setProfile(dlProfile);
         if (dlProfile.bootloaderVersion) setDeviceBuild(dlProfile.bootloaderVersion);
-        log(`Download Mode verified: Loke v${sess.protocolVersion}, ${pit.parsed.entries.length} partitions.`);
+        log(`Download Mode ready (${model}) — Odin session preserved virgin for flashing.`);
         if (meta.canonicalCodename !== "unknown") {
           await loadCatalogForCodename(meta.canonicalCodename);
         }
-        setStatusBanner(`${meta.displayName} verified in Download Mode (${pit.parsed.entries.length} partitions). Ready to install.`);
+        setStatusBanner(
+          meta.canonicalCodename !== "unknown"
+            ? `${meta.displayName} ready in Download Mode! Choose your OS below and click Install.`
+            : "Samsung Download Mode connected! Enter your codename (e.g. beyond2lte) in Step 2 below.",
+        );
       } else if (mode.kind === "recovery_adb") {
         setStatusBanner("Phone is in Recovery Sideload mode! Click 'Install OS Package' to stream the signed Android .zip.");
       } else if (mode.kind === "cdc_acm") {
@@ -816,7 +815,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.4</div>
+              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.5</div>
             </div>
           </div>
           <div className="actions-row">
@@ -843,11 +842,6 @@ export function App(): React.ReactElement {
 
         {statusBanner && <div className="banner banner-info">{statusBanner}</div>}
         {errorBanner && <div className="banner banner-danger">{errorBanner}</div>}
-        {progressPct !== null && (
-          <div className="progress-track" aria-label="Install progress">
-            <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
-          </div>
-        )}
 
         {installCompleteTitle && (
           <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
@@ -1041,6 +1035,12 @@ export function App(): React.ReactElement {
             </div>
           )}
         </section>
+
+        {progressPct !== null && (
+          <div className="progress-track" aria-label="Install progress">
+            <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
+          </div>
+        )}
 
         {/* STEP 3: ONE-CLICK INSTALL */}
         <section className="card">

@@ -391,6 +391,7 @@ class MainActivity : ComponentActivity() {
                     onClearAllDownloads = { clearAllDownloads() },
                     onDismissInstallComplete = { uiState.update { it.copy(installCompletedOsTitle = null) } },
                     onOneTapAutoCheck = { runOneTapAutoCheck(skipAdbInspect = false) },
+                    onManualDeviceLookup = { lookupManualDownloadModeDevice(it) },
                     onConfirmAndInstall = { confirmAndInstallSelectedOs() },
                     onSelectOs = { selectOs(it) },
                     onUpdateVisual = { updater -> uiState.update { it.copy(visualConfirmations = updater(it.visualConfirmations)) } },
@@ -846,9 +847,9 @@ class MainActivity : ComponentActivity() {
                     watchJob?.cancel()
                     uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Download Mode connected! Installing Recovery...", isWarningMessage = false) }
                     runControlledRecoveryFlash(dryRun = false, chainSideloadWatch = true)
-                } else if (!uiState.value.busy && uiState.value.pitData == null && attemptedAutoInspectDeviceName != dev.deviceName) {
+                } else if (!uiState.value.busy && uiState.value.inspectedDevice == null && attemptedAutoInspectDeviceName != dev.deviceName) {
                     attemptedAutoInspectDeviceName = dev.deviceName
-                    runLokePitDump(rebootAfter = false)
+                    probeDownloadModeDvifOnly()
                 }
             }
             is SamsungUsbMode.RecoveryAdb -> {
@@ -1025,6 +1026,14 @@ class MainActivity : ComponentActivity() {
                     rawProfile.marketName,
                 )
                 val profile = rawProfile.copy(codename = meta.canonicalCodename)
+                if (profile.model.isNotBlank()) {
+                    saveLastInspectedDevice(
+                        model = profile.model,
+                        codename = profile.codename,
+                        bootloaderVersion = profile.bootloaderVersion,
+                        verifiedUnlocked = (profile.flashLocked == false && profile.detectedAccountsCount == 0),
+                    )
+                }
                 countdownJob?.cancel()
                 attemptedAutoInspectDeviceName = dev.deviceName
                 uiState.update {
@@ -1696,6 +1705,178 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun saveLastInspectedDevice(
+        model: String,
+        codename: String,
+        bootloaderVersion: String,
+        verifiedUnlocked: Boolean,
+    ) {
+        val prefs = applicationContext.getSharedPreferences("otg_verified_devices", Context.MODE_PRIVATE)
+        val edit = prefs.edit()
+            .putString("last_model", model.trim())
+            .putString("last_codename", codename.trim().lowercase())
+            .putString("last_bl", bootloaderVersion.trim())
+        if (verifiedUnlocked) {
+            val sig = "${model.trim().uppercase()}|${bootloaderVersion.trim().uppercase()}"
+            edit.putString("last_unlocked_sig", sig)
+        }
+        edit.apply()
+    }
+
+    private fun isPreviouslyVerifiedUnlocked(model: String, bootloaderVersion: String): Boolean {
+        val sig = "${model.trim().uppercase()}|${bootloaderVersion.trim().uppercase()}"
+        val saved = applicationContext.getSharedPreferences("otg_verified_devices", Context.MODE_PRIVATE)
+            .getString("last_unlocked_sig", null)
+        return saved != null && (saved == sig || saved.startsWith("${model.trim().uppercase()}|"))
+    }
+
+    private fun lookupManualDownloadModeDevice(query: String) {
+        val resolved = DeviceRegistry.resolveSamsungQuery(query) ?: return
+        val (model, codename) = resolved
+        val previouslyUnlocked = isPreviouslyVerifiedUnlocked(model, "")
+        val profile = InspectedDeviceProfile(
+            codename = codename,
+            model = model,
+            manufacturer = "samsung",
+            brand = "samsung",
+            bootloaderVersion = "",
+            androidRelease = "",
+            salesCode = "",
+            flashLocked = if (previouslyUnlocked) false else null,
+            knoxWarrantyBit = null,
+            batteryPercent = null,
+            detectedAccountsCount = 0,
+            hasDeviceOwner = false,
+            isCustomOs = false,
+            deviceBanner = "manual::$model",
+            inspectedViaAdb = previouslyUnlocked,
+        )
+        uiState.update {
+            it.copy(
+                inspectedDevice = profile,
+                pipelineMessage = "Loaded compatible OS builds for $model ($codename) — pick one below and tap Flash!",
+                isWarningMessage = false,
+            )
+        }
+        appendLog("Selected Download Mode target manually: $model ($codename)")
+        fetchLiveCatalog(profile)
+    }
+
+    /**
+     * Queries Samsung Download Mode identity via pre-handshake DVIF ONLY — does NOT open or close
+     * an Odin/LOKE session, leaving the bootloader session 100% virgin for flashing immediately!
+     * Falls back cleanly to last verified device or cached OS filename on 2019 Exynos phones where DVIF is unsupported.
+     */
+    private fun probeDownloadModeDvifOnly() {
+        closeActiveTransport()
+        activeJob?.cancel()
+        val runId = ++activeRunSeq
+        activeJob = lifecycleScope.launch {
+            uiState.update { it.copy(busy = true, pipelineMessage = "Identifying Samsung phone in Download Mode...", isWarningMessage = false) }
+            var openedToClose: AndroidUsbBulkTransport? = null
+            try {
+                val dev = activeDevice ?: return@launch
+                val opened = AndroidUsbHelper.open(usbManager, dev)
+                openedToClose = opened.transport
+                activeTransport = opened.transport
+                val client = LokeReadOnlyClient(opened.transport, sessionSetupDelayMs = 0L)
+                val dvif = client.queryDeviceInfoOptional()
+                if (dvif != null && !dvif.model.isNullOrBlank()) {
+                    val model = dvif.model!!
+                    val bl = dvif.bootloaderVersion.orEmpty()
+                    val inferredCode = DeviceRegistry.inferSamsungCodenameFromModel(model) ?: "unknown"
+                    val previouslyUnlocked = isPreviouslyVerifiedUnlocked(model, bl)
+                    val profile = InspectedDeviceProfile(
+                        codename = inferredCode,
+                        model = model,
+                        manufacturer = "samsung",
+                        brand = "samsung",
+                        bootloaderVersion = bl,
+                        androidRelease = if (bl.isNotBlank()) "12" else "",
+                        salesCode = dvif.salesCode.orEmpty(),
+                        flashLocked = if (previouslyUnlocked) false else null,
+                        knoxWarrantyBit = null,
+                        batteryPercent = null,
+                        detectedAccountsCount = 0,
+                        hasDeviceOwner = false,
+                        isCustomOs = false,
+                        deviceBanner = "dvif::$model",
+                        inspectedViaAdb = previouslyUnlocked,
+                    )
+                    uiState.update {
+                        it.copy(
+                            dvifSummary = "$model · BL ${bl.ifBlank { "?" }}",
+                            inspectedDevice = profile,
+                            pipelineMessage = "Download Mode ready ($model)! Choose your OS below and tap Flash.",
+                            isWarningMessage = false,
+                        )
+                    }
+                    appendLog("DVIF pre-handshake identified $model ($inferredCode) BL=$bl CSC=${dvif.salesCode} previouslyUnlocked=$previouslyUnlocked")
+                    if (inferredCode != "unknown") fetchLiveCatalog(profile)
+                } else {
+                    // Fallback 1: Last inspected Samsung phone remembered on this host
+                    val prefs = applicationContext.getSharedPreferences("otg_verified_devices", Context.MODE_PRIVATE)
+                    val lastModel = prefs.getString("last_model", null)
+                    val lastCode = prefs.getString("last_codename", null)
+                    val lastBl = prefs.getString("last_bl", "").orEmpty()
+                    // Fallback 2: Infer Samsung codename from already-downloaded OS zip in user's Download Folder
+                    val inferredFromCache = if (lastCode.isNullOrBlank()) {
+                        ArtifactDownloader.findNewestCachedZip(applicationContext)?.let { zip ->
+                            DeviceRegistry.inferSamsungFromFilename(zip.displayName)
+                        }
+                    } else null
+
+                    val model = lastModel ?: inferredFromCache?.first
+                    val codename = lastCode ?: inferredFromCache?.second
+                    if (!model.isNullOrBlank() && !codename.isNullOrBlank()) {
+                        val previouslyUnlocked = isPreviouslyVerifiedUnlocked(model, lastBl)
+                        val profile = InspectedDeviceProfile(
+                            codename = codename,
+                            model = model,
+                            manufacturer = "samsung",
+                            brand = "samsung",
+                            bootloaderVersion = lastBl,
+                            androidRelease = if (lastBl.isNotBlank()) "12" else "",
+                            salesCode = "",
+                            flashLocked = if (previouslyUnlocked) false else null,
+                            knoxWarrantyBit = null,
+                            batteryPercent = null,
+                            detectedAccountsCount = 0,
+                            hasDeviceOwner = false,
+                            isCustomOs = false,
+                            deviceBanner = "download::$model",
+                            inspectedViaAdb = previouslyUnlocked,
+                        )
+                        uiState.update {
+                            it.copy(
+                                inspectedDevice = profile,
+                                pipelineMessage = "Download Mode ready ($model)! Choose your OS below and tap Flash.",
+                                isWarningMessage = false,
+                            )
+                        }
+                        appendLog("Download Mode matched $model ($codename) without burning Odin session (previouslyUnlocked=$previouslyUnlocked)")
+                        fetchLiveCatalog(profile)
+                    } else {
+                        uiState.update {
+                            it.copy(
+                                pipelineMessage = "Download Mode connected! Enter your Samsung model (e.g. SM-G975F or S10+) in Step 2 below to load compatible OS builds.",
+                                isWarningMessage = false,
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appendLog("DVIF probe note: ${e.message}")
+            } finally {
+                if (activeTransport === openedToClose) activeTransport = null
+                openedToClose?.close()
+                if (activeRunSeq == runId) uiState.update { it.copy(busy = false) }
+            }
+        }
+    }
+
     private fun runLokePitDump(rebootAfter: Boolean) {
         closeActiveTransport()
         activeJob?.cancel()
@@ -1896,7 +2077,6 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val writer = LokeControlledWriter(transport = transport, sessionSetupDelayMs = if (dryRun || st.demoMode) 0L else 3000L)
-                writer.queryDeviceInfoOptional()
                 writer.handshake()
                 val sess = writer.beginSession()
                 val pit = writer.dumpPit().parsed

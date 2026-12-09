@@ -153,6 +153,32 @@ object DeviceRegistry {
         return SAMSUNG_MODELS[norm]?.codename
     }
 
+    /** Matches a cached OS .zip filename (e.g. `lineage-23.2-...-beyond2lte-signed.zip`) back to `(SM-model, codename)`. */
+    fun inferSamsungFromFilename(filename: String): Pair<String, String>? {
+        val tokens = filename.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }.toSet()
+        for ((modelKey, entry) in SAMSUNG_MODELS) {
+            if (entry.codename in tokens) {
+                return "SM-$modelKey" to entry.codename
+            }
+        }
+        return null
+    }
+
+    /** Resolves a user-entered Samsung model (`SM-G975F`), codename (`beyond2lte`), or name (`S10+`) to `(model, codename)`. */
+    fun resolveSamsungQuery(query: String): Pair<String, String>? {
+        val raw = query.trim()
+        if (raw.isBlank()) return null
+        val norm = SamsungSafetyValidator.normalizeModelCode(raw)
+        SAMSUNG_MODELS[norm]?.let { return "SM-$norm" to it.codename }
+        val lower = raw.lowercase()
+        for ((modelKey, entry) in SAMSUNG_MODELS) {
+            if (entry.codename == lower || entry.displayName.lowercase() == lower || entry.displayName.lowercase().endsWith(" $lower")) {
+                return "SM-$modelKey" to entry.codename
+            }
+        }
+        return raw to lower
+    }
+
     fun isNorthAmericanLockedSamsung(model: String, codename: String): Boolean {
         val norm = SamsungSafetyValidator.normalizeModelCode(model)
         val c = codename.trim().lowercase()
