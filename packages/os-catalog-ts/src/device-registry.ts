@@ -156,6 +156,31 @@ export function inferSamsungCodenameFromModel(model: string): string | null {
   return SAMSUNG_MODELS[normalizeModelCode(model)]?.codename ?? null;
 }
 
+/** Resolves a user-entered model (`SM-G975F`), friendly name (`S10+`, `Pixel 8`), or codename (`beyond2lte`, `shiba`). */
+export function resolveDeviceQuery(query: string): { model: string; codename: string; vendor: string } | null {
+  const raw = query.trim();
+  if (!raw) return null;
+  const norm = normalizeModelCode(raw);
+  const samsung = SAMSUNG_MODELS[norm];
+  if (samsung) {
+    return { model: `SM-${norm}`, codename: samsung.codename, vendor: "samsung" };
+  }
+  const lower = raw.toLowerCase();
+  for (const [modelKey, entry] of Object.entries(SAMSUNG_MODELS)) {
+    const disp = entry.displayName.toLowerCase();
+    if (entry.codename === lower || disp === lower || disp.endsWith(` ${lower}`)) {
+      return { model: `SM-${modelKey}`, codename: entry.codename, vendor: "samsung" };
+    }
+  }
+  for (const [code, [vendor, displayName]] of Object.entries(FRIENDLY_FASTBOOT)) {
+    const disp = displayName.toLowerCase();
+    if (code === lower || disp === lower || `${vendor.toLowerCase()} ${disp}` === lower) {
+      return { model: displayName, codename: code, vendor };
+    }
+  }
+  return { model: raw, codename: lower, vendor: "" };
+}
+
 export function resolveDeviceMeta(
   codename: string,
   model = "",

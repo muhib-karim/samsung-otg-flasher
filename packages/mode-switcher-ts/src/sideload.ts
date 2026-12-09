@@ -34,6 +34,7 @@ export interface InspectedDeviceProfile {
   hasDeviceOwner: boolean;
   isCustomOs: boolean;
   isAbDevice?: boolean;
+  cpuArch?: "arm64" | "arm";
   inspectedViaAdb?: boolean;
   deviceBanner: string;
 }
@@ -120,6 +121,7 @@ export function parseDeviceInspectionOutput(raw: string, deviceBanner: string): 
     hasDeviceOwner: (parseIntOrNull(kv["DEVOWNER"]) ?? 0) > 0,
     isCustomOs: Boolean(kv["LINEAGE"] || kv["CRD"] || kv["EOS"]),
     isAbDevice: kv["AB_UPDATE"]?.toLowerCase() === "true",
+    cpuArch: (kv["CPU_ABI"] || "").toLowerCase().startsWith("armeabi") ? "arm" : "arm64",
     inspectedViaAdb: true,
     deviceBanner,
   };
@@ -368,6 +370,7 @@ export class AdbDeviceInspectorClient {
       "echo VERIFIED_BOOT=$(getprop ro.boot.verifiedbootstate)",
       "echo WARRANTY_BIT=$(getprop ro.boot.warranty_bit)",
       "echo AB_UPDATE=$(getprop ro.build.ab_update)",
+      "echo CPU_ABI=$(getprop ro.product.cpu.abi)",
       "echo LINEAGE=$(getprop ro.lineage.version)",
       "echo CRD=$(getprop ro.crdroid.version)",
       "echo EOS=$(getprop ro.e.version)",

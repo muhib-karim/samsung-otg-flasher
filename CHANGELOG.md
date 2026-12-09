@@ -2,6 +2,19 @@
 
 All notable changes to **OTG OS Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
 
+## [v0.4.1] - 2026-12-09
+### First-Class Google Apps (MindTheGapps) Choice & Full Web Flashing (WebUSB) Parity
+- **Explicit Google Apps Selection Across Every OS, Variant & Model (Android + WebUSB):**
+  - Auto-reads target CPU ABI (`ro.product.cpu.abi` → `arm64` / `arm`) and live-resolves official LineageOS-recommended **MindTheGapps** packages (`https://api.github.com/repos/MindTheGapps/{ver}-{arch}/releases/latest`) with SHA-256 verification.
+  - Clear Step 2 toggle for LineageOS / crDroid (**`Include Google Apps (MindTheGapps)`** vs **`No Google Apps (Pure De-Googled)`**) with bold AMBER notice that Google Apps must be flashed in Recovery *before* first boot; `/e/OS` clearly displays **`Built-In MicroG + App Lounge`** and prevents incompatible GApps flashes.
+  - Seamless **2-stage Recovery Sideload (`Step 4` OS → `Step 4B` Google Apps)** with bold `"DO NOT REBOOT YET"` guard, A/B (`Advanced -> Reboot to Recovery`) vs non-A/B instructions, and `"Signature verification failed — Install anyway? -> Tap YES"` reassurance.
+  - **1-Tap `"Add Google Apps Only"` shortcut** for phones already running LineageOS/custom OS or already in Custom Recovery — no need to re-flash Recovery or the full OS zip!
+- **Web Flashing (`apps/web-flasher`) Upgraded to Full First-Class Parity:**
+  - Zero-OOM local `.zip` sideload streaming via `File.slice()` (never loads 1.2 GB into browser RAM).
+  - Real-time `% · MB/s · ETA` tracker rendered strictly inside the owning step (`Step 1` / `Step 2` / `Step 3` / `Step 4`).
+  - WebUSB hotplug `connect`/`disconnect` event notifications + 1-click reconnect to previously authorized USB devices (`navigator.usb.getDevices()`).
+  - Universal Step 2 model/name/codename search (`SM-G975F`, `S10+`, `Pixel 8`, `fp5`, `beyond2lte`), fixed Samsung `--no-reboot` Step 4 manual-reset handoff, and direct **Open Web Flasher (WebUSB)** links inside the Android app & `README.md`.
+
 ## [v0.4.0] - 2026-12-09
 ### Production-Grade UX Overhaul, Universal Android Expansion & Attribution License
 - **Strict Chronological Step-by-Step UX (Step 1 → Step 2 → Step 3 → Step 4 → Done):**

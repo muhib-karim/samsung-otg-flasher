@@ -22,6 +22,7 @@ data class InspectedDeviceProfile(
     val hasDeviceOwner: Boolean,
     val isCustomOs: Boolean,
     val isAbDevice: Boolean = false,
+    val cpuArch: String = "arm64",
     val deviceBanner: String,
     val inspectedViaAdb: Boolean = true,
     val visualChecksRequired: List<String> = emptyList(),
@@ -52,6 +53,7 @@ class AdbDeviceInspector(
             "echo VERIFIED_BOOT=\$(getprop ro.boot.verifiedbootstate)",
             "echo WARRANTY_BIT=\$(getprop ro.boot.warranty_bit)",
             "echo AB_UPDATE=\$(getprop ro.build.ab_update)",
+            "echo CPU_ABI=\$(getprop ro.product.cpu.abi)",
             "echo LINEAGE=\$(getprop ro.lineage.version)",
             "echo CRD=\$(getprop ro.crdroid.version)",
             "echo EOS=\$(getprop ro.e.version)",
@@ -130,6 +132,12 @@ class AdbDeviceInspector(
             val isCustom = !kv["LINEAGE"].isNullOrBlank() ||
                 !kv["CRD"].isNullOrBlank() ||
                 !kv["EOS"].isNullOrBlank()
+            val abiRaw = kv["CPU_ABI"].orEmpty().lowercase()
+            val cpuArch = when {
+                abiRaw.contains("arm64") -> "arm64"
+                abiRaw.startsWith("armeabi") -> "arm"
+                else -> "arm64"
+            }
 
             return InspectedDeviceProfile(
                 codename = canonicalizeCodename(kv["DEVICE"].orEmpty(), model),
@@ -147,6 +155,7 @@ class AdbDeviceInspector(
                 hasDeviceOwner = (kv["DEVOWNER"]?.toIntOrNull() ?: 0) > 0,
                 isCustomOs = isCustom,
                 isAbDevice = kv["AB_UPDATE"].equals("true", ignoreCase = true),
+                cpuArch = cpuArch,
                 deviceBanner = banner,
                 inspectedViaAdb = true,
             )

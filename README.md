@@ -1,6 +1,10 @@
-# OTG OS Flasher (`v0.4.0`)
+# OTG OS Flasher (`v0.4.1`)
 
-**Universal Open-Source Android & Samsung OS Installer** — flash official **LineageOS** & **/e/OS** builds directly **phone-to-phone over USB-C OTG** (Android App) or via **Browser WebUSB** — no separate computer setup required.
+**Universal Open-Source Android & Samsung OS Installer** — flash official **LineageOS** (+ optional **Google Apps / MindTheGapps**) & **/e/OS** (MicroG built-in) directly via **Web Browser (WebUSB — zero app install)** OR **Phone-to-Phone Android OTG App**.
+
+### Two Ways to Flash (Choose Either!)
+- **Option A — Web Flashing (Browser WebUSB · Zero Install):** https://muhib-karim.github.io/samsung-otg-flasher/ *(Chrome, Edge, or Brave on Android, ChromeOS, Linux, macOS, or Windows — supports zero-RAM local file streaming, live speed/ETA, Samsung Odin, Fastboot, Sideload & Google Apps!)*
+- **Option B — Android Phone-to-Phone OTG App (.apk):** https://github.com/muhib-karim/samsung-otg-flasher/releases/latest *(Zero browser CORS limits, Shizuku auto USB-C host switching, custom Download Folder & automatic in-app updates!)*
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0_(Attribution_Required)-blue.svg)](LICENSE)
 [![Verified on Galaxy S10+](https://img.shields.io/badge/Verified_Hardware-Galaxy_S10%2B_(beyond2lte)-0E7A48.svg)](COMPATIBILITY.md)
@@ -40,9 +44,12 @@
 
 ---
 
-## Designed for First-Time, Non-Technical Users (`v0.4.0`)
+## Designed for First-Time, Non-Technical Users (`v0.4.1`)
 
-1. **Strict Chronological Step-by-Step Flow (`Step 1 → Step 2 → Step 3 → Step 4 → Done`):**
+1. **Explicit Google Apps Choice for Every OS, Variant & Device (`v0.4.1`):**
+   - **LineageOS / crDroid:** Clearly lets users choose **`Include Google Apps (MindTheGapps — Play Store, Gmail, Maps)`** or **`No Google Apps (Pure De-Googled)`** right in Step 2, auto-resolves the exact official `MindTheGapps` package matching the OS's Android version (11–17) and device CPU architecture (`arm64` / `arm`) with **SHA-256 verification**, warns users BEFORE first boot, automatically guides **Step 4B (OS → MindTheGapps)** with A/B vs non-A/B slot instructions and `"Signature verification failed -> Tap YES"` reassurance, and includes a **1-tap "Add Google Apps Only"** shortcut if you're already running LineageOS!
+   - **/e/OS:** Clearly labeled **`Built-In MicroG + App Lounge`** and automatically blocks flashing incompatible MindTheGapps on top.
+2. **Strict Chronological Step-by-Step Flow (`Step 1 → Step 2 → Step 3 → Step 4 → Done`):**
    - **Step 1 — Connect Target Phone:** Auto-detects model, protocol (`Samsung Odin` or `Android Fastboot`), bootloader lock state, and hardware test badge; includes Shizuku automatic USB-C Host + Power Source switching on Android and contextual guided Bootloader Unlock if locked.
    - **Step 2 — Choose Operating System & Storage:** Live official **LineageOS** & **/e/OS** releases with mandatory **SHA-256 verification**, automatic multi-mirror failover, custom Download Folder picker (SAF), and per-OS **Delete** / **Clear All** storage management.
    - **Step 3 — Install Custom Recovery:** Collapses cleanly into `✓ Step 3 Complete` the moment Step 4 starts — **only one active green primary button** is ever shown at a time.

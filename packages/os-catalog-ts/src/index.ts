@@ -9,7 +9,8 @@ import { inferSamsungCodenameFromModel, resolveDeviceMeta } from "./device-regis
 export * from "./device-registry.js";
 
 export type OsTier = "TIER_1_VERIFIED" | "TIER_2_ADVANCED" | "STOCK_RECOVERY_ANCHOR";
-export type ArtifactRole = "RECOVERY_IMAGE" | "OTA_ZIP" | "VBMETA_IMAGE" | "STOCK_INFO";
+export type ArtifactRole = "RECOVERY_IMAGE" | "OTA_ZIP" | "GAPPS_ZIP" | "VBMETA_IMAGE" | "STOCK_INFO";
+export type GappsPolicy = "OPTIONAL_MINDTHEGAPPS" | "BUILT_IN_MICROG" | "INCLUDED_STOCK";
 
 export interface OsArtifact {
   role: ArtifactRole;
@@ -37,6 +38,7 @@ export interface OsCatalogEntry {
   requiresBootloaderUnlock: boolean;
   requiresAndroid12Baseline: boolean;
   requiredHostStorageGb: number;
+  gappsPolicy?: GappsPolicy;
 }
 
 export function parseLineageV2(codename: string, json: string): OsCatalogEntry[] {
@@ -88,6 +90,7 @@ export function parseLineageV2(codename: string, json: string): OsCatalogEntry[]
     requiresBootloaderUnlock: true,
     requiresAndroid12Baseline: meta.requiresExynos9820Android12Baseline,
     requiredHostStorageGb: 4,
+    gappsPolicy: "OPTIONAL_MINDTHEGAPPS",
   }];
 }
 
@@ -147,6 +150,7 @@ export function parseEosV2(codename: string, json: string): OsCatalogEntry[] {
         requiresBootloaderUnlock: true,
         requiresAndroid12Baseline: meta.requiresExynos9820Android12Baseline,
         requiredHostStorageGb: 4,
+        gappsPolicy: "BUILT_IN_MICROG",
       },
     });
   }
@@ -161,6 +165,37 @@ export function parseEosV2(codename: string, json: string): OsCatalogEntry[] {
     }
   }
   return out;
+}
+
+export function parseMindTheGappsRelease(json: string): { artifact: OsArtifact; shaSumUrl: string | null } | null {
+  const root = JSON.parse(json) as {
+    assets?: Array<{ name?: string; browser_download_url?: string; size?: number; digest?: string }>;
+  };
+  if (!Array.isArray(root.assets)) return null;
+  let zipAsset: { name: string; url: string; size: number; sha: string | null } | null = null;
+  let shaSumUrl: string | null = null;
+  for (const a of root.assets) {
+    if (!a.name || !a.browser_download_url) continue;
+    const lower = a.name.toLowerCase();
+    if (lower.endsWith(".zip")) {
+      const digest = a.digest?.toLowerCase().startsWith("sha256:") ? a.digest.slice(7).trim() : null;
+      zipAsset = { name: a.name, url: a.browser_download_url, size: a.size ?? 0, sha: digest };
+    } else if (lower.endsWith(".sha256sum") || lower.endsWith(".sha256")) {
+      shaSumUrl = a.browser_download_url;
+    }
+  }
+  if (!zipAsset) return null;
+  return {
+    artifact: {
+      role: "GAPPS_ZIP",
+      filename: zipAsset.name,
+      url: zipAsset.url,
+      sizeBytes: zipAsset.size,
+      sha256Hex: zipAsset.sha,
+      targetPartition: "gapps",
+    },
+    shaSumUrl,
+  };
 }
 
 export function parseSamsungFotaXml(model: string, csc: string, xml: string): OsCatalogEntry | null {

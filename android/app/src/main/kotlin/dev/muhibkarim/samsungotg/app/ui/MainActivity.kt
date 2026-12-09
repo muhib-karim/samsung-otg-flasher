@@ -104,6 +104,12 @@ data class UiState(
     val recoverySha256: String? = null,
     val otaZipFilePath: String? = null,
     val otaZipSha256: String? = null,
+    val includeGapps: Boolean = false,
+    val gappsArtifact: OsArtifact? = null,
+    val gappsLoading: Boolean = false,
+    val gappsFilePath: String? = null,
+    val gappsSha256: String? = null,
+    val osSideloadCompletedForGapps: Boolean = false,
     val visualConfirmations: VisualConfirmations = VisualConfirmations(),
     val showUnlockWizard: Boolean = false,
     val showAdvanced: Boolean = false,
@@ -406,13 +412,16 @@ class MainActivity : ComponentActivity() {
                     onManualDeviceLookup = { lookupManualDownloadModeDevice(it) },
                     onConfirmAndInstall = { confirmAndInstallSelectedOs() },
                     onSelectOs = { selectOs(it) },
+                    onSetIncludeGapps = { setIncludeGapps(it) },
+                    onAddGappsOnly = { runAddGappsOnly() },
                     onUpdateVisual = { updater -> uiState.update { it.copy(visualConfirmations = updater(it.visualConfirmations)) } },
                     onToggleUnlockWizard = { uiState.update { it.copy(showUnlockWizard = !it.showUnlockWizard) } },
                     onToggleAdvanced = { uiState.update { it.copy(showAdvanced = !it.showAdvanced) } },
                     onStartDemo = { startDemo() },
                     onReadOnlyPitTest = { runLokePitDump(rebootAfter = false) },
                     onFlashRecoveryDryRun = { runControlledRecoveryFlash(dryRun = true) },
-                    onRunSideload = { runOtgSideload() },
+                    onRunSideload = { runOtgSideload(forGapps = false) },
+                    onRunGappsSideload = { runOtgSideload(forGapps = true) },
                     onOpenUrl = { openExternalUrl(it) },
                     onClearLog = { uiState.update { it.copy(logs = emptyList()) } },
                 )
@@ -731,6 +740,8 @@ class MainActivity : ComponentActivity() {
                     recoverySha256 = null,
                     otaZipFilePath = null,
                     otaZipSha256 = null,
+                    gappsFilePath = null,
+                    gappsSha256 = null,
                     pipelineMessage = "Cleared all OS downloads (freed ${"%.1f".format(mb)} MB).",
                     isWarningMessage = false,
                 )
@@ -1497,6 +1508,36 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (uiState.value.includeGapps && os.gappsPolicy == GappsPolicy.OPTIONAL_MINDTHEGAPPS && uiState.value.gappsSha256 == null) {
+                    val gapps = uiState.value.gappsArtifact ?: run {
+                        val arch = uiState.value.inspectedDevice?.cpuArch ?: "arm64"
+                        catalogClient.fetchMindTheGapps(os.androidVersion, arch)?.also { resolved ->
+                            uiState.update { it.copy(gappsArtifact = resolved) }
+                        }
+                    } ?: error("Could not locate official MindTheGapps for Android ${os.androidVersion}. Check internet connection or disable Google Apps.")
+                    val eta = TransferEtaTracker(gapps.sizeBytes.coerceAtLeast(1L))
+                    val verified = ArtifactDownloader.downloadAndVerify(applicationContext, gapps, onMirrorLog = { appendLog(it) }) { prog ->
+                        val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
+                        uiState.update {
+                            it.copy(
+                                transferBanner = ActiveTransferBanner(
+                                    title = if (prog.verifyingSha256) "Verifying Google Apps SHA-256..." else "Downloading Google Apps (MindTheGapps)",
+                                    subtitle = prog.activeMirrorHost?.let { h -> "Mirror: $h" },
+                                    percent = stats.percent,
+                                    speedLabel = stats.formatSpeed(),
+                                    etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
+                                    indeterminate = prog.verifyingSha256,
+                                    cancellable = true,
+                                    placement = BannerPlacement.STEP_2_DOWNLOAD,
+                                ),
+                            )
+                        }
+                    }
+                    uiState.update { it.copy(gappsFilePath = verified.locationId, gappsSha256 = verified.sha256Hex) }
+                    appendLog("Verified Google Apps ${gapps.filename} (${verified.sha256Hex.take(12)}...)")
+                    refreshStorageOverview()
+                }
+
                 if (downloadOnly) {
                     uiState.update {
                         it.copy(
@@ -1656,7 +1697,10 @@ class MainActivity : ComponentActivity() {
                 }
                 appendLog("Loaded ${entries.size} compatible OS option(s).")
                 refreshStorageOverview()
-                uiState.value.selectedOs?.let { checkCachedArtifacts(it) }
+                uiState.value.selectedOs?.let {
+                    checkCachedArtifacts(it)
+                    resolveGappsForEntry(it)
+                }
                 res.sourceErrors.forEach { appendLog("Catalog note: $it") }
             } catch (e: Exception) {
                 uiState.update { it.copy(catalogLoading = false) }
@@ -1666,6 +1710,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun selectOs(entry: OsCatalogEntry) {
+        val supportsGapps = entry.gappsPolicy == GappsPolicy.OPTIONAL_MINDTHEGAPPS
         uiState.update {
             it.copy(
                 selectedOsId = entry.id,
@@ -1673,9 +1718,179 @@ class MainActivity : ComponentActivity() {
                 recoverySha256 = null,
                 otaZipFilePath = null,
                 otaZipSha256 = null,
+                includeGapps = if (supportsGapps) it.includeGapps else false,
+                gappsArtifact = null,
+                gappsFilePath = null,
+                gappsSha256 = null,
+                osSideloadCompletedForGapps = false,
             )
         }
         checkCachedArtifacts(entry)
+        if (supportsGapps) resolveGappsForEntry(entry)
+    }
+
+    private fun setIncludeGapps(enabled: Boolean) {
+        val os = uiState.value.selectedOs
+        if (enabled && os?.gappsPolicy != GappsPolicy.OPTIONAL_MINDTHEGAPPS) return
+        uiState.update { it.copy(includeGapps = enabled) }
+        if (enabled && os != null && uiState.value.gappsArtifact == null) {
+            resolveGappsForEntry(os)
+        }
+    }
+
+    private fun resolveGappsForEntry(entry: OsCatalogEntry) {
+        if (entry.gappsPolicy != GappsPolicy.OPTIONAL_MINDTHEGAPPS) return
+        lifecycleScope.launch {
+            uiState.update { it.copy(gappsLoading = true) }
+            val arch = uiState.value.inspectedDevice?.cpuArch ?: "arm64"
+            val resolved = runCatching { catalogClient.fetchMindTheGapps(entry.androidVersion, arch) }.getOrNull()
+            var cachedPath: String? = null
+            var cachedSha: String? = null
+            if (resolved != null) {
+                ArtifactDownloader.findStoredArtifact(applicationContext, resolved)?.let { ref ->
+                    ArtifactDownloader.verifyStoredSha256(applicationContext, ref, resolved.sha256Hex)?.let {
+                        cachedPath = it.locationId
+                        cachedSha = it.sha256Hex
+                    }
+                }
+                appendLog("Resolved official MindTheGapps: ${resolved.filename} (${resolved.sizeBytes / (1024 * 1024)} MB)")
+            }
+            uiState.update {
+                if (it.selectedOsId == entry.id) {
+                    it.copy(
+                        gappsLoading = false,
+                        gappsArtifact = resolved,
+                        gappsFilePath = cachedPath,
+                        gappsSha256 = cachedSha,
+                    )
+                } else {
+                    it.copy(gappsLoading = false)
+                }
+            }
+        }
+    }
+
+    /**
+     * 1-tap shortcut for users ALREADY running LineageOS/custom OS (or already in Custom Recovery)
+     * who want to add Google Apps (MindTheGapps) without re-flashing Recovery or the full OS zip!
+     */
+    private fun runAddGappsOnly() {
+        val os = uiState.value.selectedOs
+        val androidVer = os?.androidVersion
+            ?: uiState.value.inspectedDevice?.androidRelease?.substringBefore('.')?.toIntOrNull()
+            ?: 16
+        val arch = uiState.value.inspectedDevice?.cpuArch ?: "arm64"
+        closeActiveTransport()
+        activeJob?.cancel()
+        val runId = ++activeRunSeq
+        activeJob = lifecycleScope.launch {
+            uiState.update {
+                it.copy(
+                    busy = true,
+                    includeGapps = true,
+                    sideloadErrorBanner = null,
+                    installCompletedOsTitle = null,
+                    transferBanner = ActiveTransferBanner(
+                        title = "Finding official MindTheGapps for Android $androidVer ($arch)...",
+                        indeterminate = true,
+                        cancellable = true,
+                        placement = BannerPlacement.STEP_2_DOWNLOAD,
+                    ),
+                )
+            }
+            try {
+                val gapps = uiState.value.gappsArtifact
+                    ?: catalogClient.fetchMindTheGapps(androidVer, arch)?.also { r -> uiState.update { it.copy(gappsArtifact = r) } }
+                    ?: error("Could not fetch MindTheGapps for Android $androidVer ($arch). Check internet connection.")
+                if (uiState.value.gappsSha256 == null) {
+                    val eta = TransferEtaTracker(gapps.sizeBytes.coerceAtLeast(1L))
+                    val verified = ArtifactDownloader.downloadAndVerify(applicationContext, gapps, onMirrorLog = { appendLog(it) }) { prog ->
+                        val stats = eta.update(prog.bytesDownloaded, prog.totalBytes)
+                        uiState.update {
+                            it.copy(
+                                transferBanner = ActiveTransferBanner(
+                                    title = if (prog.verifyingSha256) "Verifying Google Apps SHA-256..." else "Downloading Google Apps (${gapps.sizeBytes / (1024 * 1024)} MB)",
+                                    subtitle = prog.activeMirrorHost?.let { h -> "Mirror: $h" },
+                                    percent = stats.percent,
+                                    speedLabel = stats.formatSpeed(),
+                                    etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
+                                    indeterminate = prog.verifyingSha256,
+                                    cancellable = true,
+                                    placement = BannerPlacement.STEP_2_DOWNLOAD,
+                                ),
+                            )
+                        }
+                    }
+                    uiState.update { it.copy(gappsFilePath = verified.locationId, gappsSha256 = verified.sha256Hex) }
+                    appendLog("Verified Google Apps ${gapps.filename} (${verified.sha256Hex.take(12)}...)")
+                    refreshStorageOverview()
+                }
+                val dev = activeDevice
+                val mode = dev?.let { AndroidUsbHelper.classify(it) }
+                if (mode is SamsungUsbMode.RecoveryAdb) {
+                    uiState.update {
+                        it.copy(
+                            osSideloadCompletedForGapps = true,
+                            pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                            transferBanner = null,
+                            pipelineMessage = null,
+                        )
+                    }
+                    return@launch
+                }
+                if (dev != null && mode is SamsungUsbMode.Adb) {
+                    val opened = AndroidUsbHelper.open(usbManager, dev)
+                    try {
+                        activeTransport = opened.transport
+                        val adb = AdbRebootClient(
+                            transport = opened.transport,
+                            signToken = { AdbRsaSigner.signToken(applicationContext, it) },
+                            getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
+                            onStatus = { appendLog("GApps Recovery Reboot: $it") },
+                            timeoutMs = 12_000,
+                        )
+                        adb.reboot(RebootTarget.RECOVERY)
+                    } finally {
+                        if (activeTransport === opened.transport) activeTransport = null
+                        opened.transport.close()
+                    }
+                    uiState.update {
+                        it.copy(
+                            osSideloadCompletedForGapps = true,
+                            pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                            pipelineMessage = null,
+                            transferBanner = ActiveTransferBanner(
+                                title = "Rebooting target phone into Custom Recovery...",
+                                subtitle = "Wait ~10s, then follow Step 4B below to install Google Apps!",
+                                indeterminate = true,
+                                cancellable = true,
+                                placement = BannerPlacement.STEP_4_SIDELOAD,
+                            ),
+                        )
+                    }
+                    watchForUsbMode(WatchTarget.RECOVERY_ADB)
+                } else {
+                    uiState.update {
+                        it.copy(
+                            osSideloadCompletedForGapps = true,
+                            pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                            pipelineMessage = "Google Apps verified! Boot your target phone into Custom Recovery and plug in USB.",
+                            isWarningMessage = false,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appendLog("Add Google Apps error: ${e.message}")
+                uiState.update { it.copy(pipelineMessage = "Google Apps prep error: ${e.message}", isWarningMessage = true, transferBanner = null) }
+            } finally {
+                if (activeRunSeq == runId) {
+                    val waiting = uiState.value.pipelineStage != AutoPipelineStage.IDLE
+                    uiState.update { it.copy(busy = false, transferBanner = if (waiting) it.transferBanner else null) }
+                }
+            }
+        }
     }
 
     private fun checkCachedArtifacts(entry: OsCatalogEntry) {
@@ -2241,12 +2456,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun runOtgSideload() {
-        val zipPath = uiState.value.otaZipFilePath
+    private fun runOtgSideload(forGapps: Boolean = false) {
+        val zipPath = if (forGapps) uiState.value.gappsFilePath else uiState.value.otaZipFilePath
         if (zipPath == null) {
-            uiState.update { it.copy(pipelineMessage = "Download the OS file first.", isWarningMessage = true) }
+            uiState.update {
+                it.copy(
+                    sideloadErrorBanner = if (forGapps) "Download Google Apps (MindTheGapps) first in Step 2." else "Download the OS file first.",
+                )
+            }
             return
         }
+        val streamLabel = if (forGapps) "Google Apps (MindTheGapps)" else (uiState.value.selectedOs?.provider ?: "OS")
         closeActiveTransport()
         activeJob?.cancel()
         val runId = ++activeRunSeq
@@ -2256,7 +2476,7 @@ class MainActivity : ComponentActivity() {
                     busy = true,
                     sideloadErrorBanner = null,
                     transferBanner = ActiveTransferBanner(
-                        title = "Connecting to Custom Recovery...",
+                        title = "Connecting to Custom Recovery ($streamLabel)...",
                         subtitle = "Make sure target phone is in Apply update -> Apply from ADB",
                         indeterminate = true,
                         cancellable = true,
@@ -2274,12 +2494,12 @@ class MainActivity : ComponentActivity() {
                     "Phone must be in Custom Recovery (Apply from ADB)."
                 }
                 val reader = withContext(Dispatchers.IO) { ArtifactDownloader.openRandomAccessReader(applicationContext, zipPath) }
-                OtgSessionService.start(this@MainActivity, "Installing ${uiState.value.selectedOs?.title ?: "OS"}")
+                OtgSessionService.start(this@MainActivity, "Installing $streamLabel")
                 val client = AdbSideloadClient(
                     transport = opened.transport,
                     signToken = { AdbRsaSigner.signToken(applicationContext, it) },
                     getPublicKeyBytes = { AdbRsaSigner.publicKeyBytes(applicationContext) },
-                    onStatus = { appendLog("Sideload: $it") },
+                    onStatus = { appendLog("Sideload ($streamLabel): $it") },
                 )
                 val eta = TransferEtaTracker(reader.sizeBytes)
                 try {
@@ -2293,8 +2513,12 @@ class MainActivity : ComponentActivity() {
                             uiState.update {
                                 it.copy(
                                     transferBanner = ActiveTransferBanner(
-                                        title = "Installing ${it.selectedOs?.provider ?: "OS"} (${stats.percent}%)",
-                                        subtitle = "Do NOT unplug USB cable — target may pause 2–4 min at 47% verifying",
+                                        title = "Installing $streamLabel (${stats.percent}%)",
+                                        subtitle = if (forGapps) {
+                                            "If target asks 'Signature verification failed — Install anyway?', tap YES!"
+                                        } else {
+                                            "Do NOT unplug USB cable — target may pause 2–4 min at 47% verifying"
+                                        },
                                         percent = stats.percent,
                                         speedLabel = stats.formatSpeed(),
                                         etaLabel = stats.formatEta(),
@@ -2305,23 +2529,29 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                     val succeeded = result.outcome == SideloadOutcome.AWAITING_VISUAL_STATUS_0
+                    val nextNeedsGapps = !forGapps && succeeded && uiState.value.includeGapps && uiState.value.gappsFilePath != null
                     uiState.update {
                         it.copy(
-                            pipelineStage = if (succeeded) AutoPipelineStage.IDLE else it.pipelineStage,
+                            pipelineStage = if (succeeded && !nextNeedsGapps) AutoPipelineStage.IDLE else AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                            osSideloadCompletedForGapps = nextNeedsGapps,
                             sideloadErrorBanner = if (succeeded) null else result.message,
                             pipelineMessage = null,
-                            installCompletedOsTitle = if (succeeded) (it.selectedOs?.title ?: "your new OS") else it.installCompletedOsTitle,
+                            installCompletedOsTitle = when {
+                                !succeeded || nextNeedsGapps -> it.installCompletedOsTitle
+                                forGapps -> "${it.selectedOs?.title ?: "Custom OS"} + Google Apps (MindTheGapps)"
+                                else -> it.selectedOs?.title ?: "your new OS"
+                            },
                             isWarningMessage = false,
                         )
                     }
-                    appendLog("Sideload done (${result.outcome}): ${result.message}")
+                    appendLog("Sideload ($streamLabel) done (${result.outcome}): ${result.message}")
                 } finally {
                     runCatching { reader.close() }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                appendLog("Sideload error: ${e.message}")
+                appendLog("Sideload ($streamLabel) error: ${e.message}")
                 val raw = e.message.orEmpty()
                 val friendly = if (raw.contains("timed out", ignoreCase = true) || raw.contains("AUTH", ignoreCase = true)) {
                     "Target phone is not in 'Apply from ADB' mode yet. On your target phone tap: Apply update -> Apply from ADB (wait until the bottom says 'Now send the package...'), then tap Install again!"

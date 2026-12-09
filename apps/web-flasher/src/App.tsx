@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   LokeControlledWriter,
   LokeReadOnlyClient,
@@ -24,8 +24,11 @@ import {
   inferSamsungCodenameFromModel,
   parseEosV2,
   parseLineageV2,
+  parseMindTheGappsRelease,
   resolveDeviceMeta,
+  resolveDeviceQuery,
   type DeviceProfileMeta,
+  type OsArtifact,
   type OsCatalogEntry,
   type VisualConfirmations,
 } from "@samsung-otg-flasher/os-catalog";
@@ -53,6 +56,49 @@ type ActiveConnection =
   | { kind: "none" }
   | { kind: "demo"; preset: "samsung" | "pixel"; stage: "adb" | "download_mode" | "fastboot" | "recovery_adb" }
   | { kind: "usb"; session: ConnectedWebUsbSession };
+
+type StepProgress = {
+  step: 1 | 2 | 3 | 4;
+  title: string;
+  subtitle?: string;
+  pct: number | null;
+  speedLabel?: string;
+  etaLabel?: string;
+};
+
+function makeSpeedTracker(totalBytes: number): (doneBytes: number) => { pct: number; speedLabel: string; etaLabel: string } {
+  const startedAt = Date.now();
+  return (doneBytes: number) => {
+    const pct = totalBytes > 0 ? Math.max(0, Math.min(100, Math.round((doneBytes * 100) / totalBytes))) : 0;
+    const elapsedSec = Math.max(0.25, (Date.now() - startedAt) / 1000);
+    const bps = doneBytes / elapsedSec;
+    const speedLabel = bps >= 1024 * 1024 ? `${(bps / (1024 * 1024)).toFixed(1)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
+    const rem = Math.max(0, totalBytes - doneBytes);
+    const etaSec = bps > 1024 ? Math.round(rem / bps) : 0;
+    const etaLabel = etaSec >= 60 ? `${Math.floor(etaSec / 60)}m ${etaSec % 60}s` : `${etaSec}s`;
+    return { pct, speedLabel, etaLabel };
+  };
+}
+
+async function fetchMindTheGappsLive(androidVersion: number, cpuArch: "arm64" | "arm" = "arm64"): Promise<OsArtifact | null> {
+  const verTag = androidVersion === 12 ? "12.1.0" : `${androidVersion}.0.0`;
+  const resp = await fetch(`https://api.github.com/repos/MindTheGapps/${verTag}-${cpuArch}/releases/latest`);
+  if (!resp.ok) return null;
+  const parsed = parseMindTheGappsRelease(await resp.text());
+  if (!parsed) return null;
+  if (!parsed.artifact.sha256Hex && parsed.shaSumUrl) {
+    try {
+      const sResp = await fetch(parsed.shaSumUrl);
+      if (sResp.ok) {
+        const token = (await sResp.text()).trim().split(/\s+/)[0]?.toLowerCase();
+        if (token && token.length === 64) parsed.artifact.sha256Hex = token;
+      }
+    } catch {
+      // digest optional fallback
+    }
+  }
+  return parsed.artifact;
+}
 
 function nowStamp(): string {
   return new Date().toISOString().slice(11, 23);
@@ -110,13 +156,20 @@ export function App(): React.ReactElement {
   const [busy, setBusy] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
-  const [progressPct, setProgressPct] = useState<number | null>(null);
+  const [stepProgress, setStepProgress] = useState<StepProgress | null>(null);
+  const [hotplugHint, setHotplugHint] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<InspectedDeviceProfile | null>(null);
   const [catalogEntries, setCatalogEntries] = useState<OsCatalogEntry[]>([]);
   const [selectedOsId, setSelectedOsId] = useState<string | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [manualCodename, setManualCodename] = useState("");
+
+  // Google Apps (MindTheGapps) explicit user choice
+  const [includeGapps, setIncludeGapps] = useState(false);
+  const [gappsArtifact, setGappsArtifact] = useState<OsArtifact | null>(null);
+  const [gappsLoading, setGappsLoading] = useState(false);
+  const [osSideloadCompletedForGapps, setOsSideloadCompletedForGapps] = useState(false);
 
   const [visual, setVisual] = useState<VisualConfirmations>({
     confirmedKgChecking: false,
@@ -129,10 +182,12 @@ export function App(): React.ReactElement {
   const [installCompleteTitle, setInstallCompleteTitle] = useState<string | null>(null);
   const [waitingRecoveryReboot, setWaitingRecoveryReboot] = useState(false);
   const recoveryRebootResolverRef = useRef<((reboot: boolean) => void) | null>(null);
+  const step4Ref = useRef<HTMLElement | null>(null);
 
-  // Optional local override files (in case a remote CDN blocks browser CORS)
+  // Optional local override files (zero-OOM streamed on sideload; bypasses mirror CORS)
   const [localRecoveryFile, setLocalRecoveryFile] = useState<File | null>(null);
   const [localOtaZipFile, setLocalOtaZipFile] = useState<File | null>(null);
+  const [localGappsZipFile, setLocalGappsZipFile] = useState<File | null>(null);
 
   // Advanced diagnostic states
   const [lokeVersion, setLokeVersion] = useState<number | null>(null);
@@ -143,7 +198,7 @@ export function App(): React.ReactElement {
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarFilename, setTarFilename] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([
-    `[${nowStamp()}] OTG OS Flasher v0.4.0 ready — universal Android & Samsung WebUSB installer.`,
+    `[${nowStamp()}] OTG OS Flasher v0.4.1 ready — universal Android & Samsung WebUSB installer.`,
   ]);
 
   const log = (msg: string) => {
@@ -165,6 +220,61 @@ export function App(): React.ReactElement {
     () => catalogEntries.find((e) => e.id === selectedOsId) ?? catalogEntries[0] ?? null,
     [catalogEntries, selectedOsId],
   );
+
+  // Listen to WebUSB hotplug connect/disconnect events so reboots across ADB / Download / Fastboot / Recovery show immediately
+  useEffect(() => {
+    if (!webUsbAvailable || !navigator.usb) return;
+    const onConnect = (ev: USBConnectionEvent) => {
+      const name = ev.device.productName || `USB 0x${ev.device.vendorId.toString(16)}:0x${ev.device.productId.toString(16)}`;
+      setHotplugHint(`USB device attached (${name}) — click 'Connect Phone (USB)' to bind it.`);
+      log(`WebUSB hotplug connected: ${name}`);
+    };
+    const onDisconnect = () => {
+      setHotplugHint("Phone disconnected (rebooting or unplugged).");
+      log("WebUSB device disconnected.");
+    };
+    navigator.usb.addEventListener("connect", onConnect);
+    navigator.usb.addEventListener("disconnect", onDisconnect);
+    return () => {
+      navigator.usb.removeEventListener("connect", onConnect);
+      navigator.usb.removeEventListener("disconnect", onDisconnect);
+    };
+  }, [webUsbAvailable]);
+
+  // Auto-resolve official MindTheGapps whenever a compatible OS (LineageOS / crDroid) is selected
+  useEffect(() => {
+    if (!selectedOs || selectedOs.gappsPolicy !== "OPTIONAL_MINDTHEGAPPS") {
+      setGappsArtifact(null);
+      setIncludeGapps(false);
+      return;
+    }
+    let cancelled = false;
+    setGappsLoading(true);
+    const arch = profile?.cpuArch ?? "arm64";
+    fetchMindTheGappsLive(selectedOs.androidVersion, arch)
+      .then((art) => {
+        if (!cancelled) {
+          setGappsArtifact(art);
+          if (art) log(`Resolved official MindTheGapps: ${art.filename} (${formatBytes(art.sizeBytes)})`);
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) log(`MindTheGapps lookup note: ${e instanceof Error ? e.message : String(e)}`);
+      })
+      .finally(() => {
+        if (!cancelled) setGappsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedOs?.id, profile?.cpuArch]);
+
+  // Smooth chronological scroll down to Step 4 whenever it activates
+  useEffect(() => {
+    if (waitingRecoveryReboot || osSideloadCompletedForGapps || installCompleteTitle) {
+      step4Ref.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [waitingRecoveryReboot, osSideloadCompletedForGapps, installCompleteTitle]);
 
   const preFlightReport = useMemo(
     () =>
@@ -228,13 +338,39 @@ export function App(): React.ReactElement {
     log(`Found ${entries.length} verified OS release(s) for '${clean}'.`);
   };
 
-  const handleConnectUsb = async () => {
+  const handleManualBrowse = async (query: string) => {
+    const resolved = resolveDeviceQuery(query);
+    if (!resolved) return;
+    const meta = resolveDeviceMeta(resolved.codename, resolved.model, resolved.vendor);
+    if (!profile) {
+      setProfile({
+        codename: meta.canonicalCodename,
+        model: resolved.model,
+        manufacturer: meta.vendor,
+        bootloaderVersion: "",
+        androidRelease: "",
+        salesCode: "",
+        flashLocked: null,
+        knoxWarrantyBit: null,
+        batteryPercent: null,
+        detectedAccountsCount: 0,
+        hasDeviceOwner: false,
+        isCustomOs: false,
+        inspectedViaAdb: false,
+        deviceBanner: `manual::${resolved.codename}`,
+      });
+    }
+    await loadCatalogForCodename(meta.canonicalCodename);
+  };
+
+  const handleConnectUsb = async (preAuthorizedDevice?: USBDevice) => {
     setBusy(true);
     setErrorBanner(null);
-    setProgressPct(null);
+    setHotplugHint(null);
+    setStepProgress({ step: 1, title: "Connecting to phone over WebUSB...", pct: null });
     try {
       if (conn.kind === "usb") await conn.session.close();
-      const session = await connectSamsungWebUsbDevice();
+      const session = await connectSamsungWebUsbDevice(preAuthorizedDevice);
       setConn({ kind: "usb", session });
       setPitResult(null);
       setLokeVersion(null);
@@ -332,14 +468,27 @@ export function App(): React.ReactElement {
       log(`Connect error: ${msg}`);
     } finally {
       setBusy(false);
+      setStepProgress((cur) => (cur?.step === 1 ? null : cur));
+    }
+  };
+
+  const handleReconnectAuthorized = async () => {
+    if (!webUsbAvailable || !navigator.usb) return;
+    const devices = await navigator.usb.getDevices();
+    if (devices.length > 0) {
+      await handleConnectUsb(devices[0]);
+    } else {
+      await handleConnectUsb();
     }
   };
 
   const handleStartDemo = async (preset: "samsung" | "pixel") => {
     if (conn.kind === "usb") await conn.session.close();
     setErrorBanner(null);
-    setProgressPct(null);
+    setStepProgress(null);
     setRecoveryFlashedOk(false);
+    setOsSideloadCompletedForGapps(false);
+    setInstallCompleteTitle(null);
     setPitResult(null);
     setLokeVersion(null);
 
@@ -406,7 +555,8 @@ export function App(): React.ReactElement {
     setRecoveryFlashedOk(false);
     setStatusBanner(null);
     setErrorBanner(null);
-    setProgressPct(null);
+    setStepProgress(null);
+    setOsSideloadCompletedForGapps(false);
     log("USB session closed.");
   };
 
@@ -522,24 +672,25 @@ export function App(): React.ReactElement {
     expectedSha256: string | null,
     localOverride: File | null,
     label: string,
+    progressStep: 2 | 3 | 4 = 2,
   ): Promise<Uint8Array> => {
     let bytes: Uint8Array;
     if (localOverride) {
-      setStatusBanner(`Reading local ${label} (${localOverride.name})...`);
+      setStepProgress({ step: progressStep, title: `Reading local ${label}...`, subtitle: localOverride.name, pct: null });
       bytes = new Uint8Array(await localOverride.arrayBuffer());
     } else {
-      setStatusBanner(`Downloading ${label}...`);
-      setProgressPct(5);
+      setStepProgress({ step: progressStep, title: `Downloading ${label}...`, pct: 4 });
       let resp: Response;
       try {
         resp = await fetch(url);
       } catch {
         throw new Error(
-          `Browser CORS blocked direct download from ${new URL(url).hostname}. Click the direct link below to save ${label}, choose it in 'Local File', and click Install again (or use the Android OTG App which downloads with zero CORS limits).`,
+          `Browser CORS blocked direct download from ${new URL(url).hostname}. Click the direct link in Step 2 to save ${label}, pick it as a Local File, and click Install again (or use the Android OTG App for zero-CORS mirror downloads).`,
         );
       }
       if (!resp.ok) throw new Error(`Download failed (HTTP ${resp.status}) for ${label}`);
       const total = Number(resp.headers.get("content-length") || "0");
+      const tracker = makeSpeedTracker(total);
       if (resp.body) {
         const reader = resp.body.getReader();
         const chunks: Uint8Array[] = [];
@@ -550,7 +701,10 @@ export function App(): React.ReactElement {
           if (value) {
             chunks.push(value);
             got += value.byteLength;
-            if (total > 0) setProgressPct(Math.min(95, Math.round((got * 100) / total)));
+            if (total > 0) {
+              const s = tracker(got);
+              setStepProgress({ step: progressStep, title: `Downloading ${label}`, pct: Math.min(96, s.pct), speedLabel: s.speedLabel, etaLabel: s.etaLabel });
+            }
           }
         }
         bytes = new Uint8Array(got);
@@ -564,7 +718,7 @@ export function App(): React.ReactElement {
       }
     }
     if (expectedSha256) {
-      setStatusBanner(`Verifying SHA-256 checksum for ${label}...`);
+      setStepProgress({ step: progressStep, title: `Verifying SHA-256 checksum for ${label}...`, pct: null });
       const actual = await sha256Hex(bytes);
       if (actual.toLowerCase() !== expectedSha256.trim().toLowerCase()) {
         throw new Error(`SHA-256 mismatch for ${label}! Aborted before touching phone.`);
@@ -574,23 +728,22 @@ export function App(): React.ReactElement {
     return bytes;
   };
 
-  const executeGuidedInstall = async () => {
+  const executeGuidedInstall = async (forGapps = false) => {
     if (!selectedOs) return;
     setShowConfirmModal(false);
     setBusy(true);
     setErrorBanner(null);
-    setProgressPct(null);
+    setStepProgress(null);
     try {
       if (conn.kind === "demo") {
-        setStatusBanner(`Simulating SHA-256 verified install of ${selectedOs.title}...`);
-        setProgressPct(30);
+        setStepProgress({ step: 3, title: `Simulating SHA-256 verified install of ${selectedOs.title}...`, pct: 40 });
         if (conn.preset === "pixel") {
           const fb = new FastbootClient(createDemoFastbootTransport(true), (m) => log(`Demo Fastboot: ${m}`));
           const part = selectedOs.recoveryArtifact?.targetPartition ?? "vendor_boot";
           await fb.flashSafePartition(part, new Uint8Array(4096).fill(0xaa), null, false);
           await fb.rebootRecovery();
           setConn({ ...conn, stage: "recovery_adb" });
-          setProgressPct(100);
+          setStepProgress({ step: 3, title: `Demo complete (${part})`, pct: 100 });
           setRecoveryFlashedOk(true);
           setStatusBanner(`Demo complete! Flashed '${part}' via Fastboot and rebooted into Recovery ready for OS sideload.`);
         } else {
@@ -609,7 +762,7 @@ export function App(): React.ReactElement {
           });
           await loke.endSession(false);
           setConn({ ...conn, stage: "download_mode" });
-          setProgressPct(100);
+          setStepProgress({ step: 3, title: "Demo dry-run complete", pct: 100 });
           setRecoveryFlashedOk(true);
           setStatusBanner(`Demo complete! Verified safe RECOVERY flash (dry-run). Real phones next boot Recovery to sideload ${selectedOs.title}.`);
         }
@@ -623,39 +776,84 @@ export function App(): React.ReactElement {
 
       const mode = conn.session.mode.kind;
 
-      // Stage A: Recovery Sideload mode -> stream OTA zip immediately
+      // Stage A: Recovery Sideload mode -> stream OS zip OR MindTheGapps zip (zero-OOM for local files!)
       if (mode === "recovery_adb") {
-        if (!selectedOs.otaZipArtifact) throw new Error("Selected OS has no sideloadable .zip package.");
-        const zipBytes = await fetchVerifiedBytes(
-          selectedOs.otaZipArtifact.url,
-          selectedOs.otaZipArtifact.sha256Hex,
-          localOtaZipFile,
-          selectedOs.otaZipArtifact.filename,
-        );
-        setStatusBanner(`Installing ${selectedOs.title} over USB Sideload...`);
+        const artifact = forGapps ? gappsArtifact : selectedOs.otaZipArtifact;
+        const localFile = forGapps ? localGappsZipFile : localOtaZipFile;
+        const label = forGapps ? "Google Apps (MindTheGapps)" : selectedOs.title;
+        if (!artifact && !localFile) {
+          throw new Error(forGapps ? "MindTheGapps artifact not loaded yet. Pick a local MindTheGapps .zip or check internet." : "Selected OS has no sideloadable .zip package.");
+        }
+
+        let fileSize: number;
+        let readSlice: (offset: number, len: number) => Promise<Uint8Array>;
+
+        if (localFile) {
+          // Zero-OOM direct File.slice() streaming (never loads 1.2 GB into browser RAM!)
+          fileSize = localFile.size;
+          readSlice = async (offset, len) => new Uint8Array(await localFile.slice(offset, offset + len).arrayBuffer());
+          log(`Streaming local file zero-RAM: ${localFile.name} (${formatBytes(fileSize)})`);
+        } else {
+          const zipBytes = await fetchVerifiedBytes(
+            artifact!.url,
+            artifact!.sha256Hex,
+            null,
+            artifact!.filename,
+            4,
+          );
+          fileSize = zipBytes.byteLength;
+          readSlice = async (offset, len) => zipBytes.subarray(offset, offset + len);
+        }
+
+        const tracker = makeSpeedTracker(fileSize);
+        setStepProgress({
+          step: 4,
+          title: `Connecting to Recovery (${label})...`,
+          subtitle: forGapps
+            ? "If target asks 'Signature verification failed — Install anyway?', tap YES!"
+            : "Do NOT unplug USB — phone may pause 2–4 min at ~47% verifying",
+          pct: 0,
+        });
         const sideload = new AdbSideloadClient(conn.session.transport, {
           signToken: signAdbToken,
           getPublicKeyBytes: getAdbPublicKeyBytes,
-          onStatus: (s) => log(`Sideload: ${s}`),
+          onStatus: (s) => log(`Sideload (${label}): ${s}`),
         });
-        const res = await sideload.sideload(
-          zipBytes.byteLength,
-          async (offset, len) => zipBytes.subarray(offset, offset + len),
-          (_blocks, highest, total) => setProgressPct(Math.round((highest * 100) / total)),
-        );
-        setProgressPct(100);
-        if (res.outcome === "AWAITING_VISUAL_STATUS_0") {
-          setInstallCompleteTitle(selectedOs.title);
+        const res = await sideload.sideload(fileSize, readSlice, (_blocks, highest, total) => {
+          const s = tracker(highest);
+          setStepProgress({
+            step: 4,
+            title: `Installing ${label} (${s.pct}%)`,
+            subtitle: forGapps
+              ? "If target asks 'Signature verification failed — Install anyway?', tap YES!"
+              : "Do NOT unplug USB — phone may pause 2–4 min at ~47% verifying",
+            pct: Math.round((highest * 100) / Math.max(1, total)),
+            speedLabel: s.speedLabel,
+            etaLabel: s.etaLabel,
+          });
+        });
+        setStepProgress(null);
+        const ok = res.outcome === "AWAITING_VISUAL_STATUS_0";
+        if (ok) {
+          if (!forGapps && includeGapps && selectedOs.gappsPolicy === "OPTIONAL_MINDTHEGAPPS") {
+            setOsSideloadCompletedForGapps(true);
+            setStatusBanner(`${selectedOs.title} installed! DO NOT REBOOT YET — install Google Apps (MindTheGapps) in Step 4B below.`);
+          } else {
+            setOsSideloadCompletedForGapps(false);
+            setInstallCompleteTitle(forGapps ? `${selectedOs.title} + Google Apps (MindTheGapps)` : selectedOs.title);
+            setStatusBanner(res.message);
+          }
+        } else {
+          setErrorBanner(res.message);
         }
-        setStatusBanner(res.message);
-        log(`Sideload result (${res.outcome}): ${res.message}`);
+        log(`Sideload (${label}) result (${res.outcome}): ${res.message}`);
         return;
       }
 
       // Stage B: Fastboot Phone (Pixel, Fairphone, Nothing, OnePlus, etc.)
       if (deviceMeta?.protocol === "FASTBOOT" || mode === "fastboot") {
         if (mode === "adb") {
-          setStatusBanner("Rebooting phone into Fastboot mode...");
+          setStepProgress({ step: 3, title: "Rebooting phone into Fastboot mode...", pct: null });
           const adb = new AdbRebootClient(conn.session.transport, {
             signToken: signAdbToken,
             getPublicKeyBytes: getAdbPublicKeyBytes,
@@ -663,7 +861,7 @@ export function App(): React.ReactElement {
           await adb.reboot("bootloader");
           await conn.session.close();
           setConn({ kind: "none" });
-          setStatusBanner("Phone is rebooting into Fastboot! Click 'Connect Phone (USB)' once Fastboot appears, then click Install again.");
+          setStatusBanner("Phone is rebooting into Fastboot! Click 'Connect Phone (USB)' once Fastboot appears, then click Flash Recovery.");
           return;
         }
         if (mode === "fastboot") {
@@ -673,18 +871,21 @@ export function App(): React.ReactElement {
             selectedOs.recoveryArtifact.sha256Hex,
             localRecoveryFile,
             selectedOs.recoveryArtifact.filename,
+            2,
           );
           const part = selectedOs.recoveryArtifact.targetPartition ?? "recovery";
-          setStatusBanner(`Flashing verified '${part}' via Fastboot...`);
+          const tracker = makeSpeedTracker(imgBytes.byteLength);
+          setStepProgress({ step: 3, title: `Flashing verified '${part}' via Fastboot...`, subtitle: "Do NOT unplug USB cable", pct: 5 });
           const fb = new FastbootClient(conn.session.transport, (m) => log(`Fastboot: ${m}`));
           await fb.flashSafePartition(part, imgBytes, selectedOs.recoveryArtifact.sha256Hex, false, (p) => {
-            setProgressPct(Math.round((p.bytesSent * 100) / Math.max(1, p.totalBytes)));
+            const s = tracker(p.bytesSent);
+            setStepProgress({ step: 3, title: `Flashing ${part} (${s.pct}%)`, subtitle: "Do NOT unplug USB cable", pct: s.pct, speedLabel: s.speedLabel, etaLabel: s.etaLabel });
           });
           await fb.rebootRecovery();
           await conn.session.close();
           setConn({ kind: "none" });
           setRecoveryFlashedOk(true);
-          setProgressPct(100);
+          setStepProgress(null);
           setStatusBanner(
             `Recovery flashed! Your phone is booting into Recovery. Tap 'Factory reset' -> 'Format data', then 'Apply update' -> 'Apply from ADB', and click 'Connect Phone (USB)' to finish installing ${selectedOs.title}.`,
           );
@@ -694,7 +895,7 @@ export function App(): React.ReactElement {
 
       // Stage C: Samsung Galaxy Phone (Odin/Loke v3)
       if (mode === "adb" || mode === "cdc_acm") {
-        setStatusBanner("Switching Samsung phone into Download Mode...");
+        setStepProgress({ step: 3, title: "Switching Samsung phone into Download Mode...", pct: null });
         if (mode === "adb") {
           const adb = new AdbRebootClient(conn.session.transport, {
             signToken: signAdbToken,
@@ -706,7 +907,7 @@ export function App(): React.ReactElement {
         }
         await conn.session.close();
         setConn({ kind: "none" });
-        setStatusBanner("Samsung phone is entering Download Mode! Click 'Connect Phone (USB)' once the blue Download screen appears, then click Install.");
+        setStatusBanner("Samsung phone is entering Download Mode! Click 'Connect Phone (USB)' once the blue Download screen appears, then click Flash Recovery.");
         return;
       }
 
@@ -717,8 +918,10 @@ export function App(): React.ReactElement {
           selectedOs.recoveryArtifact.sha256Hex,
           localRecoveryFile,
           selectedOs.recoveryArtifact.filename,
+          2,
         );
-        setStatusBanner("Flashing verified Recovery partition via Odin/Loke v3...");
+        const tracker = makeSpeedTracker(imgBytes.byteLength);
+        setStepProgress({ step: 3, title: "Flashing verified Recovery via Odin/Loke v3...", subtitle: "Do NOT unplug USB cable", pct: 5 });
         const writer = new LokeControlledWriter(conn.session.transport, 5000, 3000);
         await writer.handshake();
         const sess = await writer.beginSession();
@@ -731,11 +934,20 @@ export function App(): React.ReactElement {
           partitionName: "RECOVERY",
           imageBytes: imgBytes,
           dryRun: false,
-          onProgress: (p) => setProgressPct(Math.round((p.bytesSent * 100) / Math.max(1, p.totalBytes))),
+          onProgress: (p) => {
+            const s = tracker(p.bytesSent);
+            setStepProgress({
+              step: 3,
+              title: `Flashing Recovery (${p.sliceIndex}/${p.totalSlices})`,
+              subtitle: "Do NOT unplug USB cable",
+              pct: s.pct,
+              speedLabel: s.speedLabel,
+              etaLabel: s.etaLabel,
+            });
+          },
         });
-        setProgressPct(100);
+        setStepProgress(null);
         setWaitingRecoveryReboot(true);
-        setStatusBanner("Recovery installed! Calmly hold your Recovery buttons on the phone, then click 'Reboot Into Recovery Now' below (no finger-swapping!).");
         const shouldReboot = await new Promise<boolean>((resolve) => {
           recoveryRebootResolverRef.current = resolve;
         });
@@ -746,14 +958,14 @@ export function App(): React.ReactElement {
         } catch {
           // Device reboots cleanly out of Download Mode
         }
-        if (shouldReboot) {
-          await conn.session.close();
-          setConn({ kind: "none" });
-          setRecoveryFlashedOk(true);
-          setStatusBanner(
-            "Rebooting into Custom Recovery! Keep holding until Recovery opens -> tap Factory reset -> Format data -> Apply update -> Apply from ADB -> click 'Connect Phone (USB)' to finish!",
-          );
-        }
+        await conn.session.close();
+        setConn({ kind: "none" });
+        setRecoveryFlashedOk(true);
+        setStatusBanner(
+          shouldReboot
+            ? "Rebooting into Custom Recovery! Keep holding ~12s past the warning screen until Recovery opens -> Format data -> Apply from ADB -> click 'Connect Phone (USB)' to finish!"
+            : `Odin closed safely (--no-reboot)! Now on your phone: ${deviceMeta?.recoveryButtonCombo || "Hold Vol Down + Power 7s until black, then immediately hold Vol Up + Power"} until Custom Recovery opens -> Format data -> Apply from ADB -> click 'Connect Phone (USB)'!`,
+        );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -761,6 +973,7 @@ export function App(): React.ReactElement {
       log(`Install error: ${msg}`);
     } finally {
       setBusy(false);
+      setStepProgress(null);
     }
   };
 
@@ -812,6 +1025,28 @@ export function App(): React.ReactElement {
     conn.kind !== "none" &&
     (isRecoveryMode || preFlightReport.blockingReasons.length === 0);
 
+  const renderStepProgress = (step: 1 | 2 | 3 | 4) => {
+    if (!stepProgress || stepProgress.step !== step) return null;
+    return (
+      <div className="banner banner-info" style={{ marginTop: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <strong>{stepProgress.title}</strong>
+          {stepProgress.pct !== null && (
+            <span className="mono" style={{ fontSize: 12, fontWeight: 700 }}>
+              {stepProgress.pct}%{stepProgress.speedLabel ? ` · ${stepProgress.speedLabel}` : ""}{stepProgress.etaLabel ? ` · ETA ${stepProgress.etaLabel}` : ""}
+            </span>
+          )}
+        </div>
+        {stepProgress.subtitle && <div className="muted" style={{ marginTop: 4 }}>{stepProgress.subtitle}</div>}
+        {stepProgress.pct !== null && (
+          <div className="progress-track" aria-label={stepProgress.title} style={{ marginTop: 8 }}>
+            <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, stepProgress.pct))}%` }} />
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <>
       <header className="topbar">
@@ -820,7 +1055,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Android &amp; Samsung WebUSB Installer · v0.4.0</div>
+              <div className="brand-sub">Universal Android &amp; Samsung WebUSB Installer · v0.4.1</div>
             </div>
           </div>
           <div className="actions-row">
@@ -838,15 +1073,26 @@ export function App(): React.ReactElement {
       </header>
 
       <main className="wizard-shell">
-        {!webUsbAvailable && (
+        {!webUsbAvailable ? (
           <div className="banner banner-warn">
-            <strong>Browser note:</strong> WebUSB works in <strong>Chrome, Edge, or Brave</strong> on Desktop or Android. You can also try <strong>Demo Mode</strong> below or install the native{" "}
-            <a href={RELEASES_URL} target="_blank" rel="noreferrer">Android OTG APK</a> for direct phone-to-phone flashing.
+            <strong>Browser note:</strong> Web Flashing (WebUSB) works in <strong>Chrome, Edge, or Brave</strong> (Android, ChromeOS, Linux, macOS, Windows). Try <strong>Demo Mode</strong> below or install the native{" "}
+            <a href={RELEASES_URL} target="_blank" rel="noreferrer">Android Phone-to-Phone OTG APK</a>.
+          </div>
+        ) : (
+          <div className="banner banner-info">
+            <strong>Web Flashing Mode Active (Zero App Install):</strong> Flash directly from this browser over USB — supports Samsung Odin, Android Fastboot, Recovery Sideload &amp; Google Apps (MindTheGapps). Prefer direct phone-to-phone with zero browser CORS limits?{" "}
+            <a href={RELEASES_URL} target="_blank" rel="noreferrer">Download the Android OTG App (.apk)</a>.
           </div>
         )}
 
         {statusBanner && <div className="banner banner-info">{statusBanner}</div>}
         {errorBanner && <div className="banner banner-danger">{errorBanner}</div>}
+        {hotplugHint && (
+          <div className="banner banner-ok" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <span>{hotplugHint}</span>
+            <button onClick={handleReconnectAuthorized} disabled={busy}>Reconnect Now</button>
+          </div>
+        )}
 
         {/* STEP 1: CONNECT & AUTO-DETECT */}
         <section className="card">
@@ -870,7 +1116,7 @@ export function App(): React.ReactElement {
                 <strong>Use carefully at your own risk:</strong> Unlocking bootloaders and flashing custom OSes permanently erases all data on the target phone. Provided AS-IS with no warranty.
               </div>
               <div className="actions-row">
-                <button className="primary btn-lg" onClick={handleConnectUsb} disabled={busy || !webUsbAvailable}>
+                <button className="primary btn-lg" onClick={() => handleConnectUsb()} disabled={busy || !webUsbAvailable}>
                   {busy ? "Connecting..." : "Connect Phone (USB)"}
                 </button>
                 <button onClick={() => handleStartDemo("pixel")} disabled={busy}>
@@ -880,33 +1126,37 @@ export function App(): React.ReactElement {
                   Demo: Samsung Galaxy
                 </button>
               </div>
+              {renderStepProgress(1)}
             </>
           ) : (
-            <div className="device-hero">
-              <div>
-                <div className="device-title">
-                  {deviceMeta?.displayName ?? profile?.model ?? "Connected Android Phone"}{" "}
-                  {deviceMeta && (
-                    <span className={`badge ${deviceMeta.hardwareVerified ? "badge-ok" : "badge-muted"}`} style={{ marginLeft: 6, fontSize: 11 }}>
-                      {deviceMeta.hardwareVerified ? "✓ Tested on Hardware" : "Community / Untested"}
-                    </span>
-                  )}
+            <>
+              <div className="device-hero">
+                <div>
+                  <div className="device-title">
+                    {deviceMeta?.displayName ?? profile?.model ?? "Connected Android Phone"}{" "}
+                    {deviceMeta && (
+                      <span className={`badge ${deviceMeta.hardwareVerified ? "badge-ok" : "badge-muted"}`} style={{ marginLeft: 6, fontSize: 11 }}>
+                        {deviceMeta.hardwareVerified ? "✓ Tested on Hardware" : "Community / Untested"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="device-meta">
+                    {deviceMeta ? `${deviceMeta.canonicalCodename} · ${deviceMeta.protocol === "FASTBOOT" ? "Fastboot" : "Samsung Odin"}` : modeLabel()}
+                    {profile?.androidRelease ? ` · Android ${profile.androidRelease}` : ""}
+                    {profile?.batteryPercent != null ? ` · Battery ${profile.batteryPercent}%` : ""}
+                    {profile?.flashLocked === false
+                      ? " · Bootloader Unlocked"
+                      : profile?.flashLocked === true
+                        ? " · Bootloader Locked"
+                        : ""}
+                  </div>
                 </div>
-                <div className="device-meta">
-                  {deviceMeta ? `${deviceMeta.canonicalCodename} · ${deviceMeta.protocol === "FASTBOOT" ? "Fastboot" : "Samsung Odin"}` : modeLabel()}
-                  {profile?.androidRelease ? ` · Android ${profile.androidRelease}` : ""}
-                  {profile?.batteryPercent != null ? ` · Battery ${profile.batteryPercent}%` : ""}
-                  {profile?.flashLocked === false
-                    ? " · Bootloader Unlocked"
-                    : profile?.flashLocked === true
-                      ? " · Bootloader Locked"
-                      : ""}
-                </div>
+                <button onClick={() => handleConnectUsb()} disabled={busy || !webUsbAvailable}>
+                  Reconnect / Refresh
+                </button>
               </div>
-              <button onClick={handleConnectUsb} disabled={busy || !webUsbAvailable}>
-                Reconnect / Refresh
-              </button>
-            </div>
+              {renderStepProgress(1)}
+            </>
           )}
 
           {/* Contextual Carrier Lock Notice */}
@@ -965,13 +1215,13 @@ export function App(): React.ReactElement {
               </p>
               <div className="inline-search">
                 <input
-                  placeholder="Enter codename (e.g. shiba, fp5, beyond2lte, a52sxq)"
+                  placeholder="Enter model or codename (e.g. SM-G975F, S10+, Pixel 8, fp5, beyond2lte)"
                   value={manualCodename}
                   onChange={(e) => setManualCodename(e.target.value)}
                   spellCheck={false}
                 />
                 <button
-                  onClick={() => loadCatalogForCodename(manualCodename)}
+                  onClick={() => handleManualBrowse(manualCodename)}
                   disabled={catalogLoading || !manualCodename.trim()}
                 >
                   Browse OSes
@@ -979,29 +1229,134 @@ export function App(): React.ReactElement {
               </div>
             </div>
           ) : (
-            <div className="os-grid">
-              {catalogEntries.map((os) => {
-                const active = selectedOs?.id === os.id;
-                return (
-                  <button
-                    type="button"
-                    key={os.id}
-                    className={`os-card ${active ? "os-card-selected" : ""}`}
-                    onClick={() => setSelectedOsId(os.id)}
-                  >
-                    <div className="os-card-top">
-                      <strong>{os.title}</strong>
-                      <span className="badge badge-ok">Official SHA-256</span>
+            <>
+              <div className="os-grid">
+                {catalogEntries.map((os) => {
+                  const active = selectedOs?.id === os.id;
+                  return (
+                    <button
+                      type="button"
+                      key={os.id}
+                      className={`os-card ${active ? "os-card-selected" : ""}`}
+                      onClick={() => {
+                        setSelectedOsId(os.id);
+                        setOsSideloadCompletedForGapps(false);
+                      }}
+                    >
+                      <div className="os-card-top">
+                        <strong>{os.title}</strong>
+                        <span className="badge badge-ok">Official SHA-256</span>
+                      </div>
+                      <p className="muted">{os.summary}</p>
+                      <div className="os-card-meta">
+                        Android {os.androidVersion} · {os.releaseDate}
+                        {os.otaZipArtifact ? ` · ${formatBytes(os.otaZipArtifact.sizeBytes)}` : ""}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* GOOGLE APPS (MINDTHEGAPPS / MICROG) EXPLICIT CHOICE */}
+              {selectedOs && selectedOs.tier !== "STOCK_RECOVERY_ANCHOR" && (
+                <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
+                  {selectedOs.gappsPolicy === "BUILT_IN_MICROG" ? (
+                    <div className="banner banner-info">
+                      <strong>Google Apps Compatibility Built-In (MicroG + App Lounge):</strong> {selectedOs.provider} includes MicroG &amp; App Lounge to run most Play Store apps without Google tracking. Do NOT flash MindTheGapps on {selectedOs.provider}.
                     </div>
-                    <p className="muted">{os.summary}</p>
-                    <div className="os-card-meta">
-                      Android {os.androidVersion} · {os.releaseDate}
-                      {os.otaZipArtifact ? ` · ${formatBytes(os.otaZipArtifact.sizeBytes)}` : ""}
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      <strong>Google Apps (Play Store, Gmail, Maps)</strong>
+                      <div className="actions-row">
+                        <button
+                          type="button"
+                          className={includeGapps ? "btn-install" : ""}
+                          onClick={() => setIncludeGapps(true)}
+                          disabled={busy}
+                        >
+                          {includeGapps ? "✓ " : ""}Include Google Apps (MindTheGapps
+                          {gappsArtifact ? ` · ${formatBytes(gappsArtifact.sizeBytes)}` : gappsLoading ? " · checking..." : ""})
+                        </button>
+                        <button
+                          type="button"
+                          className={!includeGapps ? "primary" : ""}
+                          onClick={() => setIncludeGapps(false)}
+                          disabled={busy}
+                        >
+                          {!includeGapps ? "✓ " : ""}No Google Apps (Pure De-Googled)
+                        </button>
+                      </div>
+                      <div className="banner banner-warn">
+                        <strong>IMPORTANT:</strong> Google Apps MUST be installed in Recovery <strong>BEFORE</strong> booting your new OS for the first time. If you boot first without Google Apps, you must factory reset to add them later.
+                      </div>
+                      {includeGapps && (profile?.isCustomOs || isRecoveryMode) && (
+                        <div className="actions-row">
+                          <button
+                            type="button"
+                            className="btn-install"
+                            disabled={busy}
+                            onClick={async () => {
+                              setOsSideloadCompletedForGapps(true);
+                              if (conn.kind === "usb" && conn.session.mode.kind === "adb") {
+                                await handleModeReboot("recovery");
+                              }
+                            }}
+                          >
+                            Already on {selectedOs.provider}? Add Google Apps Only (Skip Re-Flashing OS)
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  </button>
-                );
-              })}
-            </div>
+                  )}
+                </div>
+              )}
+
+              {/* LOCAL / ZERO-CORS FILE OVERRIDES RIGHT INSIDE STEP 2 */}
+              {selectedOs && (selectedOs.recoveryArtifact || selectedOs.otaZipArtifact || (includeGapps && gappsArtifact)) && (
+                <div className="cors-helper" style={{ marginTop: 10 }}>
+                  <span className="muted">
+                    Direct browser downloads &amp; zero-RAM local file pickers (use if a mirror blocks browser CORS — local zips stream directly without loading into RAM!):
+                  </span>
+                  <div className="actions-row" style={{ marginTop: 6 }}>
+                    {selectedOs.recoveryArtifact && (
+                      <>
+                        <a className="small-link" href={selectedOs.recoveryArtifact.url} target="_blank" rel="noreferrer">
+                          Download {selectedOs.recoveryArtifact.filename}
+                        </a>
+                        <label className="file-label small-btn">
+                          {localRecoveryFile ? `✓ ${localRecoveryFile.name}` : "Pick local recovery .img"}
+                          <input type="file" accept=".img" style={{ display: "none" }} onChange={(e) => setLocalRecoveryFile(e.target.files?.[0] ?? null)} />
+                        </label>
+                      </>
+                    )}
+                    {selectedOs.otaZipArtifact && (
+                      <>
+                        <a className="small-link" href={selectedOs.otaZipArtifact.url} target="_blank" rel="noreferrer">
+                          Download {selectedOs.otaZipArtifact.filename}
+                        </a>
+                        <label className="file-label small-btn">
+                          {localOtaZipFile ? `✓ ${localOtaZipFile.name}` : "Pick local OS .zip"}
+                          <input type="file" accept=".zip" style={{ display: "none" }} onChange={(e) => setLocalOtaZipFile(e.target.files?.[0] ?? null)} />
+                        </label>
+                      </>
+                    )}
+                    {includeGapps && gappsArtifact && (
+                      <>
+                        <a className="small-link" href={gappsArtifact.url} target="_blank" rel="noreferrer">
+                          Download {gappsArtifact.filename}
+                        </a>
+                        <label className="file-label small-btn">
+                          {localGappsZipFile ? `✓ ${localGappsZipFile.name}` : "Pick local MindTheGapps .zip"}
+                          <input type="file" accept=".zip" style={{ display: "none" }} onChange={(e) => setLocalGappsZipFile(e.target.files?.[0] ?? null)} />
+                        </label>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {renderStepProgress(2)}
+            </>
           )}
         </section>
 
@@ -1066,65 +1421,17 @@ export function App(): React.ReactElement {
             <button
               className="btn-install btn-lg"
               disabled={!canStartInstall}
-              onClick={() => (isRecoveryMode ? executeGuidedInstall() : setShowConfirmModal(true))}
+              onClick={() => setShowConfirmModal(true)}
             >
               {busy
                 ? "Working..."
-                : isRecoveryMode
-                  ? `Finish Sideload: ${selectedOs?.provider ?? "OS"}`
-                  : selectedOs
-                    ? `Download & Install ${selectedOs.provider}`
-                    : "Select an OS Above"}
+                : selectedOs
+                  ? `Flash Recovery for ${selectedOs.provider}${includeGapps ? " + Google Apps" : ""}`
+                  : "Select an OS in Step 2"}
             </button>
           </div>
 
-          {selectedOs && (selectedOs.recoveryArtifact || selectedOs.otaZipArtifact) && (
-            <div className="cors-helper">
-              <span className="muted">
-                Optional direct download links (if your browser blocks mirror CORS, save locally and pick below — SHA-256 is still verified):
-              </span>
-              <div className="actions-row" style={{ marginTop: 6 }}>
-                {selectedOs.recoveryArtifact && (
-                  <>
-                    <a className="small-link" href={selectedOs.recoveryArtifact.url} target="_blank" rel="noreferrer">
-                      Download {selectedOs.recoveryArtifact.filename}
-                    </a>
-                    <label className="file-label small-btn">
-                      {localRecoveryFile ? `Local: ${localRecoveryFile.name}` : "Pick local recovery .img"}
-                      <input
-                        type="file"
-                        accept=".img"
-                        style={{ display: "none" }}
-                        onChange={(e) => setLocalRecoveryFile(e.target.files?.[0] ?? null)}
-                      />
-                    </label>
-                  </>
-                )}
-                {selectedOs.otaZipArtifact && (
-                  <>
-                    <a className="small-link" href={selectedOs.otaZipArtifact.url} target="_blank" rel="noreferrer">
-                      Download {selectedOs.otaZipArtifact.filename}
-                    </a>
-                    <label className="file-label small-btn">
-                      {localOtaZipFile ? `Local: ${localOtaZipFile.name}` : "Pick local OS .zip"}
-                      <input
-                        type="file"
-                        accept=".zip"
-                        style={{ display: "none" }}
-                        onChange={(e) => setLocalOtaZipFile(e.target.files?.[0] ?? null)}
-                      />
-                    </label>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-
-          {progressPct !== null && (
-            <div className="progress-track" aria-label="Install progress" style={{ marginTop: 10 }}>
-              <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
-            </div>
-          )}
+          {renderStepProgress(3)}
 
           {recoveryFlashedOk && deviceMeta && (
             <div className="banner banner-ok">
@@ -1137,42 +1444,89 @@ export function App(): React.ReactElement {
         </section>
         )}
 
-        {/* STEP 4 (Chronological): RECOVERY HANDOFF, SIDELOAD & COMPLETION */}
-        {isRecoveryMode && !installCompleteTitle && (
-          <section className="card" style={{ border: "2px solid var(--ok)" }}>
+        {/* STEP 4 (Chronological): RECOVERY HANDOFF, 2-STAGE OS + GOOGLE APPS SIDELOAD & COMPLETION */}
+        {(isRecoveryMode || osSideloadCompletedForGapps) && !installCompleteTitle && (
+          <section ref={step4Ref} className="card" style={{ border: "2px solid var(--ok)" }}>
             <div className="step-head">
-              <span className="step-pill">Step 4</span>
-              <h2>Custom Recovery Connected — Install OS</h2>
+              <span className="step-pill">{osSideloadCompletedForGapps ? "Step 4B" : "Step 4"}</span>
+              <h2>
+                {osSideloadCompletedForGapps
+                  ? "Install Google Apps (MindTheGapps)"
+                  : "Custom Recovery Connected — Install OS"}
+              </h2>
             </div>
-            <p className="muted">
-              1. On your target phone Recovery screen: tap <strong>Factory reset → Format data / factory reset → Format data</strong>.
-              <br />
-              2. Tap <strong>Back arrow → Apply update → Apply from ADB</strong>.
-              <br />
-              3. Wait until the bottom says <em>&quot;Now send the package...&quot;</em>, then click the green button below!
-            </p>
-            <div className="banner banner-info">
-              <strong>Normal during install (do NOT unplug):</strong> Pausing 2–4 minutes at ~47% (<em>Verifying update package...</em>) and seeing <code>ERROR: recovery: [liblp] Logical partition metadata has invalid geometry magic signature</code> before <em>Flashing initial dynamic partitions...</em> are 100% normal when upgrading from Stock Samsung.
-            </div>
-            {progressPct !== null && (
-              <div className="progress-track" aria-label="Sideload progress" style={{ marginTop: 10 }}>
-                <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
-              </div>
+
+            {osSideloadCompletedForGapps ? (
+              <>
+                <div className="banner banner-danger">
+                  <strong>DO NOT REBOOT TO SYSTEM YET!</strong> Google Apps must be flashed in Recovery BEFORE your first boot.
+                </div>
+                <p className="muted">
+                  {profile?.isAbDevice ? (
+                    <>
+                      1. Required on A/B phones: tap <strong>Advanced → Reboot to Recovery</strong> so Google Apps installs to the new OS slot.
+                      <br />
+                      2. Tap <strong>Apply update → Apply from ADB</strong> (then reconnect USB if needed).
+                    </>
+                  ) : (
+                    <>
+                      1. If you already booted into Android once before adding Google Apps, tap <strong>Factory reset → Format data</strong> first!
+                      <br />
+                      2. Tap <strong>Apply update → Apply from ADB</strong> (wait for <em>&quot;Now send the package...&quot;</em>).
+                    </>
+                  )}
+                  <br />
+                  3. Click the green button below to stream <strong>MindTheGapps</strong>!
+                </p>
+                <div className="banner banner-warn">
+                  <strong>EXPECTED PROMPT ON TARGET PHONE:</strong> Recovery will ask <em>&quot;Signature verification failed — Install anyway?&quot;</em> — tap <strong>YES</strong>! This is 100% normal because Google Apps aren&apos;t signed with LineageOS&apos;s key.
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="muted">
+                  1. On your target phone Recovery screen: tap <strong>Factory reset → Format data / factory reset → Format data</strong>.
+                  <br />
+                  2. Tap <strong>Back arrow → Apply update → Apply from ADB</strong>.
+                  <br />
+                  3. {includeGapps
+                    ? `Click below to install ${selectedOs?.provider ?? "OS"} first — DO NOT reboot when done (Step 4B will immediately install Google Apps next!).`
+                    : `Wait until the bottom says "Now send the package...", then click the green button below!`}
+                </p>
+                <div className="banner banner-info">
+                  <strong>Normal during install (do NOT unplug):</strong> Pausing 2–4 minutes at ~47% (<em>Verifying update package...</em>) and seeing <code>ERROR: recovery: [liblp] Logical partition metadata has invalid geometry magic signature</code> before <em>Flashing initial dynamic partitions...</em> are 100% normal when upgrading from Stock Samsung.
+                </div>
+              </>
             )}
+
+            {renderStepProgress(4)}
+
             <div className="actions-row" style={{ marginTop: 10 }}>
-              <button
-                className="btn-install btn-lg"
-                disabled={!canStartInstall}
-                onClick={() => executeGuidedInstall()}
-              >
-                {busy ? "Installing OS..." : `I'm in 'Apply from ADB' — Install ${selectedOs?.provider ?? "OS"}`}
-              </button>
+              {isRecoveryMode ? (
+                <button
+                  className="btn-install btn-lg"
+                  disabled={!canStartInstall}
+                  onClick={() => executeGuidedInstall(osSideloadCompletedForGapps)}
+                >
+                  {busy
+                    ? osSideloadCompletedForGapps
+                      ? "Installing Google Apps..."
+                      : "Installing OS..."
+                    : osSideloadCompletedForGapps
+                      ? "I'm in 'Apply from ADB' — Install Google Apps (MindTheGapps)"
+                      : `I'm in 'Apply from ADB' — Install ${selectedOs?.provider ?? "OS"}`}
+                </button>
+              ) : (
+                <button className="primary btn-lg" onClick={() => handleConnectUsb()} disabled={busy || !webUsbAvailable}>
+                  Connect Target Phone in Recovery (USB)
+                </button>
+              )}
             </div>
           </section>
         )}
 
         {waitingRecoveryReboot && (
-          <section className="card" style={{ border: "2px solid #d97706", background: "#fffbeb" }}>
+          <section ref={step4Ref} className="card" style={{ border: "2px solid #d97706", background: "#fffbeb" }}>
             <div className="step-head">
               <span className="step-pill">Step 4</span>
               <h2>Boot Into Custom Recovery (Hold Buttons First!)</h2>
@@ -1200,7 +1554,7 @@ export function App(): React.ReactElement {
         )}
 
         {installCompleteTitle && (
-          <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
+          <section ref={step4Ref} className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
             <div className="step-head">
               <span className="badge badge-ok">Done!</span>
               <h2>✓ Installation Complete — {installCompleteTitle}</h2>
@@ -1226,7 +1580,7 @@ export function App(): React.ReactElement {
           <summary className="advanced-summary">About, Disclaimer, License (Attribution Required) &amp; Feedback</summary>
           <div className="advanced-body">
             <p className="muted">
-              <strong>OTG OS Flasher v0.4.0</strong> — Universal Android &amp; Samsung OTG / WebUSB OS Installer created by <strong>Muhib Karim</strong>.
+              <strong>OTG OS Flasher v0.4.1</strong> — Universal Android &amp; Samsung OTG / WebUSB OS Installer created by <strong>Muhib Karim</strong>.
             </p>
             <div className="banner banner-ok">
               <strong>Hardware Verification:</strong> Confirmed end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Built for 75+ mapped Samsung &amp; Fastboot Android models + 200+ LineageOS &amp; /e/OS devices.
@@ -1392,11 +1746,15 @@ export function App(): React.ReactElement {
               Use at your own risk — provided AS-IS with no warranty.
             </div>
             <p className="muted" style={{ marginTop: 8 }}>
-              This will download, SHA-256 verify, and install <strong>{selectedOs.title}</strong>. Keep USB plugged in!
+              {selectedOs.gappsPolicy === "BUILT_IN_MICROG"
+                ? `This will install ${selectedOs.title} (MicroG + App Lounge built-in).`
+                : includeGapps
+                  ? `This will install ${selectedOs.title} + Google Apps (MindTheGapps — Play Store, Gmail, Maps) in Recovery BEFORE first boot.`
+                  : `This will install pure de-Googled ${selectedOs.title} WITHOUT Google Play Store. (Want Google Play Store? Click Cancel and pick 'Include Google Apps' in Step 2!)`}
             </p>
             <div className="actions-row" style={{ justifyContent: "flex-end", marginTop: 14 }}>
               <button onClick={() => setShowConfirmModal(false)}>Cancel</button>
-              <button className="btn-install" onClick={executeGuidedInstall}>
+              <button className="btn-install" onClick={() => executeGuidedInstall(false)}>
                 I Understand — Erase &amp; Install
               </button>
             </div>

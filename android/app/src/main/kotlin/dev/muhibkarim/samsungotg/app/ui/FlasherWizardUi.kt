@@ -54,6 +54,7 @@ private object FlasherPalette {
 }
 
 private const val GITHUB_REPO_URL = "https://github.com/muhib-karim/samsung-otg-flasher"
+private const val WEB_FLASHER_URL = "https://muhib-karim.github.io/samsung-otg-flasher/"
 private const val GITHUB_BUG_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=bug_report.md"
 private const val GITHUB_FEEDBACK_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md"
 private const val GITHUB_COMPAT_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/COMPATIBILITY.md"
@@ -83,6 +84,8 @@ internal fun UniversalFlasherScreen(
     onManualDeviceLookup: (String) -> Unit,
     onConfirmAndInstall: () -> Unit,
     onSelectOs: (OsCatalogEntry) -> Unit,
+    onSetIncludeGapps: (Boolean) -> Unit,
+    onAddGappsOnly: () -> Unit,
     onUpdateVisual: ((VisualConfirmations) -> VisualConfirmations) -> Unit,
     onToggleUnlockWizard: () -> Unit,
     onToggleAdvanced: () -> Unit,
@@ -90,6 +93,7 @@ internal fun UniversalFlasherScreen(
     onReadOnlyPitTest: () -> Unit,
     onFlashRecoveryDryRun: () -> Unit,
     onRunSideload: () -> Unit,
+    onRunGappsSideload: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onClearLog: () -> Unit,
 ) {
@@ -176,7 +180,14 @@ internal fun UniversalFlasherScreen(
                         }
                     }
                     Text(
-                        "Next: This phone downloads & SHA-256 verifies ${os.title} (if not already saved), then flashes Custom Recovery to $targetName.",
+                        when {
+                            os.gappsPolicy == GappsPolicy.BUILT_IN_MICROG ->
+                                "Next: Downloads & SHA-256 verifies ${os.title} (MicroG + App Lounge built-in), then flashes Custom Recovery to $targetName."
+                            state.includeGapps ->
+                                "Next: Downloads & SHA-256 verifies ${os.title} + Google Apps (MindTheGapps), flashes Custom Recovery, and installs BOTH in Recovery before first boot."
+                            else ->
+                                "Next: Installs pure de-Googled ${os.title} WITHOUT Google Play Store. (Want Play Store? Cancel and select 'Include Google Apps' in Step 2 first!)"
+                        },
                         fontSize = 12.sp,
                         color = FlasherPalette.InkBody,
                     )
@@ -246,10 +257,10 @@ internal fun UniversalFlasherScreen(
                             Text("Report Issue", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                         OutlinedButton(
-                            onClick = { onOpenUrl(GITHUB_REPO_URL) },
+                            onClick = { onOpenUrl(WEB_FLASHER_URL) },
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("GitHub Repo", fontSize = 11.sp, maxLines = 1)
+                            Text("Web Flasher", fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 }
@@ -675,6 +686,101 @@ internal fun UniversalFlasherScreen(
                             }
                         }
 
+                        // Google Apps (Play Store / MicroG) Clear Per-OS Selection inside Step 2!
+                        state.selectedOs?.takeIf { it.tier != OsTier.STOCK_RECOVERY_ANCHOR }?.let { selOs ->
+                            HorizontalDivider()
+                            if (selOs.gappsPolicy == GappsPolicy.BUILT_IN_MICROG) {
+                                Surface(
+                                    color = FlasherPalette.BlueBg,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, FlasherPalette.BlueBorder),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("Google Apps Compatibility: Built-In MicroG + App Lounge", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.BlueTitle)
+                                        Text(
+                                            "${selOs.provider} includes MicroG & App Lounge to run most Play Store apps without Google tracking. Do NOT flash MindTheGapps on ${selOs.provider}.",
+                                            fontSize = 11.sp,
+                                            color = FlasherPalette.BlueText,
+                                        )
+                                    }
+                                }
+                            } else if (selOs.gappsPolicy == GappsPolicy.OPTIONAL_MINDTHEGAPPS) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Google Apps (Play Store, Gmail, Maps)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FlasherPalette.InkDark)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(
+                                            onClick = { if (!state.busy && !step4Active) onSetIncludeGapps(true) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (state.includeGapps) FlasherPalette.GreenBg else FlasherPalette.SlateBg,
+                                            border = BorderStroke(if (state.includeGapps) 2.dp else 1.dp, if (state.includeGapps) FlasherPalette.GreenBorder else FlasherPalette.SlateBorder),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    if (state.includeGapps) "✓ Include Google Apps" else "Include Google Apps",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp,
+                                                    color = if (state.includeGapps) FlasherPalette.GreenTitle else FlasherPalette.InkDark,
+                                                )
+                                                val gSize = state.gappsArtifact?.let { "MindTheGapps · ${it.sizeBytes / (1024 * 1024)} MB" }
+                                                    ?: if (state.gappsLoading) "Checking MindTheGapps..." else "Play Store + Services"
+                                                Text(gSize, fontSize = 11.sp, color = if (state.includeGapps) FlasherPalette.GreenText else FlasherPalette.InkMuted)
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = { if (!state.busy && !step4Active) onSetIncludeGapps(false) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (!state.includeGapps) FlasherPalette.BlueBg else FlasherPalette.SlateBg,
+                                            border = BorderStroke(if (!state.includeGapps) 2.dp else 1.dp, if (!state.includeGapps) FlasherPalette.BlueBorder else FlasherPalette.SlateBorder),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(
+                                                    if (!state.includeGapps) "✓ No Google Apps" else "No Google Apps",
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp,
+                                                    color = if (!state.includeGapps) FlasherPalette.BlueTitle else FlasherPalette.InkDark,
+                                                )
+                                                Text("Pure de-Googled AOSP", fontSize = 11.sp, color = if (!state.includeGapps) FlasherPalette.BlueText else FlasherPalette.InkMuted)
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        color = FlasherPalette.AmberBg,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, FlasherPalette.AmberBorder),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            "IMPORTANT: Google Apps MUST be installed in Recovery BEFORE booting your new OS for the first time. If you boot first without Google Apps, you must factory reset to add them later.",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = FlasherPalette.AmberTitle,
+                                            modifier = Modifier.padding(9.dp),
+                                        )
+                                    }
+                                    if (state.includeGapps && (state.inspectedDevice?.isCustomOs == true || state.modeLabel == "RECOVERY_ADB")) {
+                                        OutlinedButton(
+                                            onClick = onAddGappsOnly,
+                                            enabled = !state.busy,
+                                            border = BorderStroke(1.5.dp, FlasherPalette.GreenBorder),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                "Already on ${selOs.provider}? Add Google Apps Only (~2 min)",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = FlasherPalette.GreenTitle,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Step 2 Inline Progress (strictly underneath the OS list!)
                         state.transferBanner?.takeIf { it.placement == BannerPlacement.STEP_2_DOWNLOAD }?.let { tb ->
                             InlineProgressCard(tb, onCancelActive, onBannerSecondaryAction)
@@ -907,29 +1013,77 @@ internal fun UniversalFlasherScreen(
             }
 
             // =========================================================================
-            // STEP 4B (CHRONOLOGICAL): INSTALL OS INSIDE CUSTOM RECOVERY (+ INLINE PROGRESS!)
+            // STEP 4B (CHRONOLOGICAL): INSTALL OS -> OPTIONAL GOOGLE APPS IN RECOVERY
             // =========================================================================
             if ((state.pipelineStage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD || state.modeLabel == "RECOVERY_ADB") && state.installCompletedOsTitle == null) {
                 item {
                     val osLabel = state.selectedOs?.let { "${it.provider} ${it.version}" } ?: "your OS"
                     val readyZip = state.otaZipFilePath
+                    val readyGapps = state.gappsFilePath
                     val targetName = deviceMeta?.displayName ?: "your target phone"
                     val isRecoveryUsbConnected = state.modeLabel == "RECOVERY_ADB"
+                    val isGappsStage = state.osSideloadCompletedForGapps
+                    val isAb = state.inspectedDevice?.isAbDevice == true
+
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color.White),
                         border = BorderStroke(2.dp, if (isRecoveryUsbConnected) FlasherPalette.GreenBorder else FlasherPalette.BlueBorder),
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             StepHeaderRow(
-                                stepLabel = "Step 4",
-                                title = if (isRecoveryUsbConnected) "Custom Recovery Connected!" else "Install OS on $targetName",
+                                stepLabel = if (isGappsStage) "Step 4B" else "Step 4",
+                                title = when {
+                                    isGappsStage -> "Install Google Apps (MindTheGapps)"
+                                    isRecoveryUsbConnected -> "Custom Recovery Connected!"
+                                    else -> "Install OS on $targetName"
+                                },
                                 completed = false,
                             )
-                            Surface(color = FlasherPalette.SlateBg, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, FlasherPalette.SlateBorder), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("1. On $targetName Recovery screen: tap Factory reset -> Format data / factory reset -> Format data.", fontSize = 13.sp, color = FlasherPalette.InkDark)
-                                    Text("2. Tap Back arrow -> Apply update -> Apply from ADB.", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.InkDark)
-                                    Text("3. Wait until the bottom of $targetName says 'Now send the package...', then tap the green button below!", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.GreenTitle)
+
+                            if (isGappsStage) {
+                                Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.5.dp, FlasherPalette.RedBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "DO NOT REBOOT TO SYSTEM YET! Google Apps must be flashed in Recovery BEFORE your first boot.",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FlasherPalette.RedTitle,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                                Surface(color = FlasherPalette.SlateBg, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, FlasherPalette.SlateBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (isAb) {
+                                            Text("1. Required on A/B phones ($targetName): tap Advanced -> Reboot to Recovery so Google Apps installs to the new OS slot.", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.InkDark)
+                                            Text("2. Once Recovery reloads, tap Apply update -> Apply from ADB.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.InkDark)
+                                        } else {
+                                            Text("1. If you already booted into Android once before adding Google Apps, tap Factory reset -> Format data / factory reset -> Format data first!", fontSize = 13.sp, color = FlasherPalette.InkDark)
+                                            Text("2. Tap Apply update -> Apply from ADB (wait for 'Now send the package...').", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.InkDark)
+                                        }
+                                        Text("3. Tap the green button below to stream MindTheGapps (~1–2 min).", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.GreenTitle)
+                                    }
+                                }
+                                Surface(color = FlasherPalette.AmberBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.5.dp, FlasherPalette.AmberBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "EXPECTED PROMPT ON TARGET PHONE: Recovery will ask 'Signature verification failed — Install anyway?'. Tap YES! This is 100% normal because Google Apps aren't signed with LineageOS's key.",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FlasherPalette.AmberTitle,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            } else {
+                                Surface(color = FlasherPalette.SlateBg, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, FlasherPalette.SlateBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("1. On $targetName Recovery screen: tap Factory reset -> Format data / factory reset -> Format data.", fontSize = 13.sp, color = FlasherPalette.InkDark)
+                                        Text("2. Tap Back arrow -> Apply update -> Apply from ADB.", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.InkDark)
+                                        Text(
+                                            if (state.includeGapps) "3. Tap the green button below to install $osLabel first — DO NOT reboot when done (Step 4B will immediately install Google Apps next!)."
+                                            else "3. Wait until the bottom of $targetName says 'Now send the package...', then tap the green button below!",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = FlasherPalette.GreenTitle,
+                                        )
+                                    }
                                 }
                             }
 
@@ -946,15 +1100,32 @@ internal fun UniversalFlasherScreen(
                             }
 
                             // Plain-English Reassurance for Normal First-Time Recovery Messages
-                            Surface(color = FlasherPalette.BlueBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.BlueBorder), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("What's normal while installing (do NOT unplug):", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.BlueTitle)
-                                    Text("• Pausing 2–4 minutes at ~47% ('Verifying update package...') is completely normal.", fontSize = 11.sp, color = FlasherPalette.BlueText)
-                                    Text("• Seeing 'ERROR: recovery: [liblp] Logical partition metadata has invalid geometry magic signature' right before 'Flashing initial dynamic partitions...' is 100% normal when upgrading from Stock Samsung.", fontSize = 11.sp, color = FlasherPalette.BlueText)
+                            if (!isGappsStage) {
+                                Surface(color = FlasherPalette.BlueBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.BlueBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("What's normal while installing (do NOT unplug):", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.BlueTitle)
+                                        Text("• Pausing 2–4 minutes at ~47% ('Verifying update package...') is completely normal.", fontSize = 11.sp, color = FlasherPalette.BlueText)
+                                        Text("• Seeing 'ERROR: recovery: [liblp] Logical partition metadata has invalid geometry magic signature' right before 'Flashing initial dynamic partitions...' is 100% normal when upgrading from Stock Samsung.", fontSize = 11.sp, color = FlasherPalette.BlueText)
+                                    }
                                 }
                             }
 
-                            if (isRecoveryUsbConnected && readyZip != null) {
+                            if (isRecoveryUsbConnected && isGappsStage && readyGapps != null) {
+                                Button(
+                                    onClick = onRunGappsSideload,
+                                    enabled = !state.busy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.GreenBorder),
+                                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                                ) {
+                                    Text(
+                                        if (state.busy) "Installing Google Apps..." else "I'm in 'Apply from ADB' — Install Google Apps",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            } else if (isRecoveryUsbConnected && !isGappsStage && readyZip != null) {
                                 Button(
                                     onClick = onRunSideload,
                                     enabled = !state.busy,
@@ -1095,11 +1266,14 @@ internal fun UniversalFlasherScreen(
                                 }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { onOpenUrl(WEB_FLASHER_URL) }, modifier = Modifier.weight(1f)) {
+                                    Text("Open Web Flasher", fontSize = 11.sp, maxLines = 1)
+                                }
                                 OutlinedButton(onClick = { onOpenUrl(GITHUB_COMPAT_URL) }, modifier = Modifier.weight(1f)) {
                                     Text("Tested Devices", fontSize = 11.sp, maxLines = 1)
                                 }
                                 OutlinedButton(onClick = { onOpenUrl(GITHUB_LICENSE_URL) }, modifier = Modifier.weight(1f)) {
-                                    Text("View License", fontSize = 11.sp, maxLines = 1)
+                                    Text("License", fontSize = 11.sp, maxLines = 1)
                                 }
                             }
                         }

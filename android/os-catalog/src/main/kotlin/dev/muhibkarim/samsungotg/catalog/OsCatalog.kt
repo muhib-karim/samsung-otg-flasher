@@ -19,8 +19,18 @@ enum class OsTier {
 enum class ArtifactRole {
     RECOVERY_IMAGE,
     OTA_ZIP,
+    GAPPS_ZIP,
     VBMETA_IMAGE,
     STOCK_INFO,
+}
+
+enum class GappsPolicy {
+    /** AOSP without Google Apps by default — user may optionally include MindTheGapps in Recovery BEFORE first boot. */
+    OPTIONAL_MINDTHEGAPPS,
+    /** Built-in MicroG + App Lounge (e.g. /e/OS) — DO NOT flash MindTheGapps on top! */
+    BUILT_IN_MICROG,
+    /** Official manufacturer Stock OS with Google Apps pre-installed. */
+    INCLUDED_STOCK,
 }
 
 data class OsArtifact(
@@ -49,6 +59,7 @@ data class OsCatalogEntry(
     val requiresBootloaderUnlock: Boolean = true,
     val requiresAndroid12Baseline: Boolean = true,
     val requiredHostStorageGb: Int = 4,
+    val gappsPolicy: GappsPolicy = GappsPolicy.OPTIONAL_MINDTHEGAPPS,
 )
 
 data class CatalogFetchResult(
@@ -190,6 +201,7 @@ object OsCatalogParsers {
                         requiresBootloaderUnlock = true,
                         requiresAndroid12Baseline = deviceMeta.requiresExynos9820Android12Baseline,
                         requiredHostStorageGb = 4,
+                        gappsPolicy = GappsPolicy.BUILT_IN_MICROG,
                     ),
                 ),
             )
@@ -275,7 +287,51 @@ object OsCatalogParsers {
             requiresBootloaderUnlock = false,
             requiresAndroid12Baseline = false,
             requiredHostStorageGb = 16,
+            gappsPolicy = GappsPolicy.INCLUDED_STOCK,
         )
+    }
+
+    /**
+     * Parses official MindTheGapps GitHub Release JSON (https://api.github.com/repos/MindTheGapps/{ver}-{arch}/releases/latest).
+     * Extracts exact `.zip` asset + SHA-256 (`digest` field `"sha256:..."` if present, plus optional `.sha256sum` URL).
+     */
+    fun parseMindTheGappsRelease(json: String): Pair<OsArtifact, String?>? {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return null
+        val assets = root.asJsonObject.getAsJsonArray("assets") ?: return null
+        var zipName: String? = null
+        var zipUrl: String? = null
+        var zipSize = 0L
+        var zipSha: String? = null
+        var shaSumUrl: String? = null
+        for (el in assets) {
+            val a = el.asJsonObject
+            val name = a.get("name")?.asString ?: continue
+            val url = a.get("browser_download_url")?.asString ?: continue
+            when {
+                name.endsWith(".zip", ignoreCase = true) -> {
+                    zipName = name
+                    zipUrl = url
+                    zipSize = a.get("size")?.asLong ?: 0L
+                    val digest = a.get("digest")?.asString
+                    if (digest != null && digest.startsWith("sha256:", ignoreCase = true)) {
+                        zipSha = digest.substringAfter(":").trim().lowercase()
+                    }
+                }
+                name.endsWith(".sha256sum", ignoreCase = true) || name.endsWith(".sha256", ignoreCase = true) -> {
+                    shaSumUrl = url
+                }
+            }
+        }
+        if (zipName == null || zipUrl == null) return null
+        return OsArtifact(
+            role = ArtifactRole.GAPPS_ZIP,
+            filename = zipName,
+            url = zipUrl,
+            sizeBytes = zipSize,
+            sha256Hex = zipSha,
+            targetPartition = "gapps",
+        ) to shaSumUrl
     }
 }
 
@@ -329,6 +385,25 @@ class OsCatalogClient(
         }
 
         return CatalogFetchResult(entries, errors)
+    }
+
+    /**
+     * Fetches the official LineageOS-recommended MindTheGapps package matching `androidVersion` (11–17)
+     * and CPU architecture (`arm64` or `arm`) with verified SHA-256 checksum.
+     */
+    suspend fun fetchMindTheGapps(androidVersion: Int, cpuArch: String = "arm64"): OsArtifact? {
+        val arch = if (cpuArch.trim().lowercase() == "arm") "arm" else "arm64"
+        val verTag = if (androidVersion == 12) "12.1.0" else "$androidVersion.0.0"
+        val apiUrl = "https://api.github.com/repos/MindTheGapps/$verTag-$arch/releases/latest"
+        val json = httpGet(apiUrl, "universal-otg-flasher/0.4")
+        val parsed = OsCatalogParsers.parseMindTheGappsRelease(json) ?: return null
+        val (artifact, shaSumUrl) = parsed
+        if (!artifact.sha256Hex.isNullOrBlank() || shaSumUrl.isNullOrBlank()) return artifact
+        val fetchedSha = runCatching {
+            val txt = httpGet(shaSumUrl, "universal-otg-flasher/0.4").trim()
+            txt.split(Regex("\\s+")).firstOrNull()?.takeIf { it.length == 64 }?.lowercase()
+        }.getOrNull()
+        return artifact.copy(sha256Hex = fetchedSha)
     }
 
     companion object {
