@@ -1907,16 +1907,17 @@ private fun SimpleFlasherScreen(
 
             // Step 2: Choose OS
             item {
+                val installableEntries = state.catalogEntries.filter { it.tier != OsTier.STOCK_RECOVERY_ANCHOR }
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Step 2 · Choose Android Version", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF0F1C2E))
                         if (state.catalogLoading) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             Text("Finding compatible Android builds online...", fontSize = 13.sp, color = Color(0xFF475569))
-                        } else if (state.catalogEntries.isEmpty()) {
+                        } else if (installableEntries.isEmpty()) {
                             Text("Connect your phone above to automatically load compatible Android versions.", fontSize = 13.sp, color = Color(0xFF64748B))
                         } else {
-                            state.catalogEntries.filter { it.tier != OsTier.STOCK_RECOVERY_ANCHOR }.forEach { entry ->
+                            installableEntries.forEach { entry ->
                                 val selected = entry.id == state.selectedOsId
                                 Surface(
                                     onClick = { onSelectOs(entry) },

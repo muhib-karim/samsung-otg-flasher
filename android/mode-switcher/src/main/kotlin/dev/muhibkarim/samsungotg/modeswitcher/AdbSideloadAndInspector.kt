@@ -52,7 +52,7 @@ class AdbDeviceInspector(
             "echo CRD=\$(getprop ro.crdroid.version)",
             "echo EOS=\$(getprop ro.e.version)",
             "echo BATTERY=\$(dumpsys battery 2>/dev/null | grep -m1 'level:' | tr -dc '0-9')",
-            "echo ACCOUNTS=\$(dumpsys account 2>/dev/null | grep -c 'Account {' || echo 0)",
+            "echo ACCOUNTS=\$(dumpsys account 2>/dev/null | grep -Ec 'type=(com\\.google|com\\.osp\\.app\\.signin)' || echo 0)",
             "echo DEVOWNER=\$(dumpsys device_policy 2>/dev/null | grep -c 'Device Owner:' || echo 0)",
         ).joinToString("; ")
         val output = runShell(cmd)
@@ -84,6 +84,23 @@ class AdbDeviceInspector(
     }
 
     companion object {
+        /**
+         * Canonicalizes Samsung Stock One UI `ro.product.device` codenames (e.g. `beyond2` on SM-G975F)
+         * to upstream LineageOS / /e/OS / crDroid codenames (`beyond2lte`), while strictly preserving
+         * Qualcomm Snapdragon variants (`beyond2q` / SM-G975U/W/0) so they can never mismatch.
+         */
+        fun canonicalizeCodename(rawDevice: String, model: String): String {
+            val dev = rawDevice.trim().lowercase()
+            val normModel = model.trim().uppercase().removePrefix("SM-")
+            return when {
+                (dev == "beyond2" || dev == "beyond2ltexx") && (normModel.startsWith("G975F") || normModel.startsWith("G975N")) -> "beyond2lte"
+                (dev == "beyond1" || dev == "beyond1ltexx") && (normModel.startsWith("G973F") || normModel.startsWith("G973N")) -> "beyond1lte"
+                (dev == "beyond0" || dev == "beyond0ltexx") && (normModel.startsWith("G970F") || normModel.startsWith("G970N")) -> "beyond0lte"
+                (dev == "beyondx" || dev == "beyondxxx") && (normModel.startsWith("G977B") || normModel.startsWith("G977N")) -> "beyondx"
+                else -> dev.ifBlank { "unknown" }
+            }
+        }
+
         fun parseInspectionOutput(raw: String, banner: String): InspectedDeviceProfile {
             val kv = mutableMapOf<String, String>()
             for (line in raw.lines()) {
@@ -103,7 +120,7 @@ class AdbDeviceInspector(
                 !kv["EOS"].isNullOrBlank()
 
             return InspectedDeviceProfile(
-                codename = kv["DEVICE"].orEmpty().ifBlank { "unknown" },
+                codename = canonicalizeCodename(kv["DEVICE"].orEmpty(), model),
                 model = model,
                 bootloaderVersion = kv["BOOTLOADER"].orEmpty(),
                 androidRelease = kv["RELEASE"].orEmpty(),

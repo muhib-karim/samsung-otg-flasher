@@ -121,6 +121,19 @@ class ModeSwitcherTest {
         assertEquals(true, profile.flashLocked)
         assertEquals(2, profile.detectedAccountsCount)
         assertFalse(profile.isCustomOs)
+
+        // Stock Samsung One UI on SM-G975F reports ro.product.device=beyond2 -> must canonicalize to beyond2lte
+        val stockBeyond2 = AdbDeviceInspector.parseInspectionOutput(
+            "DEVICE=beyond2\nMODEL=SM-G975F\nBOOTLOADER=G975FXXSGHWC1\nRELEASE=12",
+            "device::",
+        )
+        assertEquals("beyond2lte", stockBeyond2.codename)
+        // Qualcomm Snapdragon SM-G975U (beyond2q) must NEVER be remapped to beyond2lte
+        val snapdragon = AdbDeviceInspector.parseInspectionOutput(
+            "DEVICE=beyond2q\nMODEL=SM-G975U\nBOOTLOADER=G975USQU7HWC1\nRELEASE=12",
+            "device::",
+        )
+        assertEquals("beyond2q", snapdragon.codename)
     }
 
     @Test
