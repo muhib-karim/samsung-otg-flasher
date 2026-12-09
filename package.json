@@ -1,9 +1,10 @@
 {
   "name": "samsung-otg-flasher",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "Open-source phone-to-phone Android OTG & WebUSB Samsung Download Mode (Odin/Loke v3/v4) + ADB Sideload Internet OS Flasher",
-  "license": "MIT",
+  "description": "Open-source universal phone-to-phone Android OTG & WebUSB OS installer (Samsung Odin/Loke v3/v4 + AOSP Fastboot + ADB Sideload)",
+  "author": "Muhib Karim <https://github.com/muhib-karim>",
+  "license": "Apache-2.0",
   "workspaces": [
     "packages/*",
     "apps/*"

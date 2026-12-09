@@ -19,6 +19,46 @@ import dev.muhibkarim.samsungotg.app.BuildConfig
 import dev.muhibkarim.samsungotg.app.usb.ShizukuState
 import dev.muhibkarim.samsungotg.catalog.*
 
+// Semantic color palette for clear non-technical visual cues:
+// RED = irreversible risk / disclaimer / error / blocker / delete
+// AMBER = caution / required hardware action / locked bootloader / untested model
+// BLUE = active progress / step guidance / reassurance info
+// GREEN = verified / completed step / single active primary action / success
+private object FlasherPalette {
+    val PageBg = Color(0xFFF3F5F8)
+    val InkDark = Color(0xFF0F1C2E)
+    val InkBody = Color(0xFF334155)
+    val InkMuted = Color(0xFF64748B)
+    val SlateBg = Color(0xFFF8FAFC)
+    val SlateBorder = Color(0xFFE2E8F0)
+
+    val RedBg = Color(0xFFFFF1F2)
+    val RedBorder = Color(0xFFDC2626)
+    val RedTitle = Color(0xFF991B1B)
+    val RedText = Color(0xFF7F1D1D)
+
+    val AmberBg = Color(0xFFFFFBEB)
+    val AmberBorder = Color(0xFFD97706)
+    val AmberTitle = Color(0xFF92400E)
+    val AmberText = Color(0xFF78350F)
+
+    val BlueBg = Color(0xFFEFF6FF)
+    val BlueBorder = Color(0xFF0B5FFF)
+    val BlueTitle = Color(0xFF1E3A8A)
+    val BlueText = Color(0xFF1E40AF)
+
+    val GreenBg = Color(0xFFECFDF5)
+    val GreenBorder = Color(0xFF0E7A48)
+    val GreenTitle = Color(0xFF065F46)
+    val GreenText = Color(0xFF047857)
+}
+
+private const val GITHUB_REPO_URL = "https://github.com/muhib-karim/samsung-otg-flasher"
+private const val GITHUB_BUG_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=bug_report.md"
+private const val GITHUB_FEEDBACK_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md"
+private const val GITHUB_COMPAT_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/COMPATIBILITY.md"
+private const val GITHUB_LICENSE_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/LICENSE"
+
 @Composable
 internal fun UniversalFlasherScreen(
     state: UiState,
@@ -50,6 +90,7 @@ internal fun UniversalFlasherScreen(
     onReadOnlyPitTest: () -> Unit,
     onFlashRecoveryDryRun: () -> Unit,
     onRunSideload: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     onClearLog: () -> Unit,
 ) {
     val deviceMeta = remember(state.inspectedDevice) {
@@ -81,21 +122,9 @@ internal fun UniversalFlasherScreen(
     }
 
     var showInstallConfirmDialog by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
+    var showAboutExpanded by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-
-    val hasStep4Card = state.pipelineStage == AutoPipelineStage.WAITING_USER_HOLD_RECOVERY_REBOOT ||
-        state.pipelineStage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD ||
-        state.modeLabel == "RECOVERY_ADB" ||
-        state.installCompletedOsTitle != null
-
-    LaunchedEffect(state.pipelineStage, state.modeLabel, state.installCompletedOsTitle) {
-        if (hasStep4Card) {
-            val total = listState.layoutInfo.totalItemsCount
-            if (total >= 2) {
-                runCatching { listState.animateScrollToItem((total - 2).coerceAtLeast(0)) }
-            }
-        }
-    }
 
     val isConnected = state.modeLabel != "DISCONNECTED"
     val installableEntries = remember(state.catalogEntries) {
@@ -108,22 +137,50 @@ internal fun UniversalFlasherScreen(
             !state.visualConfirmations.confirmedFrpLockOff
         )
 
+    val step4Active = state.pipelineStage == AutoPipelineStage.WAITING_USER_HOLD_RECOVERY_REBOOT ||
+        state.pipelineStage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD ||
+        state.modeLabel == "RECOVERY_ADB" ||
+        state.installCompletedOsTitle != null
+
+    val step1Done = isConnected && state.inspectedDevice != null && state.inspectedDevice.flashLocked != true
+    val step2Done = state.selectedOs != null && state.recoverySha256 != null && state.otaZipSha256 != null
+    val step3Done = step4Active
+
+    // Smoothly auto-scroll chronologically down whenever Step 4 or Done appears
+    LaunchedEffect(state.pipelineStage, state.modeLabel, state.installCompletedOsTitle) {
+        if (step4Active) {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total >= 3) {
+                runCatching { listState.animateScrollToItem((total - 3).coerceAtLeast(0)) }
+            }
+        }
+    }
+
+    // Confirm Erase & Flash Recovery Modal (clear red warnings + disclaimer)
     if (showInstallConfirmDialog && state.selectedOs != null) {
         val os = state.selectedOs!!
         val targetName = deviceMeta?.displayName ?: "your connected phone"
-        val knoxNote = if (deviceMeta?.hasKnoxFuse == true) {
-            "\n\nNote: Installing a custom OS on Samsung permanently sets the Knox warranty bit (0x1)."
-        } else {
-            ""
-        }
         AlertDialog(
             onDismissRequest = { showInstallConfirmDialog = false },
-            title = { Text("Install ${os.provider} ${os.version}?", fontWeight = FontWeight.Bold) },
+            title = { Text("Erase & Install ${os.provider} ${os.version}?", fontWeight = FontWeight.Bold, color = FlasherPalette.RedTitle) },
             text = {
-                Text(
-                    "All data on $targetName will be erased to cleanly install ${os.title}. Keep the USB cable connected during download and flashing.$knoxNote",
-                    fontSize = 13.sp,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.RedBorder)) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("WARNING — READ BEFORE CONTINUING:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.RedTitle)
+                            Text("• ALL photos, apps, and data on $targetName will be permanently erased.", fontSize = 12.sp, color = FlasherPalette.RedText)
+                            if (deviceMeta?.hasKnoxFuse == true) {
+                                Text("• Samsung Knox warranty fuse (0x1) will permanently trip.", fontSize = 12.sp, color = FlasherPalette.RedText)
+                            }
+                            Text("• Keep the USB-C cable connected until the entire process completes. Use at your own risk.", fontSize = 12.sp, color = FlasherPalette.RedText)
+                        }
+                    }
+                    Text(
+                        "Next: This phone downloads & SHA-256 verifies ${os.title} (if not already saved), then flashes Custom Recovery to $targetName.",
+                        fontSize = 12.sp,
+                        color = FlasherPalette.InkBody,
+                    )
+                }
             },
             confirmButton = {
                 Button(
@@ -131,20 +188,79 @@ internal fun UniversalFlasherScreen(
                         showInstallConfirmDialog = false
                         onConfirmAndInstall()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                    colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.GreenBorder),
                 ) {
-                    Text("Erase & Install", fontWeight = FontWeight.Bold)
+                    Text("I Understand — Erase & Start", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showInstallConfirmDialog = false }) {
-                    Text("Cancel")
+                    Text("Cancel", color = FlasherPalette.InkBody)
                 }
             },
         )
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFFF3F5F8)) {
+    // Top-Bar Quick About, Disclaimer, License & Feedback Modal
+    if (showAboutDialog) {
+        AlertDialog(
+            onDismissRequest = { showAboutDialog = false },
+            title = { Text("OTG OS Flasher v${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold, color = FlasherPalette.InkDark) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Universal Phone-to-Phone Android & Samsung OS Installer created by Muhib Karim.",
+                        fontSize = 12.sp,
+                        color = FlasherPalette.InkBody,
+                    )
+                    Surface(color = FlasherPalette.GreenBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.GreenBorder)) {
+                        Text(
+                            "Verified Live on Hardware: Samsung Galaxy S10+ (SM-G975F / beyond2lte) — Stock Android 12 -> LineageOS 23.2 (Android 16) via Galaxy S23 Ultra OTG. Supports 75+ mapped Samsung & Fastboot models + 200+ LineageOS & /e/OS Android devices.",
+                            fontSize = 11.sp,
+                            color = FlasherPalette.GreenTitle,
+                            modifier = Modifier.padding(8.dp),
+                        )
+                    }
+                    Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.RedBorder)) {
+                        Text(
+                            "DISCLAIMER: Unlocking bootloaders and flashing custom OSes carries risk of data loss, tripped Samsung Knox (0x1), or software/hardware bricking if interrupted or misused. Provided AS-IS with NO warranty. Muhib Karim and contributors accept NO responsibility for damage or data loss.",
+                            fontSize = 11.sp,
+                            color = FlasherPalette.RedText,
+                            modifier = Modifier.padding(8.dp),
+                        )
+                    }
+                    Surface(color = FlasherPalette.BlueBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.BlueBorder)) {
+                        Text(
+                            "LICENSE (Apache-2.0 · Attribution Required): Free & open-source. Anyone reusing, modifying, or redistributing this app or code MUST credit Muhib Karim and preserve the LICENSE & NOTICE attribution.",
+                            fontSize = 11.sp,
+                            color = FlasherPalette.BlueTitle,
+                            modifier = Modifier.padding(8.dp),
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onOpenUrl(GITHUB_BUG_URL) },
+                            colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.RedBorder),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Report Issue", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenUrl(GITHUB_REPO_URL) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("GitHub Repo", fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAboutDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = FlasherPalette.PageBg) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -153,7 +269,7 @@ internal fun UniversalFlasherScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Header
+            // HEADER
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -165,81 +281,132 @@ internal fun UniversalFlasherScreen(
                             "OTG OS Flasher",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F1C2E),
+                            color = FlasherPalette.InkDark,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val badgeColor = if (isConnected) Color(0xFF0E7A48) else Color(0xFF64748B)
+                        val badgeColor = if (isConnected) FlasherPalette.GreenBorder else FlasherPalette.InkMuted
                         val badgeText = when {
                             state.demoMode -> "v${BuildConfig.VERSION_NAME} · Demo Mode"
                             isConnected -> "v${BuildConfig.VERSION_NAME} · Connected (${state.modeLabel})"
                             state.shizukuState == ShizukuState.READY -> "v${BuildConfig.VERSION_NAME} · Auto-USB Ready"
-                            else -> "v${BuildConfig.VERSION_NAME} · Samsung & Android Fastboot"
+                            else -> "v${BuildConfig.VERSION_NAME} · Universal Android & Samsung"
                         }
                         Text(badgeText, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = badgeColor)
                     }
-                    OutlinedButton(onClick = onScanUsb, enabled = !state.busy) {
-                        Text("Scan", maxLines = 1)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { showAboutDialog = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text("About", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.InkBody)
+                        }
+                        OutlinedButton(onClick = onScanUsb, enabled = !state.busy, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                            Text("Scan", maxLines = 1)
+                        }
                     }
                 }
             }
 
-            // Built-in 1-Tap In-App Update Banner
+            // AUTOMATIC 1-TAP IN-APP UPDATE BANNER (with inline TOP_UPDATE progress)
             state.availableUpdate?.let { upd ->
                 item {
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
-                        border = BorderStroke(1.dp, Color(0xFF0E7A48)),
+                        colors = CardDefaults.cardColors(containerColor = FlasherPalette.GreenBg),
+                        border = BorderStroke(1.5.dp, FlasherPalette.GreenBorder),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text("Update Ready: ${upd.tagName}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF065F46))
-                                val mb = if (upd.apkSizeBytes > 0) "${"%.1f".format(upd.apkSizeBytes / (1024.0 * 1024.0))} MB · " else ""
-                                Text("${mb}Installs in-place (SHA-256 verified)", fontSize = 11.sp, color = Color(0xFF047857))
-                            }
-                            Button(
-                                onClick = onInstallAppUpdate,
-                                enabled = !state.busy,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Update", maxLines = 1, fontWeight = FontWeight.Bold)
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Update Ready: ${upd.tagName}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = FlasherPalette.GreenTitle)
+                                    val mb = if (upd.apkSizeBytes > 0) "${"%.1f".format(upd.apkSizeBytes / (1024.0 * 1024.0))} MB · " else ""
+                                    Text("${mb}Installs in-place (SHA-256 verified)", fontSize = 11.sp, color = FlasherPalette.GreenText)
+                                }
+                                Button(
+                                    onClick = onInstallAppUpdate,
+                                    enabled = !state.busy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.GreenBorder),
+                                ) {
+                                    Text("Update", maxLines = 1, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            state.transferBanner?.takeIf { it.placement == BannerPlacement.TOP_UPDATE }?.let { tb ->
+                                InlineProgressCard(tb, onCancelActive, onBannerSecondaryAction)
                             }
                         }
                     }
                 }
             }
 
-            // Step 1: Connected Device
+            // =========================================================================
+            // STEP 1: CONNECT TARGET PHONE
+            // =========================================================================
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = if (step1Done) BorderStroke(1.dp, FlasherPalette.GreenBorder) else null,
+                ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("1. Target Phone", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF0F1C2E))
-                        Text(state.deviceSummary, fontSize = 13.sp, color = Color(0xFF334155))
+                        StepHeaderRow(
+                            stepLabel = if (step1Done) "✓ Step 1" else "Step 1",
+                            title = "Connect Target Phone",
+                            completed = step1Done,
+                        )
+                        Text(state.deviceSummary, fontSize = 13.sp, color = FlasherPalette.InkBody)
 
                         state.inspectedDevice?.let { d ->
                             val meta = deviceMeta ?: DeviceRegistry.resolve(d.codename, d.model, d.manufacturer, d.brand, d.marketName)
                             val lockLabel = when (d.flashLocked) {
                                 false -> "Unlocked"
                                 true -> "Locked"
-                                null -> if (meta.protocol == FlashProtocol.SAMSUNG_ODIN) "Verify on Download screen" else "Unknown"
+                                null -> if (meta.protocol == FlashProtocol.SAMSUNG_ODIN) "Confirm in Step 3" else "Unknown"
                             }
-                            val cardBg = if (d.flashLocked == true) Color(0xFFFFFBEB) else Color(0xFFECFDF5)
-                            val titleFg = if (d.flashLocked == true) Color(0xFF92400E) else Color(0xFF065F46)
-                            val subFg = if (d.flashLocked == true) Color(0xFFB45309) else Color(0xFF047857)
-                            val protoTag = if (meta.protocol == FlashProtocol.FASTBOOT) "Fastboot" else "Samsung Odin"
+                            val cardBg = when {
+                                meta.isLockedCarrierVariant -> FlasherPalette.RedBg
+                                d.flashLocked == true -> FlasherPalette.AmberBg
+                                else -> FlasherPalette.GreenBg
+                            }
+                            val cardBorder = when {
+                                meta.isLockedCarrierVariant -> FlasherPalette.RedBorder
+                                d.flashLocked == true -> FlasherPalette.AmberBorder
+                                else -> FlasherPalette.GreenBorder
+                            }
+                            val titleFg = when {
+                                meta.isLockedCarrierVariant -> FlasherPalette.RedTitle
+                                d.flashLocked == true -> FlasherPalette.AmberTitle
+                                else -> FlasherPalette.GreenTitle
+                            }
+                            val subFg = when {
+                                meta.isLockedCarrierVariant -> FlasherPalette.RedText
+                                d.flashLocked == true -> FlasherPalette.AmberText
+                                else -> FlasherPalette.GreenText
+                            }
+                            val protoTag = if (meta.protocol == FlashProtocol.FASTBOOT) "Android Fastboot" else "Samsung Odin"
 
-                            Surface(color = cardBg, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(meta.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = titleFg)
-                                    Text(
-                                        "${d.model} (${meta.canonicalCodename}) · $protoTag",
-                                        fontSize = 12.sp,
-                                        color = subFg,
-                                    )
+                            Surface(
+                                color = cardBg,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text(meta.displayName, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = titleFg, modifier = Modifier.weight(1f))
+                                        Surface(
+                                            color = if (meta.hardwareVerified) FlasherPalette.GreenBorder else FlasherPalette.AmberBorder,
+                                            shape = RoundedCornerShape(999.dp),
+                                        ) {
+                                            Text(
+                                                if (meta.hardwareVerified) "✓ Tested on Hardware" else "Community / Untested",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                    Text("${d.model} (${meta.canonicalCodename}) · $protoTag", fontSize = 12.sp, color = subFg)
                                     Text(
                                         "Android ${d.androidRelease.ifBlank { "?" }} · Battery ${d.batteryPercent?.let { "$it%" } ?: "?"} · Bootloader: $lockLabel",
                                         fontSize = 12.sp,
@@ -248,14 +415,38 @@ internal fun UniversalFlasherScreen(
                                     )
                                 }
                             }
+
+                            if (meta.isLockedCarrierVariant) {
+                                Surface(
+                                    color = FlasherPalette.RedBg,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.5.dp, FlasherPalette.RedBorder),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        "BLOCKED — CARRIER-LOCKED MODEL: ${meta.displayName} (${d.model}) is a North American carrier-locked Samsung variant whose bootloader cannot be unlocked. Flashing custom OSes is permanently blocked by hardware.",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = FlasherPalette.RedTitle,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            }
                         }
 
+                        // Step 1 Status / Warning Banner (Red for errors/warnings, Blue for info)
                         state.pipelineMessage?.let { msg ->
-                            val bg = if (state.isWarningMessage) Color(0xFFFEF3C7) else Color(0xFFF0F9FF)
-                            val fg = if (state.isWarningMessage) Color(0xFF92400E) else Color(0xFF0C4A6E)
-                            Surface(color = bg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text(msg, fontSize = 12.sp, color = fg, modifier = Modifier.padding(10.dp))
+                            val bg = if (state.isWarningMessage) FlasherPalette.RedBg else FlasherPalette.BlueBg
+                            val border = if (state.isWarningMessage) FlasherPalette.RedBorder else FlasherPalette.BlueBorder
+                            val fg = if (state.isWarningMessage) FlasherPalette.RedTitle else FlasherPalette.BlueTitle
+                            Surface(color = bg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, border), modifier = Modifier.fillMaxWidth()) {
+                                Text(msg, fontSize = 12.sp, fontWeight = if (state.isWarningMessage) FontWeight.SemiBold else FontWeight.Normal, color = fg, modifier = Modifier.padding(10.dp))
                             }
+                        }
+
+                        // Step 1 Inline Progress (only when active in Step 1!)
+                        state.transferBanner?.takeIf { it.placement == BannerPlacement.STEP_1_PHONE }?.let { tb ->
+                            InlineProgressCard(tb, onCancelActive, onBannerSecondaryAction)
                         }
 
                         if (isConnected) {
@@ -272,14 +463,23 @@ internal fun UniversalFlasherScreen(
                                 }
                             }
                         } else {
-                            // First-Time Non-Technical Quick Start Checklist (shown only when no phone is connected)
-                            Surface(color = Color(0xFFF8FAFC), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, Color(0xFFE2E8F0)), modifier = Modifier.fillMaxWidth()) {
+                            // First-Time Non-Technical Quick Start + Risk Disclaimer
+                            Surface(color = FlasherPalette.SlateBg, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, FlasherPalette.SlateBorder), modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Text("First-Time Quick Start (1 min)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F1C2E))
-                                    Text("1. Back up important photos/files from the phone you want to flash.", fontSize = 12.sp, color = Color(0xFF334155))
-                                    Text("2. On that target phone: Settings -> About phone -> Software info -> tap Build number 7x -> Developer options -> turn ON 'OEM unlocking' & 'USB debugging'.", fontSize = 12.sp, color = Color(0xFF334155))
-                                    Text("3. Plug both phones together with a USB-C cable — this phone downloads the OS and installs it across the cable.", fontSize = 12.sp, color = Color(0xFF334155))
+                                    Text("First-Time Quick Start (1 min)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FlasherPalette.InkDark)
+                                    Text("1. Back up important photos/files from the phone you want to flash.", fontSize = 12.sp, color = FlasherPalette.InkBody)
+                                    Text("2. On that target phone: Settings -> About phone -> tap Build number 7x -> Developer options -> turn ON 'OEM unlocking' & 'USB debugging'.", fontSize = 12.sp, color = FlasherPalette.InkBody)
+                                    Text("3. Plug both phones together with a USB-C cable — this phone downloads the OS and flashes it across the cable.", fontSize = 12.sp, color = FlasherPalette.InkBody)
                                 }
+                            }
+                            Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.RedBorder), modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    "Use carefully at your own risk: unlocking & flashing erases all data on the target phone. Always back up first. Provided AS-IS with no warranty.",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = FlasherPalette.RedTitle,
+                                    modifier = Modifier.padding(9.dp),
+                                )
                             }
                             when (state.shizukuState) {
                                 ShizukuState.NEEDS_PERMISSION -> {
@@ -309,41 +509,41 @@ internal fun UniversalFlasherScreen(
                 }
             }
 
-            // Contextual Guided Bootloader Unlock Card (ONLY shown if connected phone is locked!)
+            // CONTEXTUAL STEP 1B: ONE-TIME BOOTLOADER UNLOCK (ONLY when locked!)
             if (state.inspectedDevice?.flashLocked == true && deviceMeta?.isLockedCarrierVariant != true) {
                 item {
                     val meta = deviceMeta!!
                     val isFastboot = meta.protocol == FlashProtocol.FASTBOOT
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB)),
-                        border = BorderStroke(1.dp, Color(0xFFD97706)),
+                        colors = CardDefaults.cardColors(containerColor = FlasherPalette.AmberBg),
+                        border = BorderStroke(2.dp, FlasherPalette.AmberBorder),
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                "One-Time Bootloader Unlock Required",
+                                "Action Needed: One-Time Bootloader Unlock",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
-                                color = Color(0xFF92400E),
+                                color = FlasherPalette.AmberTitle,
                             )
-                            Surface(color = Color(0xFFFFF1F2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.5.dp, FlasherPalette.RedBorder), modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     "WARNING: Unlocking the bootloader permanently erases ALL photos, apps, and data on ${meta.displayName}. Back up anything important first!",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF9F1239),
+                                    color = FlasherPalette.RedTitle,
                                     modifier = Modifier.padding(10.dp),
                                 )
                             }
                             Text(
-                                "Toggling 'OEM unlocking' only grants permission — ${meta.displayName} stays locked until you confirm once on the hardware screen.",
+                                "Turning on 'OEM unlocking' in Settings only gives permission — ${meta.displayName} stays locked until you confirm once on the hardware screen.",
                                 fontSize = 12.sp,
-                                color = Color(0xFF78350F),
+                                color = FlasherPalette.AmberText,
                             )
                             Button(
                                 onClick = onPrepareUnlock,
                                 enabled = !state.busy && isConnected,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.AmberBorder),
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
                             ) {
                                 Text(
                                     if (isFastboot) "Reboot & Unlock Bootloader (1-Tap)"
@@ -357,27 +557,36 @@ internal fun UniversalFlasherScreen(
                                 if (isFastboot) {
                                     "Next: ${meta.unlockButtonCombo()}. The phone will erase everything and reboot unlocked."
                                 } else {
-                                    "1. Keep USB plugged in and tap the button above.\n" +
+                                    "1. Keep USB plugged in and tap the amber button above.\n" +
                                         "2. The instant it restarts, ${meta.unlockButtonCombo()} -> tap Volume Up to confirm (erases all data).\n" +
-                                        "3. After it boots to the Welcome screen: connect Wi-Fi briefly (clears Samsung lock), skip accounts, and plug back in.\n" +
-                                        "4. Fastest: tap 'Continue in Download Mode' (no Developer options needed!) — or re-enable Developer options (Settings -> About phone -> Software info -> tap Build number 7x -> Developer options -> USB debugging ON)."
+                                        "3. After it boots to Welcome: connect Wi-Fi briefly (clears Samsung lock), skip accounts, and plug back in.\n" +
+                                        "4. Re-enable Developer options (Settings -> About phone -> tap Build number 7x -> USB debugging ON) or tap 'Continue in Download Mode'."
                                 },
                                 fontSize = 12.sp,
-                                color = Color(0xFF78350F),
+                                color = FlasherPalette.AmberText,
                             )
                         }
                     }
                 }
             }
 
-            // Step 2: Choose Operating System
+            // =========================================================================
+            // STEP 2: CHOOSE OPERATING SYSTEM & DOWNLOAD STORAGE
+            // =========================================================================
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = if (step2Done) BorderStroke(1.dp, FlasherPalette.GreenBorder) else null,
+                ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("2. Choose Operating System", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF0F1C2E))
+                        StepHeaderRow(
+                            stepLabel = if (step2Done) "✓ Step 2" else "Step 2",
+                            title = "Choose Operating System",
+                            completed = step2Done,
+                        )
                         if (state.catalogLoading) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Text("Finding compatible Android builds online...", fontSize = 13.sp, color = Color(0xFF475569))
+                            Text("Finding official Android builds online...", fontSize = 13.sp, color = FlasherPalette.InkBody)
                         } else if (installableEntries.isEmpty()) {
                             Text(
                                 if (state.inspectedDevice != null) {
@@ -385,10 +594,10 @@ internal fun UniversalFlasherScreen(
                                 } else if (state.modeLabel == "DOWNLOAD_MODE") {
                                     "Enter your Samsung model (e.g. SM-G975F, S10+, beyond2lte, or a52sxq) to load verified OS builds:"
                                 } else {
-                                    "Connect any supported Samsung or Android phone above to automatically load compatible OS versions."
+                                    "Connect any supported Android or Samsung phone in Step 1 to automatically load compatible OS versions."
                                 },
                                 fontSize = 13.sp,
-                                color = Color(0xFF64748B),
+                                color = FlasherPalette.InkMuted,
                             )
                             if (state.modeLabel == "DOWNLOAD_MODE" && state.inspectedDevice == null) {
                                 var manualModelText by remember { mutableStateOf("") }
@@ -413,19 +622,24 @@ internal fun UniversalFlasherScreen(
                                 val selected = entry.id == state.selectedOsId
                                 val cachedBytes = state.cachedBytesByOsId[entry.id] ?: 0L
                                 Surface(
-                                    onClick = { onSelectOs(entry) },
+                                    onClick = { if (!state.busy && !step4Active) onSelectOs(entry) },
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) Color(0xFFEFF6FF) else Color(0xFFF8FAFC),
-                                    border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF0B5FFF) else Color(0xFFCBD5E1)),
+                                    color = if (selected) FlasherPalette.BlueBg else FlasherPalette.SlateBg,
+                                    border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) FlasherPalette.BlueBorder else FlasherPalette.SlateBorder),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Text(entry.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF0F1C2E), modifier = Modifier.weight(1f))
-                                            val tag = if (entry.tier == OsTier.TIER_1_VERIFIED) "Verified" else "Advanced"
-                                            Text(tag, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0E7A48))
+                                            Text(entry.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = FlasherPalette.InkDark, modifier = Modifier.weight(1f))
+                                            val isVerified = entry.tier == OsTier.TIER_1_VERIFIED
+                                            Text(
+                                                if (isVerified) "✓ Official" else "Advanced",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isVerified) FlasherPalette.GreenBorder else FlasherPalette.AmberBorder,
+                                            )
                                         }
-                                        Text(entry.summary, fontSize = 12.sp, color = Color(0xFF475569))
+                                        Text(entry.summary, fontSize = 12.sp, color = FlasherPalette.InkBody)
                                         val gb = entry.otaZipArtifact?.sizeBytes?.let { "${"%.2f".format(it / (1024.0 * 1024.0 * 1024.0))} GB" } ?: ""
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -435,7 +649,7 @@ internal fun UniversalFlasherScreen(
                                             Text(
                                                 "Android ${entry.androidVersion} · ${entry.releaseDate}${if (gb.isNotEmpty()) " · $gb" else ""}",
                                                 fontSize = 11.sp,
-                                                color = Color(0xFF0B5FFF),
+                                                color = FlasherPalette.BlueBorder,
                                                 modifier = Modifier.weight(1f),
                                             )
                                             if (cachedBytes > 0L) {
@@ -444,14 +658,14 @@ internal fun UniversalFlasherScreen(
                                                 } else {
                                                     "${cachedBytes / (1024L * 1024L)} MB"
                                                 }
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    Text("Saved $savedLabel", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF065F46))
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Text("Saved $savedLabel", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.GreenTitle)
                                                     TextButton(
                                                         onClick = { onDeleteOsDownloads(entry) },
                                                         enabled = !state.busy,
                                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                                     ) {
-                                                        Text("Delete", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFBE123C))
+                                                        Text("Delete", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.RedBorder)
                                                     }
                                                 }
                                             }
@@ -459,6 +673,11 @@ internal fun UniversalFlasherScreen(
                                     }
                                 }
                             }
+                        }
+
+                        // Step 2 Inline Progress (strictly underneath the OS list!)
+                        state.transferBanner?.takeIf { it.placement == BannerPlacement.STEP_2_DOWNLOAD }?.let { tb ->
+                            InlineProgressCard(tb, onCancelActive, onBannerSecondaryAction)
                         }
 
                         // Download Folder & Storage Control Bar
@@ -473,14 +692,14 @@ internal fun UniversalFlasherScreen(
                                 "Download Folder: ${state.downloadFolderLabel}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF334155),
+                                color = FlasherPalette.InkBody,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                "Downloaded OS files: $usedStr · ${"%.1f".format(state.hostFreeStorageGb)} GB free on this phone",
+                                "Saved OS files: $usedStr · ${"%.1f".format(state.hostFreeStorageGb)} GB free on this phone",
                                 fontSize = 11.sp,
-                                color = Color(0xFF64748B),
+                                color = FlasherPalette.InkMuted,
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
@@ -499,9 +718,9 @@ internal fun UniversalFlasherScreen(
                                     OutlinedButton(
                                         onClick = onClearAllDownloads,
                                         enabled = !state.busy,
-                                        border = BorderStroke(1.dp, Color(0xFFBE123C)),
+                                        border = BorderStroke(1.dp, FlasherPalette.RedBorder),
                                     ) {
-                                        Text("Clear All", fontSize = 12.sp, color = Color(0xFFBE123C), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text("Clear All", fontSize = 12.sp, color = FlasherPalette.RedBorder, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                     }
                                 }
                             }
@@ -510,162 +729,138 @@ internal fun UniversalFlasherScreen(
                 }
             }
 
-            // Live Download / Flash Progress Banner (placed directly underneath the OS list!)
-            state.transferBanner?.let { tb ->
-                item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
-                        border = BorderStroke(1.5.dp, Color(0xFF0B5FFF)),
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(tb.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF0F1C2E), modifier = Modifier.weight(1f))
-                                if (tb.cancellable) {
-                                    TextButton(onClick = onCancelActive) {
-                                        Text("Cancel", color = Color(0xFFBE123C), fontWeight = FontWeight.Bold, maxLines = 1)
-                                    }
-                                }
-                            }
-                            tb.subtitle?.let { Text(it, fontSize = 12.sp, color = Color(0xFF1E3A8A)) }
-                            if (tb.indeterminate) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            } else {
-                                LinearProgressIndicator(progress = { (tb.percent / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                                Text(
-                                    "${tb.percent}%  ·  ${tb.speedLabel}  ·  ETA ${tb.etaLabel}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = Color(0xFF0B5FFF),
-                                )
-                            }
-                            tb.secondaryActionLabel?.let { actionLabel ->
-                                Button(onClick = onBannerSecondaryAction, modifier = Modifier.fillMaxWidth()) {
-                                    Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Step 3: 1-Tap Install
+            // =========================================================================
+            // STEP 3: FLASH CUSTOM RECOVERY (Collapses cleanly when Step 4 is active!)
+            // =========================================================================
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("3. Install", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF0F1C2E))
+                if (step3Done) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = FlasherPalette.GreenBg),
+                        border = BorderStroke(1.dp, FlasherPalette.GreenBorder),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("✓ Step 3 Complete — Custom Recovery Installed", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = FlasherPalette.GreenTitle)
+                                Text("Continue in Step 4 below.", fontSize = 12.sp, color = FlasherPalette.GreenText)
+                            }
+                        }
+                    }
+                } else {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            StepHeaderRow(stepLabel = "Step 3", title = "Install Custom Recovery", completed = false)
 
-                        if (realBlockers.isNotEmpty() && state.selectedOs != null) {
-                            Surface(color = Color(0xFFFFF1F2), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("Action needed first:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color(0xFF9F1239))
-                                    realBlockers.forEach { g ->
-                                        Text("• ${g.detail}", fontSize = 12.sp, color = Color(0xFF881337))
+                            if (realBlockers.isNotEmpty() && state.selectedOs != null) {
+                                Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.5.dp, FlasherPalette.RedBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("Required before installing:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.RedTitle)
+                                        realBlockers.forEach { g ->
+                                            Text("• ${g.detail}", fontSize = 12.sp, color = FlasherPalette.RedText)
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        // Only show Download Mode visual checkboxes if Samsung device was connected directly in Download Mode without ADB!
-                        if (state.selectedOs != null && safety.requiresDownloadModeVisualCheck) {
-                            HorizontalDivider()
-                            Text("Confirm on your phone's Download Mode screen:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF334155))
-                            SimpleCheckRow("KG STATUS shows CHECKING", state.visualConfirmations.confirmedKgChecking) { v ->
-                                onUpdateVisual { it.copy(confirmedKgChecking = v) }
+                            // Download Mode visual checkboxes (Amber caution box — ONLY shown if connected directly in Download Mode without prior ADB verify)
+                            if (state.selectedOs != null && safety.requiresDownloadModeVisualCheck) {
+                                Surface(color = FlasherPalette.AmberBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.AmberBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Confirm on your Samsung Download Mode screen:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.AmberTitle)
+                                        SimpleCheckRow("KG STATUS shows CHECKING", state.visualConfirmations.confirmedKgChecking) { v ->
+                                            onUpdateVisual { it.copy(confirmedKgChecking = v) }
+                                        }
+                                        SimpleCheckRow("OEM LOCK shows OFF (U)", state.visualConfirmations.confirmedOemLockOff) { v ->
+                                            onUpdateVisual { it.copy(confirmedOemLockOff = v) }
+                                        }
+                                        SimpleCheckRow("FRP LOCK shows OFF", state.visualConfirmations.confirmedFrpLockOff) { v ->
+                                            onUpdateVisual { it.copy(confirmedFrpLockOff = v) }
+                                        }
+                                    }
+                                }
                             }
-                            SimpleCheckRow("OEM LOCK shows OFF (U)", state.visualConfirmations.confirmedOemLockOff) { v ->
-                                onUpdateVisual { it.copy(confirmedOemLockOff = v) }
-                            }
-                            SimpleCheckRow("FRP LOCK shows OFF", state.visualConfirmations.confirmedFrpLockOff) { v ->
-                                onUpdateVisual { it.copy(confirmedFrpLockOff = v) }
-                            }
-                        }
 
-                        val canTapInstall = !state.busy &&
-                            state.selectedOs != null &&
-                            state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR &&
-                            realBlockers.isEmpty() &&
-                            !missingDownloadModeVisual
-                        val filesAlreadyCached = state.recoverySha256 != null && state.otaZipSha256 != null
+                            val canTapInstall = !state.busy &&
+                                state.selectedOs != null &&
+                                state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR &&
+                                realBlockers.isEmpty() &&
+                                !missingDownloadModeVisual
+                            val filesAlreadyCached = state.recoverySha256 != null && state.otaZipSha256 != null
 
-                        if (filesAlreadyCached && state.selectedOs != null) {
-                            Surface(color = Color(0xFFECFDF5), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    "✓ ${state.selectedOs!!.provider} ${state.selectedOs!!.version} is downloaded & SHA-256 verified on this phone — ready to flash over USB!",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF065F46),
-                                    modifier = Modifier.padding(10.dp),
-                                )
+                            if (filesAlreadyCached && state.selectedOs != null) {
+                                Surface(color = FlasherPalette.GreenBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.GreenBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "✓ ${state.selectedOs!!.provider} ${state.selectedOs!!.version} is downloaded & SHA-256 verified on this phone — ready to flash over USB!",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = FlasherPalette.GreenTitle,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            } else if (!canTapInstall && state.selectedOs != null && state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR) {
+                                OutlinedButton(
+                                    onClick = onPreDownloadOs,
+                                    enabled = !state.busy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        "Pre-Download ${state.selectedOs!!.provider} on This Phone Now",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                        } else if (!canTapInstall && state.selectedOs != null && state.selectedOs?.tier != OsTier.STOCK_RECOVERY_ANCHOR) {
-                            OutlinedButton(
-                                onClick = onPreDownloadOs,
-                                enabled = !state.busy,
-                                modifier = Modifier.fillMaxWidth(),
+
+                            // Step 3 Inline Progress (strictly inside Step 3!)
+                            state.transferBanner?.takeIf { it.placement == BannerPlacement.STEP_3_FLASH_RECOVERY }?.let { tb ->
+                                InlineProgressCard(tb, onCancelActive, onBannerSecondaryAction)
+                            }
+
+                            Button(
+                                onClick = { showInstallConfirmDialog = true },
+                                enabled = canTapInstall,
+                                colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.GreenBorder),
+                                modifier = Modifier.fillMaxWidth().height(54.dp),
                             ) {
                                 Text(
-                                    "Pre-Download ${state.selectedOs!!.provider} on This Phone Now",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    state.selectedOs?.let {
+                                        if (filesAlreadyCached) "Flash Recovery for ${it.provider} ${it.version}" else "Download & Start ${it.provider} ${it.version} Install"
+                                    } ?: "Select an OS in Step 2",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
-
-                        Button(
-                            onClick = { showInstallConfirmDialog = true },
-                            enabled = canTapInstall,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                        ) {
-                            Text(
-                                state.selectedOs?.let {
-                                    if (filesAlreadyCached) "Flash ${it.provider} ${it.version} Now" else "Download & Install ${it.provider} ${it.version}"
-                                } ?: "Select an OS in Step 2",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        state.sideloadStatusBanner?.let { banner ->
-                            Surface(color = Color(0xFFECFDF5), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text(banner, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF065F46), modifier = Modifier.padding(10.dp))
-                            }
-                        }
                     }
                 }
             }
 
-            // Step 4 (Chronological!): Boot Into Custom Recovery right after Step 3 flashes Recovery
+            // =========================================================================
+            // STEP 4A (CHRONOLOGICAL): SAMSUNG BUTTON-HOLD RECOVERY REBOOT
+            // =========================================================================
             if (state.pipelineStage == AutoPipelineStage.WAITING_USER_HOLD_RECOVERY_REBOOT) {
                 item {
                     val targetName = deviceMeta?.displayName ?: "your target phone"
                     val holdBtns = deviceMeta?.recoveryHoldOnlyButtons()?.takeIf { it.isNotBlank() } ?: "Volume Up + Power"
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
-                        border = BorderStroke(2.dp, Color(0xFF0E7A48)),
+                        colors = CardDefaults.cardColors(containerColor = FlasherPalette.AmberBg),
+                        border = BorderStroke(2.dp, FlasherPalette.AmberBorder),
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(
-                                "4. Boot Into Custom Recovery (Hold Buttons First!)",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = Color(0xFF065F46),
-                            )
-                            Surface(color = Color(0xFFFFFBEB), shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, Color(0xFFD97706)), modifier = Modifier.fillMaxWidth()) {
+                            StepHeaderRow(stepLabel = "Step 4", title = "Boot Into Custom Recovery", completed = false)
+                            Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.5.dp, FlasherPalette.RedBorder), modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "IMPORTANT: Samsung does not allow apps to boot Recovery without holding buttons. If you tap Reboot without holding them first — or let go early — normal Android will boot and erase Recovery.",
+                                    "HOLD BUTTONS BEFORE TAPPING REBOOT: Samsung blocks apps from booting Recovery by software alone. If you don't hold these buttons first — or let go early — normal Android will boot and erase Recovery.",
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF92400E),
+                                    fontWeight = FontWeight.Bold,
+                                    color = FlasherPalette.RedTitle,
                                     modifier = Modifier.padding(10.dp),
                                 )
                             }
@@ -675,24 +870,24 @@ internal fun UniversalFlasherScreen(
                                         "1. Keep USB plugged in. Press & HOLD:\n    $holdBtns\n    on $targetName RIGHT NOW.",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0F1C2E),
+                                        color = FlasherPalette.InkDark,
                                     )
                                     Text(
                                         "2. WHILE STILL HOLDING those buttons, tap the green button below with your other hand.",
                                         fontSize = 13.sp,
-                                        color = Color(0xFF334155),
+                                        color = FlasherPalette.InkBody,
                                     )
                                     Text(
-                                        "3. DO NOT LET GO when the screen turns black OR when the 'bootloader is unlocked' warning appears — keep holding ~12 seconds until LineageOS / Custom Recovery opens!",
+                                        "3. DO NOT LET GO when the screen goes black OR when the 'bootloader is unlocked' warning appears — keep holding ~12 seconds until Custom Recovery opens!",
                                         fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF065F46),
+                                        fontWeight = FontWeight.Bold,
+                                        color = FlasherPalette.GreenTitle,
                                     )
                                 }
                             }
                             Button(
                                 onClick = onTriggerRecoveryReboot,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                                colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.GreenBorder),
                                 modifier = Modifier.fillMaxWidth().height(56.dp),
                             ) {
                                 Text("I'm Holding the Buttons — Reboot Now", fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -704,45 +899,75 @@ internal fun UniversalFlasherScreen(
                                 Text("Alternative: Close Odin & Restart Manually (Vol Down + Power)", fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             TextButton(onClick = onCancelActive, modifier = Modifier.align(Alignment.End)) {
-                                Text("Cancel", color = Color(0xFFBE123C), fontWeight = FontWeight.SemiBold)
+                                Text("Cancel", color = FlasherPalette.RedBorder, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
             }
 
-            // Step 4/5 (Chronological!): Finish Installing OS Inside Custom Recovery
-            if (state.pipelineStage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD || state.modeLabel == "RECOVERY_ADB") {
+            // =========================================================================
+            // STEP 4B (CHRONOLOGICAL): INSTALL OS INSIDE CUSTOM RECOVERY (+ INLINE PROGRESS!)
+            // =========================================================================
+            if ((state.pipelineStage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD || state.modeLabel == "RECOVERY_ADB") && state.installCompletedOsTitle == null) {
                 item {
                     val osLabel = state.selectedOs?.let { "${it.provider} ${it.version}" } ?: "your OS"
                     val readyZip = state.otaZipFilePath
                     val targetName = deviceMeta?.displayName ?: "your target phone"
+                    val isRecoveryUsbConnected = state.modeLabel == "RECOVERY_ADB"
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
-                        border = BorderStroke(2.dp, Color(0xFF0B5FFF)),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(2.dp, if (isRecoveryUsbConnected) FlasherPalette.GreenBorder else FlasherPalette.BlueBorder),
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                if (state.modeLabel == "RECOVERY_ADB") "4. Custom Recovery Connected!" else "4. Finish on $targetName",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp,
-                                color = Color(0xFF0F1C2E),
+                            StepHeaderRow(
+                                stepLabel = "Step 4",
+                                title = if (isRecoveryUsbConnected) "Custom Recovery Connected!" else "Install OS on $targetName",
+                                completed = false,
                             )
-                            Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = FlasherPalette.SlateBg, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, FlasherPalette.SlateBorder), modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("1. Once Custom Recovery opens on $targetName: tap Factory reset -> Format data / factory reset -> Format data.", fontSize = 13.sp, color = Color(0xFF0F1C2E))
-                                    Text("2. Tap Back arrow -> Apply update -> Apply from ADB.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F1C2E))
-                                    Text("3. Keep USB plugged in — this app streams $osLabel automatically!", fontSize = 13.sp, color = Color(0xFF047857))
+                                    Text("1. On $targetName Recovery screen: tap Factory reset -> Format data / factory reset -> Format data.", fontSize = 13.sp, color = FlasherPalette.InkDark)
+                                    Text("2. Tap Back arrow -> Apply update -> Apply from ADB.", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.InkDark)
+                                    Text("3. Wait until the bottom of $targetName says 'Now send the package...', then tap the green button below!", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.GreenTitle)
                                 }
                             }
-                            if (state.modeLabel == "RECOVERY_ADB" && readyZip != null) {
+
+                            // Red error box right inside Step 4 if user tapped before Apply from ADB or stream failed
+                            state.sideloadErrorBanner?.let { err ->
+                                Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.5.dp, FlasherPalette.RedBorder), modifier = Modifier.fillMaxWidth()) {
+                                    Text(err, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = FlasherPalette.RedTitle, modifier = Modifier.padding(10.dp))
+                                }
+                            }
+
+                            // Step 4 Inline Progress (shows RIGHT HERE where the user tapped Install!)
+                            state.transferBanner?.takeIf { it.placement == BannerPlacement.STEP_4_SIDELOAD }?.let { tb ->
+                                InlineProgressCard(tb, onCancelActive, onBannerSecondaryAction)
+                            }
+
+                            // Plain-English Reassurance for Normal First-Time Recovery Messages
+                            Surface(color = FlasherPalette.BlueBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.BlueBorder), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("What's normal while installing (do NOT unplug):", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.BlueTitle)
+                                    Text("• Pausing 2–4 minutes at ~47% ('Verifying update package...') is completely normal.", fontSize = 11.sp, color = FlasherPalette.BlueText)
+                                    Text("• Seeing 'ERROR: recovery: [liblp] Logical partition metadata has invalid geometry magic signature' right before 'Flashing initial dynamic partitions...' is 100% normal when upgrading from Stock Samsung.", fontSize = 11.sp, color = FlasherPalette.BlueText)
+                                }
+                            }
+
+                            if (isRecoveryUsbConnected && readyZip != null) {
                                 Button(
                                     onClick = onRunSideload,
                                     enabled = !state.busy,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
-                                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.GreenBorder),
+                                    modifier = Modifier.fillMaxWidth().height(56.dp),
                                 ) {
-                                    Text("Install $osLabel Now", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                                    Text(
+                                        if (state.busy) "Installing $osLabel..." else "I'm in 'Apply from ADB' — Install $osLabel",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
@@ -750,31 +975,33 @@ internal fun UniversalFlasherScreen(
                 }
             }
 
-            // Final Step (Chronological!): Celebration Completion Card + 1-Tap Cleanup
+            // =========================================================================
+            // STEP 5 (CHRONOLOGICAL): INSTALLATION COMPLETE + 1-TAP CACHE CLEANUP
+            // =========================================================================
             state.installCompletedOsTitle?.let { finishedTitle ->
                 item {
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
-                        border = BorderStroke(2.dp, Color(0xFF0E7A48)),
+                        colors = CardDefaults.cardColors(containerColor = FlasherPalette.GreenBg),
+                        border = BorderStroke(2.dp, FlasherPalette.GreenBorder),
                     ) {
                         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 "✓ Installation Complete!",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
-                                color = Color(0xFF065F46),
+                                fontSize = 19.sp,
+                                color = FlasherPalette.GreenTitle,
                             )
                             Text(
-                                "$finishedTitle has been installed on your target phone.",
+                                "$finishedTitle finished installing to your target phone.",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF047857),
+                                color = FlasherPalette.GreenText,
                             )
                             Surface(color = Color.White, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("1. Verify the bottom of the target phone says 'Install completed with status 0'.", fontSize = 13.sp, color = Color(0xFF0F1C2E))
-                                    Text("2. Tap Back arrow -> 'Reboot system now' on the target phone.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F1C2E))
-                                    Text("3. First boot takes 2–4 minutes — you can safely unplug the USB cable now!", fontSize = 13.sp, color = Color(0xFF334155))
+                                    Text("1. Confirm the bottom of your target phone says 'Install completed with status 0'.", fontSize = 13.sp, color = FlasherPalette.InkDark)
+                                    Text("2. Tap 'Reboot system now' on your target phone (or Back arrow first if you're still in Apply update).", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = FlasherPalette.InkDark)
+                                    Text("3. You can unplug the USB-C cable now — first boot takes 2–4 minutes!", fontSize = 13.sp, color = FlasherPalette.InkBody)
                                 }
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -783,14 +1010,17 @@ internal fun UniversalFlasherScreen(
                                     Button(
                                         onClick = onClearAllDownloads,
                                         enabled = !state.busy,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0E7A48)),
+                                        colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.GreenBorder),
                                         modifier = Modifier.weight(1f),
                                     ) {
                                         Text("Free ${"%.2f".format(savedGb)} GB Cache", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
                                 }
+                                OutlinedButton(onClick = { onOpenUrl(GITHUB_FEEDBACK_URL) }) {
+                                    Text("Report Success", fontSize = 12.sp, maxLines = 1)
+                                }
                                 OutlinedButton(onClick = onDismissInstallComplete) {
-                                    Text("Done", fontSize = 12.sp)
+                                    Text("Done", fontSize = 12.sp, maxLines = 1)
                                 }
                             }
                         }
@@ -798,22 +1028,103 @@ internal fun UniversalFlasherScreen(
                 }
             }
 
-            // Collapsible Advanced Tools & Logs
+            // =========================================================================
+            // ABOUT, DISCLAIMER, LICENSE (ATTRIBUTION REQUIRED) & FEEDBACK
+            // =========================================================================
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(onClick = { showAboutExpanded = !showAboutExpanded }, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                if (showAboutExpanded) "Hide About, License & Feedback ▲" else "About, Disclaimer, License & Feedback ▼",
+                                color = FlasherPalette.InkDark,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (showAboutExpanded) {
+                            Text(
+                                "OTG OS Flasher v${BuildConfig.VERSION_NAME} — Universal Android & Samsung OTG OS Installer by Muhib Karim.",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FlasherPalette.InkDark,
+                            )
+                            Surface(color = FlasherPalette.GreenBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.GreenBorder), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Hardware Verification Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.GreenTitle)
+                                    Text(
+                                        "• Verified end-to-end on real hardware: Samsung Galaxy S10+ (SM-G975F / beyond2lte) — Stock Android 12 -> LineageOS 23.2 (Android 16) via Galaxy S23 Ultra OTG.\n" +
+                                            "• Built for all Samsung Galaxy (Odin/Loke) & standard Fastboot Android brands (Pixel, Fairphone, Nothing, OnePlus, Xiaomi, Motorola, Sony, ASUS + 200+ LineageOS & /e/OS models).",
+                                        fontSize = 11.sp,
+                                        color = FlasherPalette.GreenText,
+                                    )
+                                }
+                            }
+                            Surface(color = FlasherPalette.RedBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.5.dp, FlasherPalette.RedBorder), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Disclaimer & Limitation of Liability", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.RedTitle)
+                                    Text(
+                                        "Unlocking bootloaders and flashing custom firmware carries inherent risk (data loss, permanent Samsung Knox 0x1 trip, or bricked devices if interrupted or used on unsupported variants). Always back up first and follow every warning carefully. This software is provided AS-IS without warranty; Muhib Karim and contributors are not responsible for any device damage or data loss.",
+                                        fontSize = 11.sp,
+                                        color = FlasherPalette.RedText,
+                                    )
+                                }
+                            }
+                            Surface(color = FlasherPalette.BlueBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, FlasherPalette.BlueBorder), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("Open-Source License (Apache-2.0 · Credit Required)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = FlasherPalette.BlueTitle)
+                                    Text(
+                                        "Copyright © 2026 Muhib Karim. Licensed under the Apache License 2.0 with mandatory NOTICE attribution. If you use, modify, fork, or redistribute this project, you MUST give credit to Muhib Karim and keep the LICENSE & NOTICE files intact.",
+                                        fontSize = 11.sp,
+                                        color = FlasherPalette.BlueText,
+                                    )
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onOpenUrl(GITHUB_BUG_URL) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = FlasherPalette.RedBorder),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Report Bug / Issue", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenUrl(GITHUB_FEEDBACK_URL) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Feedback / Device Test", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { onOpenUrl(GITHUB_COMPAT_URL) }, modifier = Modifier.weight(1f)) {
+                                    Text("Tested Devices", fontSize = 11.sp, maxLines = 1)
+                                }
+                                OutlinedButton(onClick = { onOpenUrl(GITHUB_LICENSE_URL) }, modifier = Modifier.weight(1f)) {
+                                    Text("View License", fontSize = 11.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =========================================================================
+            // COLLAPSIBLE ADVANCED TOOLS & PROTOCOL LOGS
+            // =========================================================================
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = onToggleAdvanced, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (state.showAdvanced) "Hide Advanced & Logs ▲" else "Advanced Tools & Logs ▼", color = Color(0xFF475569))
+                            Text(if (state.showAdvanced) "Hide Advanced Tools & Logs ▲" else "Advanced Tools & Logs ▼", color = FlasherPalette.InkMuted)
                         }
                         if (state.showAdvanced) {
                             Text(
                                 "v${BuildConfig.VERSION_NAME} · Shizuku ${state.shizukuState.name} · Host ${state.hostBatteryPercent}% · ${"%.1f".format(state.hostFreeStorageGb)} GB free · Loke ${state.lokeVersion?.let { "v$it" } ?: "—"} · PIT ${state.pitData?.entries?.size ?: 0}",
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = Color(0xFF475569),
+                                color = FlasherPalette.InkBody,
                             )
                             state.updateStatusMessage?.let { updMsg ->
-                                Text(updMsg, fontSize = 11.sp, color = Color(0xFF0B5FFF), fontWeight = FontWeight.Medium)
+                                Text(updMsg, fontSize = 11.sp, color = FlasherPalette.BlueBorder, fontWeight = FontWeight.Medium)
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = onStartDemo, enabled = !state.busy, modifier = Modifier.weight(1f)) {
@@ -851,9 +1162,83 @@ internal fun UniversalFlasherScreen(
 }
 
 @Composable
+private fun StepHeaderRow(stepLabel: String, title: String, completed: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            color = if (completed) FlasherPalette.GreenBg else FlasherPalette.BlueBg,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, if (completed) FlasherPalette.GreenBorder else FlasherPalette.BlueBorder),
+        ) {
+            Text(
+                stepLabel,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (completed) FlasherPalette.GreenTitle else FlasherPalette.BlueTitle,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            )
+        }
+        Text(
+            title,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            color = FlasherPalette.InkDark,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun InlineProgressCard(
+    tb: ActiveTransferBanner,
+    onCancelActive: () -> Unit,
+    onBannerSecondaryAction: () -> Unit,
+) {
+    Surface(
+        color = FlasherPalette.BlueBg,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.5.dp, FlasherPalette.BlueBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(tb.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = FlasherPalette.BlueTitle, modifier = Modifier.weight(1f))
+                if (tb.cancellable) {
+                    TextButton(onClick = onCancelActive, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("Cancel", color = FlasherPalette.RedBorder, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+            }
+            tb.subtitle?.let { Text(it, fontSize = 12.sp, color = FlasherPalette.BlueText) }
+            if (tb.indeterminate) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(progress = { (tb.percent / 100f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                Text(
+                    "${tb.percent}%  ·  ${tb.speedLabel}  ·  ETA ${tb.etaLabel}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = FlasherPalette.BlueBorder,
+                )
+            }
+            tb.secondaryActionLabel?.let { actionLabel ->
+                Button(onClick = onBannerSecondaryAction, modifier = Modifier.fillMaxWidth()) {
+                    Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SimpleCheckRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Checkbox(checked = checked, onCheckedChange = onCheckedChange)
-        Text(label, fontSize = 12.sp, color = Color(0xFF1E293B), modifier = Modifier.padding(start = 4.dp))
+        Text(label, fontSize = 12.sp, color = FlasherPalette.InkDark, modifier = Modifier.padding(start = 4.dp))
     }
 }

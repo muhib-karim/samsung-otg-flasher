@@ -43,6 +43,11 @@ import {
 import { getAdbPublicKeyBytes, signAdbToken } from "./usb/rsa.js";
 
 const RELEASES_URL = "https://github.com/muhib-karim/samsung-otg-flasher/releases/latest";
+const GITHUB_REPO_URL = "https://github.com/muhib-karim/samsung-otg-flasher";
+const GITHUB_BUG_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=bug_report.md";
+const GITHUB_FEEDBACK_URL = "https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md";
+const GITHUB_COMPAT_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/COMPATIBILITY.md";
+const GITHUB_LICENSE_URL = "https://github.com/muhib-karim/samsung-otg-flasher/blob/main/LICENSE";
 
 type ActiveConnection =
   | { kind: "none" }
@@ -138,7 +143,7 @@ export function App(): React.ReactElement {
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarFilename, setTarFilename] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([
-    `[${nowStamp()}] OTG OS Flasher v0.3.6 ready — supports Samsung Galaxy & Fastboot Android phones.`,
+    `[${nowStamp()}] OTG OS Flasher v0.4.0 ready — universal Android & Samsung WebUSB installer.`,
   ]);
 
   const log = (msg: string) => {
@@ -815,7 +820,7 @@ export function App(): React.ReactElement {
             <div className="brand-mark">OS</div>
             <div>
               <h1>OTG OS Flasher</h1>
-              <div className="brand-sub">Universal Samsung &amp; Android WebUSB Installer · v0.3.6</div>
+              <div className="brand-sub">Universal Android &amp; Samsung WebUSB Installer · v0.4.0</div>
             </div>
           </div>
           <div className="actions-row">
@@ -861,6 +866,9 @@ export function App(): React.ReactElement {
                 <div className="muted">2. On that target phone: Settings → About phone → Software info → tap Build number 7× → Developer options → turn ON <strong>OEM unlocking</strong> &amp; <strong>USB debugging</strong>.</div>
                 <div className="muted">3. Connect via USB and click <strong>Connect Phone (USB)</strong> below.</div>
               </div>
+              <div className="banner banner-danger" style={{ marginTop: 8 }}>
+                <strong>Use carefully at your own risk:</strong> Unlocking bootloaders and flashing custom OSes permanently erases all data on the target phone. Provided AS-IS with no warranty.
+              </div>
               <div className="actions-row">
                 <button className="primary btn-lg" onClick={handleConnectUsb} disabled={busy || !webUsbAvailable}>
                   {busy ? "Connecting..." : "Connect Phone (USB)"}
@@ -877,7 +885,12 @@ export function App(): React.ReactElement {
             <div className="device-hero">
               <div>
                 <div className="device-title">
-                  {deviceMeta?.displayName ?? profile?.model ?? "Connected Android Phone"}
+                  {deviceMeta?.displayName ?? profile?.model ?? "Connected Android Phone"}{" "}
+                  {deviceMeta && (
+                    <span className={`badge ${deviceMeta.hardwareVerified ? "badge-ok" : "badge-muted"}`} style={{ marginLeft: 6, fontSize: 11 }}>
+                      {deviceMeta.hardwareVerified ? "✓ Tested on Hardware" : "Community / Untested"}
+                    </span>
+                  )}
                 </div>
                 <div className="device-meta">
                   {deviceMeta ? `${deviceMeta.canonicalCodename} · ${deviceMeta.protocol === "FASTBOOT" ? "Fastboot" : "Samsung Odin"}` : modeLabel()}
@@ -992,17 +1005,19 @@ export function App(): React.ReactElement {
           )}
         </section>
 
-        {progressPct !== null && (
-          <div className="progress-track" aria-label="Install progress">
-            <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
-          </div>
-        )}
-
-        {/* STEP 3: ONE-CLICK INSTALL */}
+        {/* STEP 3: FLASH CUSTOM RECOVERY (Collapses cleanly when Step 4 is active!) */}
+        {waitingRecoveryReboot || isRecoveryMode || installCompleteTitle ? (
+          <section className="card" style={{ border: "1.5px solid var(--ok)", background: "var(--ok-soft)" }}>
+            <div className="step-head">
+              <span className="badge badge-ok">✓ Step 3</span>
+              <h2>Custom Recovery Ready — Continue in Step 4 Below</h2>
+            </div>
+          </section>
+        ) : (
         <section className="card">
           <div className="step-head">
             <span className="step-pill">Step 3</span>
-            <h2>Install</h2>
+            <h2>Install Custom Recovery</h2>
           </div>
 
           {!isRecoveryMode && preFlightReport.blockingReasons.length > 0 && conn.kind !== "none" && (
@@ -1105,6 +1120,12 @@ export function App(): React.ReactElement {
             </div>
           )}
 
+          {progressPct !== null && (
+            <div className="progress-track" aria-label="Install progress" style={{ marginTop: 10 }}>
+              <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
+            </div>
+          )}
+
           {recoveryFlashedOk && deviceMeta && (
             <div className="banner banner-ok">
               <strong>Recovery Installed!</strong>{" "}
@@ -1114,18 +1135,52 @@ export function App(): React.ReactElement {
             </div>
           )}
         </section>
+        )}
 
-        {/* STEP 4 (Chronological): RECOVERY HANDOFF & COMPLETION */}
+        {/* STEP 4 (Chronological): RECOVERY HANDOFF, SIDELOAD & COMPLETION */}
+        {isRecoveryMode && !installCompleteTitle && (
+          <section className="card" style={{ border: "2px solid var(--ok)" }}>
+            <div className="step-head">
+              <span className="step-pill">Step 4</span>
+              <h2>Custom Recovery Connected — Install OS</h2>
+            </div>
+            <p className="muted">
+              1. On your target phone Recovery screen: tap <strong>Factory reset → Format data / factory reset → Format data</strong>.
+              <br />
+              2. Tap <strong>Back arrow → Apply update → Apply from ADB</strong>.
+              <br />
+              3. Wait until the bottom says <em>&quot;Now send the package...&quot;</em>, then click the green button below!
+            </p>
+            <div className="banner banner-info">
+              <strong>Normal during install (do NOT unplug):</strong> Pausing 2–4 minutes at ~47% (<em>Verifying update package...</em>) and seeing <code>ERROR: recovery: [liblp] Logical partition metadata has invalid geometry magic signature</code> before <em>Flashing initial dynamic partitions...</em> are 100% normal when upgrading from Stock Samsung.
+            </div>
+            {progressPct !== null && (
+              <div className="progress-track" aria-label="Sideload progress" style={{ marginTop: 10 }}>
+                <div className="progress-fill" style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }} />
+              </div>
+            )}
+            <div className="actions-row" style={{ marginTop: 10 }}>
+              <button
+                className="btn-install btn-lg"
+                disabled={!canStartInstall}
+                onClick={() => executeGuidedInstall()}
+              >
+                {busy ? "Installing OS..." : `I'm in 'Apply from ADB' — Install ${selectedOs?.provider ?? "OS"}`}
+              </button>
+            </div>
+          </section>
+        )}
+
         {waitingRecoveryReboot && (
-          <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
+          <section className="card" style={{ border: "2px solid #d97706", background: "#fffbeb" }}>
             <div className="step-head">
               <span className="step-pill">Step 4</span>
               <h2>Boot Into Custom Recovery (Hold Buttons First!)</h2>
             </div>
-            <div className="banner banner-warn">
-              <strong>IMPORTANT:</strong> Samsung does not allow apps to boot Recovery without holding buttons. Hold them BEFORE clicking Reboot, and do NOT let go until Custom Recovery opens!
+            <div className="banner banner-danger">
+              <strong>HOLD BUTTONS BEFORE CLICKING REBOOT:</strong> Samsung does not allow apps to boot Recovery without holding buttons. Hold them BEFORE clicking Reboot, and do NOT let go until Custom Recovery opens!
             </div>
-            <p className="muted" style={{ color: "#0a5230" }}>
+            <p className="muted" style={{ color: "#78350f" }}>
               1. Keep USB plugged in and press &amp; hold <strong>{deviceMeta?.recoveryHoldOnlyButtons || "Volume Up + Power"}</strong> on your phone RIGHT NOW.
               <br />
               2. While STILL holding those buttons, click the green button below.
@@ -1148,20 +1203,49 @@ export function App(): React.ReactElement {
           <section className="card" style={{ border: "2px solid var(--ok)", background: "var(--ok-soft)" }}>
             <div className="step-head">
               <span className="badge badge-ok">Done!</span>
-              <h2>Installation Complete — {installCompleteTitle}</h2>
+              <h2>✓ Installation Complete — {installCompleteTitle}</h2>
             </div>
             <p className="muted" style={{ color: "#0a5230" }}>
-              1. Verify the bottom of the target phone says <strong>Install completed with status 0</strong>.
+              1. Confirm the bottom of the target phone says <strong>Install completed with status 0</strong>.
               <br />
-              2. Tap Back arrow → <strong>Reboot system now</strong> on the target phone.
+              2. Tap <strong>Reboot system now</strong> on the target phone (or Back arrow first if still inside Apply update).
               <br />
-              3. First boot takes 2–4 minutes — you can safely unplug the USB cable now!
+              3. You can safely unplug the USB cable now — first boot takes 2–4 minutes!
             </p>
             <div className="actions-row">
+              <a className="btn-link" href={GITHUB_FEEDBACK_URL} target="_blank" rel="noreferrer">
+                Report Test Success on GitHub
+              </a>
               <button onClick={() => setInstallCompleteTitle(null)}>Dismiss</button>
             </div>
           </section>
         )}
+
+        {/* ABOUT, DISCLAIMER, LICENSE (ATTRIBUTION REQUIRED) & FEEDBACK */}
+        <details className="card advanced-drawer">
+          <summary className="advanced-summary">About, Disclaimer, License (Attribution Required) &amp; Feedback</summary>
+          <div className="advanced-body">
+            <p className="muted">
+              <strong>OTG OS Flasher v0.4.0</strong> — Universal Android &amp; Samsung OTG / WebUSB OS Installer created by <strong>Muhib Karim</strong>.
+            </p>
+            <div className="banner banner-ok">
+              <strong>Hardware Verification:</strong> Confirmed end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Built for 75+ mapped Samsung &amp; Fastboot Android models + 200+ LineageOS &amp; /e/OS devices.
+            </div>
+            <div className="banner banner-danger">
+              <strong>Disclaimer &amp; Limitation of Liability:</strong> Unlocking bootloaders and flashing custom OSes permanently erases data, permanently trips Samsung Knox (0x1), and can soft-brick or brick a device if interrupted or misused. Provided AS-IS with NO warranty; Muhib Karim and contributors accept NO responsibility for any damage or data loss.
+            </div>
+            <div className="banner banner-info">
+              <strong>Open-Source License (Apache-2.0 · Credit Required):</strong> Copyright &copy; 2026 Muhib Karim. Anyone using, modifying, forking, or redistributing this project MUST give credit to <strong>Muhib Karim</strong> and preserve the <code>LICENSE</code> and <code>NOTICE</code> attribution files.
+            </div>
+            <div className="actions-row">
+              <a className="btn-link" href={GITHUB_BUG_URL} target="_blank" rel="noreferrer">Report Bug / Issue</a>
+              <a className="btn-link" href={GITHUB_FEEDBACK_URL} target="_blank" rel="noreferrer">Send Feedback / Device Test</a>
+              <a className="btn-link" href={GITHUB_COMPAT_URL} target="_blank" rel="noreferrer">Tested Devices</a>
+              <a className="btn-link" href={GITHUB_LICENSE_URL} target="_blank" rel="noreferrer">View License</a>
+              <a className="btn-link" href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">GitHub Repo</a>
+            </div>
+          </div>
+        </details>
 
         {/* COLLAPSIBLE ADVANCED TOOLS & LOGS */}
         <details className="card advanced-drawer">
@@ -1301,19 +1385,19 @@ export function App(): React.ReactElement {
       {showConfirmModal && selectedOs && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
           <div className="modal-card">
-            <h3 id="confirm-title">Install {selectedOs.provider}?</h3>
-            <p className="muted">
-              This will download, SHA-256 verify, and install <strong>{selectedOs.title}</strong> on your{" "}
-              <strong>{deviceMeta?.displayName ?? "connected phone"}</strong>.
-            </p>
-            <p className="muted">
-              All personal data on the target phone will be erased during installation.
-              {deviceMeta?.hasKnoxFuse ? " On Samsung devices, installing a custom OS permanently trips the Knox warranty bit." : ""}
+            <h3 id="confirm-title" style={{ color: "#991b1b" }}>Erase &amp; Install {selectedOs.provider}?</h3>
+            <div className="banner banner-danger" style={{ marginTop: 8 }}>
+              <strong>WARNING:</strong> All personal data on <strong>{deviceMeta?.displayName ?? "your connected phone"}</strong> will be permanently erased.
+              {deviceMeta?.hasKnoxFuse ? " On Samsung devices, installing a custom OS permanently trips the Knox warranty fuse (0x1)." : ""}{" "}
+              Use at your own risk — provided AS-IS with no warranty.
+            </div>
+            <p className="muted" style={{ marginTop: 8 }}>
+              This will download, SHA-256 verify, and install <strong>{selectedOs.title}</strong>. Keep USB plugged in!
             </p>
             <div className="actions-row" style={{ justifyContent: "flex-end", marginTop: 14 }}>
               <button onClick={() => setShowConfirmModal(false)}>Cancel</button>
               <button className="btn-install" onClick={executeGuidedInstall}>
-                Erase &amp; Install
+                I Understand — Erase &amp; Install
               </button>
             </div>
           </div>

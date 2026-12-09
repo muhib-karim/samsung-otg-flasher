@@ -24,6 +24,7 @@ data class DeviceProfileMeta(
     val hasKnoxFuse: Boolean = false,
     val minTargetBatteryPercent: Int = 30,
     val isLockedCarrierVariant: Boolean = false,
+    val hardwareVerified: Boolean = false,
 ) {
     fun unlockButtonCombo(): String = when {
         protocol == FlashProtocol.FASTBOOT -> "Press Volume Up + Power on the phone when prompted"
@@ -95,10 +96,13 @@ object DeviceRegistry {
         "G998B" to SamsungModelEntry("p3s", "Galaxy S21 Ultra", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "G990B" to SamsungModelEntry("r9q", "Galaxy S21 FE", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "S901B" to SamsungModelEntry("r0s", "Galaxy S22", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "S906B" to SamsungModelEntry("g0s", "Galaxy S22+", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "S908B" to SamsungModelEntry("b0s", "Galaxy S22 Ultra", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "S911B" to SamsungModelEntry("dm1q", "Galaxy S23", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "S916B" to SamsungModelEntry("dm2q", "Galaxy S23+", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "S918B" to SamsungModelEntry("dm3q", "Galaxy S23 Ultra", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         // Popular Galaxy A / Tab series with official LineageOS / /e/OS
+        "A346B" to SamsungModelEntry("a34x", "Galaxy A34 5G", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "A525F" to SamsungModelEntry("a52q", "Galaxy A52", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "A528B" to SamsungModelEntry("a52sxq", "Galaxy A52s 5G", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "A725F" to SamsungModelEntry("a72q", "Galaxy A72", SamsungButtonStyle.VOL_UP_VOL_DOWN),
@@ -109,7 +113,12 @@ object DeviceRegistry {
         "T725" to SamsungModelEntry("gts4lv", "Galaxy Tab S5e LTE", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "P610" to SamsungModelEntry("gta4xlwifi", "Galaxy Tab S6 Lite Wi-Fi", SamsungButtonStyle.VOL_UP_VOL_DOWN),
         "P615" to SamsungModelEntry("gta4xl", "Galaxy Tab S6 Lite LTE", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "T870" to SamsungModelEntry("gts7lwifi", "Galaxy Tab S7 Wi-Fi", SamsungButtonStyle.VOL_UP_VOL_DOWN),
+        "T970" to SamsungModelEntry("gts7xlwifi", "Galaxy Tab S7+ Wi-Fi", SamsungButtonStyle.VOL_UP_VOL_DOWN),
     )
+
+    /** Devices physically end-to-end flash-tested on real hardware by the maintainer. */
+    private val HARDWARE_VERIFIED_CODENAMES = setOf("beyond2lte")
 
     private val EXYNOS_9820_CODENAMES = setOf(
         "beyond0lte", "beyond1lte", "beyond2lte", "beyondx", "d1", "d2s", "d2x",
@@ -121,12 +130,16 @@ object DeviceRegistry {
     )
 
     private val FRIENDLY_FASTBOOT_CODENAMES: Map<String, Pair<String, String>> = mapOf(
+        // Google Pixel (Fastboot)
         "tokay" to ("Google" to "Pixel 9"),
         "caiman" to ("Google" to "Pixel 9 Pro"),
         "komodo" to ("Google" to "Pixel 9 Pro XL"),
+        "comet" to ("Google" to "Pixel 9 Pro Fold"),
         "shiba" to ("Google" to "Pixel 8"),
         "husky" to ("Google" to "Pixel 8 Pro"),
         "akita" to ("Google" to "Pixel 8a"),
+        "felix" to ("Google" to "Pixel Fold"),
+        "tangorpro" to ("Google" to "Pixel Tablet"),
         "panther" to ("Google" to "Pixel 7"),
         "cheetah" to ("Google" to "Pixel 7 Pro"),
         "lynx" to ("Google" to "Pixel 7a"),
@@ -135,17 +148,64 @@ object DeviceRegistry {
         "bluejay" to ("Google" to "Pixel 6a"),
         "barbet" to ("Google" to "Pixel 5a"),
         "redfin" to ("Google" to "Pixel 5"),
+        "bramble" to ("Google" to "Pixel 4a 5G"),
         "sunfish" to ("Google" to "Pixel 4a"),
+        // Fairphone
         "fp5" to ("Fairphone" to "Fairphone 5"),
         "fp4" to ("Fairphone" to "Fairphone 4"),
         "fp3" to ("Fairphone" to "Fairphone 3"),
+        // Nothing
+        "pacman" to ("Nothing" to "Nothing Phone (2a)"),
         "pong" to ("Nothing" to "Nothing Phone (2)"),
         "spacewar" to ("Nothing" to "Nothing Phone (1)"),
+        // OnePlus
+        "waffle" to ("OnePlus" to "OnePlus 12"),
+        "salami" to ("OnePlus" to "OnePlus 11"),
+        "ne2213" to ("OnePlus" to "OnePlus 10 Pro"),
+        "lemonades" to ("OnePlus" to "OnePlus 9R"),
         "lemonadep" to ("OnePlus" to "OnePlus 9 Pro"),
         "lemonade" to ("OnePlus" to "OnePlus 9"),
         "kebab" to ("OnePlus" to "OnePlus 8T"),
         "instantnoodlep" to ("OnePlus" to "OnePlus 8 Pro"),
+        "instantnoodle" to ("OnePlus" to "OnePlus 8"),
+        "hotdog" to ("OnePlus" to "OnePlus 7T Pro"),
+        "hotdogb" to ("OnePlus" to "OnePlus 7T"),
         "guacamole" to ("OnePlus" to "OnePlus 7 Pro"),
+        "guacamoleb" to ("OnePlus" to "OnePlus 7"),
+        "avicii" to ("OnePlus" to "OnePlus Nord"),
+        // Xiaomi / POCO / Redmi
+        "beryllium" to ("Xiaomi" to "POCO F1"),
+        "alioth" to ("Xiaomi" to "POCO F3"),
+        "munch" to ("Xiaomi" to "POCO F4"),
+        "marble" to ("Xiaomi" to "POCO F5"),
+        "surya" to ("Xiaomi" to "POCO X3 NFC"),
+        "vayu" to ("Xiaomi" to "POCO X3 Pro"),
+        "umi" to ("Xiaomi" to "Mi 10"),
+        "renoir" to ("Xiaomi" to "Mi 11 Lite 5G"),
+        "sweet" to ("Xiaomi" to "Redmi Note 10 Pro"),
+        "spes" to ("Xiaomi" to "Redmi Note 11"),
+        "tapas" to ("Xiaomi" to "Redmi Note 12"),
+        "garnet" to ("Xiaomi" to "Redmi Note 13 Pro 5G"),
+        // Motorola
+        "berlin" to ("Motorola" to "Edge 20"),
+        "dubai" to ("Motorola" to "Edge 30"),
+        "rtwo" to ("Motorola" to "Edge 40 Pro"),
+        "devon" to ("Motorola" to "Moto G32"),
+        "hawao" to ("Motorola" to "Moto G42"),
+        "rhode" to ("Motorola" to "Moto G52"),
+        "rhodep" to ("Motorola" to "Moto G82 5G"),
+        "bangkk" to ("Motorola" to "Moto G84 5G"),
+        // Sony Xperia
+        "pdx215" to ("Sony" to "Xperia 1 III"),
+        "pdx223" to ("Sony" to "Xperia 1 IV"),
+        "pdx234" to ("Sony" to "Xperia 1 V"),
+        "pdx214" to ("Sony" to "Xperia 5 III"),
+        "pdx224" to ("Sony" to "Xperia 5 IV"),
+        "pdx237" to ("Sony" to "Xperia 5 V"),
+        // ASUS
+        "sake" to ("ASUS" to "Zenfone 8"),
+        "ai2202" to ("ASUS" to "Zenfone 9"),
+        "ai2302" to ("ASUS" to "Zenfone 10"),
     )
 
     fun inferSamsungCodenameFromModel(model: String): String? {
@@ -233,6 +293,7 @@ object DeviceRegistry {
                 hasKnoxFuse = true,
                 minTargetBatteryPercent = if (exynosBaseline) 50 else 30,
                 isLockedCarrierVariant = isNorthAmericanLockedSamsung(model, rawCode),
+                hardwareVerified = canonical in HARDWARE_VERIFIED_CODENAMES,
             )
         }
 
@@ -256,6 +317,7 @@ object DeviceRegistry {
             hasKnoxFuse = false,
             minTargetBatteryPercent = 30,
             isLockedCarrierVariant = false,
+            hardwareVerified = rawCode in HARDWARE_VERIFIED_CODENAMES,
         )
     }
 }

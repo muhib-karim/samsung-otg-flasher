@@ -114,7 +114,7 @@ object OsCatalogParsers {
                 releaseDate = date,
                 codename = codename,
                 tier = OsTier.TIER_1_VERIFIED,
-                summary = "Clean, battery-focused AOSP Android $androidVer. Official SHA-256 verified recovery + signed OS package.",
+                summary = "Clean, fast AOSP Android $androidVer (de-Googled by default; no Google Play Store unless GApps added). SHA-256 verified.",
                 recoveryArtifact = selectedRecovery,
                 otaZipArtifact = otaZip,
                 warnings = warnings,
@@ -145,6 +145,7 @@ object OsCatalogParsers {
             val files = b.getAsJsonArray("files") ?: continue
 
             var recovery: OsArtifact? = null
+            var fallbackBoot: OsArtifact? = null
             var otaZip: OsArtifact? = null
             for (fe in files) {
                 val f = fe.asJsonObject
@@ -154,13 +155,18 @@ object OsCatalogParsers {
                 val size = f.get("size")?.asLong ?: 0L
                 val sha = f.get("sha256")?.asString
                 when {
-                    ftype.equals("recovery", ignoreCase = true) || name.startsWith("recovery-", ignoreCase = true) ->
-                        recovery = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha)
+                    ftype.equals("recovery", ignoreCase = true) || name.startsWith("recovery-", ignoreCase = true) || name.equals("recovery.img", ignoreCase = true) ->
+                        recovery = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = "recovery")
+                    name.contains("vendor_boot", ignoreCase = true) && name.endsWith(".img", ignoreCase = true) ->
+                        fallbackBoot = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = "vendor_boot")
+                    (name.startsWith("boot-", ignoreCase = true) || name.equals("boot.img", ignoreCase = true)) && fallbackBoot == null ->
+                        fallbackBoot = OsArtifact(ArtifactRole.RECOVERY_IMAGE, name, url, size, sha, targetPartition = "boot")
                     ftype.equals("OTA", ignoreCase = true) || name.endsWith(".zip", ignoreCase = true) ->
                         otaZip = OsArtifact(ArtifactRole.OTA_ZIP, name, url, size, sha)
                 }
             }
-            if (recovery == null || otaZip == null) continue
+            val selectedRec = recovery ?: fallbackBoot
+            if (selectedRec == null || otaZip == null) continue
             val deviceMeta = DeviceRegistry.resolve(codename)
             candidates.add(
                 EosCandidate(
@@ -176,7 +182,7 @@ object OsCatalogParsers {
                         codename = codename,
                         tier = OsTier.TIER_1_VERIFIED,
                         summary = "Privacy-first de-Googled Android $androidVer with MicroG built-in. Official SHA-256 verified recovery + OS package.",
-                        recoveryArtifact = recovery,
+                        recoveryArtifact = selectedRec,
                         otaZipArtifact = otaZip,
                         warnings = if (deviceMeta.requiresExynos9820Android12Baseline) {
                             listOf("Requires Stock Android 12 firmware baseline before install.")

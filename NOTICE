@@ -1,0 +1,17 @@
+OTG OS Flasher
+Copyright 2026 Muhib Karim
+Repository: https://github.com/muhib-karim/samsung-otg-flasher
+
+This software was designed and created by Muhib Karim.
+
+ATTRIBUTION REQUIREMENT (Apache License 2.0, Section 4(d)):
+If you use, modify, fork, embed, or redistribute this Work or any Derivative
+Works (in source or binary form), you MUST retain this NOTICE file and give
+clear attribution to Muhib Karim with a link to:
+https://github.com/muhib-karim/samsung-otg-flasher
+
+DISCLAIMER:
+This software interacts with low-level Android bootloaders (Samsung Odin/LOKE
+and AOSP Fastboot) and recovery sideload protocols. It is provided "AS IS"
+without warranty of any kind. You assume full responsibility for backing up
+your data and verifying compatibility before flashing.

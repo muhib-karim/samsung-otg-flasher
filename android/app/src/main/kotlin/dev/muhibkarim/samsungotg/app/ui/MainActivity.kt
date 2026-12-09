@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -63,6 +64,14 @@ enum class AutoPipelineStage {
     AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
 }
 
+enum class BannerPlacement {
+    TOP_UPDATE,
+    STEP_1_PHONE,
+    STEP_2_DOWNLOAD,
+    STEP_3_FLASH_RECOVERY,
+    STEP_4_SIDELOAD,
+}
+
 data class ActiveTransferBanner(
     val title: String,
     val subtitle: String? = null,
@@ -72,6 +81,7 @@ data class ActiveTransferBanner(
     val indeterminate: Boolean = false,
     val cancellable: Boolean = false,
     val secondaryActionLabel: String? = null,
+    val placement: BannerPlacement = BannerPlacement.STEP_1_PHONE,
 )
 
 data class UiState(
@@ -104,7 +114,7 @@ data class UiState(
     val pipelineMessage: String? = null,
     val isWarningMessage: Boolean = false,
     val transferBanner: ActiveTransferBanner? = null,
-    val sideloadStatusBanner: String? = null,
+    val sideloadErrorBanner: String? = null,
     val installCompletedOsTitle: String? = null,
     val downloadFolderLabel: String = "App Storage (default)",
     val hasCustomDownloadFolder: Boolean = false,
@@ -403,6 +413,7 @@ class MainActivity : ComponentActivity() {
                     onReadOnlyPitTest = { runLokePitDump(rebootAfter = false) },
                     onFlashRecoveryDryRun = { runControlledRecoveryFlash(dryRun = true) },
                     onRunSideload = { runOtgSideload() },
+                    onOpenUrl = { openExternalUrl(it) },
                     onClearLog = { uiState.update { it.copy(logs = emptyList()) } },
                 )
             }
@@ -543,6 +554,7 @@ class MainActivity : ComponentActivity() {
                         subtitle = "Verified HTTPS download from GitHub Releases",
                         indeterminate = true,
                         cancellable = true,
+                        placement = BannerPlacement.TOP_UPDATE,
                     ),
                 )
             }
@@ -559,6 +571,7 @@ class MainActivity : ComponentActivity() {
                                 etaLabel = if (prog.verifying) "checking..." else stats.formatEta(),
                                 indeterminate = prog.verifying,
                                 cancellable = true,
+                                placement = BannerPlacement.TOP_UPDATE,
                             ),
                         )
                     }
@@ -881,12 +894,23 @@ class MainActivity : ComponentActivity() {
                         appendLog("Found cached OS package ready to install: ${cachedZip.displayName}")
                     }
                 }
+                // Never auto-start sideload on Recovery's main menu before the user taps Format data -> Apply from ADB!
+                // Doing so triggers a premature 45s auth timeout while the user is still navigating menus on the target phone.
                 if (stage == AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD) {
                     watchJob?.cancel()
-                    uiState.update { it.copy(pipelineStage = AutoPipelineStage.IDLE, pipelineMessage = "Custom Recovery connected! Streaming OS now...", isWarningMessage = false) }
-                    runOtgSideload()
-                } else if (uiState.value.otaZipFilePath != null && !uiState.value.busy) {
-                    uiState.update { it.copy(pipelineMessage = "Custom Recovery connected! Tap 'Install Now' above to finish streaming your OS.", isWarningMessage = false) }
+                    OtgSessionService.stop(this@MainActivity)
+                    uiState.update {
+                        it.copy(
+                            pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
+                            transferBanner = null,
+                            sideloadErrorBanner = null,
+                            pipelineMessage = null,
+                            isWarningMessage = false,
+                        )
+                    }
+                    appendLog("Custom Recovery connected! Waiting for user to tap Format data -> Apply from ADB in Step 4.")
+                } else {
+                    uiState.update { it.copy(sideloadErrorBanner = null) }
                 }
             }
             is SamsungUsbMode.CdcAcm -> {
@@ -1430,13 +1454,14 @@ class MainActivity : ComponentActivity() {
                             uiState.update {
                                 it.copy(
                                     transferBanner = ActiveTransferBanner(
-                                        title = if (prog.verifyingSha256) "Verifying Recovery file..." else "Downloading Recovery (${rec.sizeBytes / (1024 * 1024)} MB)",
+                                        title = if (prog.verifyingSha256) "Verifying Recovery SHA-256..." else "Downloading Recovery (${rec.sizeBytes / (1024 * 1024)} MB)",
                                         subtitle = prog.activeMirrorHost?.let { h -> "Mirror: $h" },
                                         percent = stats.percent,
                                         speedLabel = stats.formatSpeed(),
                                         etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
                                         indeterminate = prog.verifyingSha256,
                                         cancellable = true,
+                                        placement = BannerPlacement.STEP_2_DOWNLOAD,
                                     ),
                                 )
                             }
@@ -1454,13 +1479,14 @@ class MainActivity : ComponentActivity() {
                             uiState.update {
                                 it.copy(
                                     transferBanner = ActiveTransferBanner(
-                                        title = if (prog.verifyingSha256) "Verifying OS file..." else "Downloading ${os.provider} ${os.version}",
+                                        title = if (prog.verifyingSha256) "Verifying ${os.provider} SHA-256..." else "Downloading ${os.provider} ${os.version}",
                                         subtitle = prog.activeMirrorHost?.let { h -> "Mirror: $h" },
                                         percent = stats.percent,
                                         speedLabel = stats.formatSpeed(),
                                         etaLabel = if (prog.verifyingSha256) "checking..." else stats.formatEta(),
                                         indeterminate = prog.verifyingSha256,
                                         cancellable = true,
+                                        placement = BannerPlacement.STEP_2_DOWNLOAD,
                                     ),
                                 )
                             }
@@ -1531,7 +1557,7 @@ class MainActivity : ComponentActivity() {
                             pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_FASTBOOT,
                             pipelineMessage = "Rebooting into Fastboot — Recovery will flash automatically!",
                             isWarningMessage = false,
-                            transferBanner = ActiveTransferBanner("Waiting for Fastboot...", "Will flash Recovery automatically (~10s)", indeterminate = true, cancellable = true),
+                            transferBanner = ActiveTransferBanner("Waiting for Fastboot...", "Will flash Recovery automatically (~10s)", indeterminate = true, cancellable = true, placement = BannerPlacement.STEP_3_FLASH_RECOVERY),
                         )
                     }
                     watchForUsbMode(WatchTarget.FASTBOOT)
@@ -1588,7 +1614,7 @@ class MainActivity : ComponentActivity() {
                             pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_DOWNLOAD_MODE,
                             pipelineMessage = "Rebooting into Download Mode — Recovery will flash automatically!",
                             isWarningMessage = false,
-                            transferBanner = ActiveTransferBanner("Waiting for Download Mode...", "Will install Recovery automatically (~10s)", indeterminate = true, cancellable = true),
+                            transferBanner = ActiveTransferBanner("Waiting for Download Mode...", "Will install Recovery automatically (~10s)", indeterminate = true, cancellable = true, placement = BannerPlacement.STEP_3_FLASH_RECOVERY),
                         )
                     }
                     watchForUsbMode(WatchTarget.DOWNLOAD_MODE)
@@ -1998,7 +2024,7 @@ class MainActivity : ComponentActivity() {
             uiState.update {
                 it.copy(
                     busy = true,
-                    transferBanner = ActiveTransferBanner("Flashing ${recArt.targetPartition} via Fastboot...", "Do not unplug USB cable", indeterminate = true),
+                    transferBanner = ActiveTransferBanner("Flashing ${recArt.targetPartition} via Fastboot...", "Do not unplug USB cable", indeterminate = true, placement = BannerPlacement.STEP_3_FLASH_RECOVERY),
                 )
             }
             var openedToClose: AndroidUsbBulkTransport? = null
@@ -2027,6 +2053,7 @@ class MainActivity : ComponentActivity() {
                                 percent = stats.percent,
                                 speedLabel = stats.formatSpeed(),
                                 etaLabel = stats.formatEta(),
+                                placement = BannerPlacement.STEP_3_FLASH_RECOVERY,
                             ),
                         )
                     }
@@ -2039,7 +2066,7 @@ class MainActivity : ComponentActivity() {
                             pipelineStage = AutoPipelineStage.AUTO_FLASH_WAITING_RECOVERY_SIDELOAD,
                             pipelineMessage = "Recovery installed! On your target phone:\n1. Wait for Custom Recovery to load\n2. Tap Factory Reset -> Format data\n3. Tap Apply update -> Apply from ADB (OS installs automatically!)",
                             isWarningMessage = false,
-                            transferBanner = ActiveTransferBanner("Waiting for Custom Recovery...", "Tap Format data -> Apply from ADB; OS streams automatically", indeterminate = true, cancellable = true),
+                            transferBanner = ActiveTransferBanner("Waiting for Custom Recovery...", "Keep USB plugged in while Recovery loads (~10s)", indeterminate = true, cancellable = true, placement = BannerPlacement.STEP_4_SIDELOAD),
                         )
                     }
                     watchForUsbMode(WatchTarget.RECOVERY_ADB)
@@ -2080,7 +2107,7 @@ class MainActivity : ComponentActivity() {
             uiState.update {
                 it.copy(
                     busy = true,
-                    transferBanner = ActiveTransferBanner(if (dryRun) "Dry-Run Recovery Flash" else "Installing Recovery...", "Do not unplug USB cable", indeterminate = true),
+                    transferBanner = ActiveTransferBanner(if (dryRun) "Dry-Run Recovery Flash" else "Installing Recovery...", "Do not unplug USB cable", indeterminate = true, placement = BannerPlacement.STEP_3_FLASH_RECOVERY),
                 )
             }
             var openedToClose: AndroidUsbBulkTransport? = null
@@ -2123,6 +2150,7 @@ class MainActivity : ComponentActivity() {
                                 percent = stats.percent,
                                 speedLabel = stats.formatSpeed(),
                                 etaLabel = stats.formatEta(),
+                                placement = BannerPlacement.STEP_3_FLASH_RECOVERY,
                             ),
                         )
                     }
@@ -2155,10 +2183,11 @@ class MainActivity : ComponentActivity() {
                                     pipelineMessage = null,
                                     isWarningMessage = false,
                                     transferBanner = ActiveTransferBanner(
-                                        title = "Waiting for Custom Recovery (Apply from ADB)...",
-                                        subtitle = "Keep holding buttons ~12s past the warning screen until Recovery opens, then Format data -> Apply from ADB!",
+                                        title = "Waiting for Custom Recovery...",
+                                        subtitle = "Keep holding buttons ~12s past the warning screen until Custom Recovery opens!",
                                         indeterminate = true,
                                         cancellable = true,
+                                        placement = BannerPlacement.STEP_4_SIDELOAD,
                                     ),
                                 )
                             }
@@ -2180,6 +2209,7 @@ class MainActivity : ComponentActivity() {
                                         subtitle = combo,
                                         indeterminate = true,
                                         cancellable = true,
+                                        placement = BannerPlacement.STEP_4_SIDELOAD,
                                     ),
                                 )
                             }
@@ -2224,7 +2254,14 @@ class MainActivity : ComponentActivity() {
             uiState.update {
                 it.copy(
                     busy = true,
-                    transferBanner = ActiveTransferBanner("Connecting to Custom Recovery...", "Starting OS install stream", indeterminate = true, cancellable = true),
+                    sideloadErrorBanner = null,
+                    transferBanner = ActiveTransferBanner(
+                        title = "Connecting to Custom Recovery...",
+                        subtitle = "Make sure target phone is in Apply update -> Apply from ADB",
+                        indeterminate = true,
+                        cancellable = true,
+                        placement = BannerPlacement.STEP_4_SIDELOAD,
+                    ),
                 )
             }
             var openedToClose: AndroidUsbBulkTransport? = null
@@ -2256,13 +2293,13 @@ class MainActivity : ComponentActivity() {
                             uiState.update {
                                 it.copy(
                                     transferBanner = ActiveTransferBanner(
-                                        title = "Installing OS (${stats.percent}%)",
-                                        subtitle = "Do not unplug USB cable",
+                                        title = "Installing ${it.selectedOs?.provider ?: "OS"} (${stats.percent}%)",
+                                        subtitle = "Do NOT unplug USB cable — target may pause 2–4 min at 47% verifying",
                                         percent = stats.percent,
                                         speedLabel = stats.formatSpeed(),
                                         etaLabel = stats.formatEta(),
+                                        placement = BannerPlacement.STEP_4_SIDELOAD,
                                     ),
-                                    sideloadStatusBanner = "${stats.percent}% · ${stats.formatSpeed()} · ETA ${stats.formatEta()}",
                                 )
                             }
                         },
@@ -2270,10 +2307,11 @@ class MainActivity : ComponentActivity() {
                     val succeeded = result.outcome == SideloadOutcome.AWAITING_VISUAL_STATUS_0
                     uiState.update {
                         it.copy(
-                            sideloadStatusBanner = result.message,
-                            pipelineMessage = if (succeeded) null else result.message,
+                            pipelineStage = if (succeeded) AutoPipelineStage.IDLE else it.pipelineStage,
+                            sideloadErrorBanner = if (succeeded) null else result.message,
+                            pipelineMessage = null,
                             installCompletedOsTitle = if (succeeded) (it.selectedOs?.title ?: "your new OS") else it.installCompletedOsTitle,
-                            isWarningMessage = !succeeded,
+                            isWarningMessage = false,
                         )
                     }
                     appendLog("Sideload done (${result.outcome}): ${result.message}")
@@ -2284,7 +2322,13 @@ class MainActivity : ComponentActivity() {
                 throw e
             } catch (e: Exception) {
                 appendLog("Sideload error: ${e.message}")
-                uiState.update { it.copy(pipelineMessage = "Install stream error: ${e.message}", isWarningMessage = true) }
+                val raw = e.message.orEmpty()
+                val friendly = if (raw.contains("timed out", ignoreCase = true) || raw.contains("AUTH", ignoreCase = true)) {
+                    "Target phone is not in 'Apply from ADB' mode yet. On your target phone tap: Apply update -> Apply from ADB (wait until the bottom says 'Now send the package...'), then tap Install again!"
+                } else {
+                    "Install stream error: $raw"
+                }
+                uiState.update { it.copy(sideloadErrorBanner = friendly) }
             } finally {
                 if (activeTransport === openedToClose) activeTransport = null
                 openedToClose?.close()
@@ -2293,6 +2337,14 @@ class MainActivity : ComponentActivity() {
                     uiState.update { it.copy(busy = false, transferBanner = null) }
                 }
             }
+        }
+    }
+
+    private fun openExternalUrl(url: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            appendLog("Could not open link $url: ${it.message}")
         }
     }
 

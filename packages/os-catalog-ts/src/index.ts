@@ -79,7 +79,7 @@ export function parseLineageV2(codename: string, json: string): OsCatalogEntry[]
     releaseDate: latest.date ?? "",
     codename,
     tier: "TIER_1_VERIFIED",
-    summary: `Clean, battery-focused AOSP Android ${androidVersion}. Official SHA-256 verified recovery + signed OS package.`,
+    summary: `Clean, fast AOSP Android ${androidVersion} (de-Googled by default; no Google Play Store unless GApps added). SHA-256 verified.`,
     recoveryArtifact: selectedRec,
     otaZipArtifact: otaZip,
     warnings: meta.requiresExynos9820Android12Baseline
@@ -109,16 +109,23 @@ export function parseEosV2(codename: string, json: string): OsCatalogEntry[] {
   for (const b of root.builds) {
     if (typeof b.android_version !== "number" || !Array.isArray(b.files)) continue;
     let recovery: OsArtifact | null = null;
+    let fallbackBoot: OsArtifact | null = null;
     let otaZip: OsArtifact | null = null;
     for (const f of b.files) {
       if (!f.filename || !f.url) continue;
-      if (f.ftype?.toLowerCase() === "recovery" || f.filename.toLowerCase().startsWith("recovery-")) {
+      const lower = f.filename.toLowerCase();
+      if (f.ftype?.toLowerCase() === "recovery" || lower.startsWith("recovery-") || lower === "recovery.img") {
         recovery = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "recovery" };
-      } else if (f.ftype?.toLowerCase() === "ota" || f.filename.toLowerCase().endsWith(".zip")) {
+      } else if (lower.includes("vendor_boot") && lower.endsWith(".img")) {
+        fallbackBoot = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "vendor_boot" };
+      } else if ((lower.startsWith("boot-") || lower === "boot.img") && !fallbackBoot) {
+        fallbackBoot = { role: "RECOVERY_IMAGE", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null, targetPartition: "boot" };
+      } else if (f.ftype?.toLowerCase() === "ota" || lower.endsWith(".zip")) {
         otaZip = { role: "OTA_ZIP", filename: f.filename, url: f.url, sizeBytes: f.size ?? 0, sha256Hex: f.sha256 ?? null };
       }
     }
-    if (!recovery || !otaZip) continue;
+    const selectedRec = recovery ?? fallbackBoot;
+    if (!selectedRec || !otaZip) continue;
     candidates.push({
       androidVer: b.android_version,
       datetime: b.datetime ?? 0,
@@ -132,7 +139,7 @@ export function parseEosV2(codename: string, json: string): OsCatalogEntry[] {
         codename,
         tier: "TIER_1_VERIFIED",
         summary: `Privacy-first de-Googled Android ${b.android_version} with MicroG built-in. Official SHA-256 verified recovery + OS package.`,
-        recoveryArtifact: recovery,
+        recoveryArtifact: selectedRec,
         otaZipArtifact: otaZip,
         warnings: meta.requiresExynos9820Android12Baseline
           ? ["Requires Stock Android 12 firmware baseline before install."]
