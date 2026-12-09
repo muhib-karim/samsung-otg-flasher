@@ -276,9 +276,10 @@ object OsCatalogParsers {
         val androidVer = lineageVersionToAndroid(version)
         val deviceMeta = DeviceRegistry.resolve(codename)
         val warnings = buildList {
-            hardwareSpec?.requiredStockAndroidVersion?.let { fwVer ->
-                add("Requires Stock Android $fwVer firmware baseline before installing LineageOS $version.")
-            } ?: if (deviceMeta.requiresExynos9820Android12Baseline) {
+            val reqFw = hardwareSpec?.requiredStockAndroidVersion
+            if (reqFw != null) {
+                add("Requires Stock Android $reqFw firmware baseline before installing LineageOS $version.")
+            } else if (deviceMeta.requiresExynos9820Android12Baseline) {
                 add("Requires Stock Android 12 firmware baseline before install.")
                 add("Keep target battery >=50% during first reboot.")
             }
