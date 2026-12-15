@@ -1,5 +1,5 @@
 {
-  "name": "@samsung-otg-flasher/loke-protocol",
+  "name": "@universal-android-flasher/loke-protocol",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",

@@ -1,4 +1,4 @@
-import { normalizeModelCode } from "@samsung-otg-flasher/loke-protocol";
+import { normalizeModelCode } from "@universal-android-flasher/loke-protocol";
 
 export type FlashProtocol = "SAMSUNG_ODIN" | "FASTBOOT";
 export type SamsungButtonStyle = "BIXBY_VOL_DOWN" | "VOL_UP_VOL_DOWN";

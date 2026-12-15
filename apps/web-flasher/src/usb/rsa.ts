@@ -70,5 +70,5 @@ export async function getAdbPublicKeyBytes(): Promise<Uint8Array> {
   buf.set(bigIntToBytes(n, MODULUS_BYTES, true), 8);
   buf.set(bigIntToBytes(rr, MODULUS_BYTES, true), 8 + MODULUS_BYTES);
   v.setUint32(8 + MODULUS_BYTES * 2, Number(e), true);
-  return new TextEncoder().encode(`${btoa(String.fromCharCode(...buf))} samsung-otg-flasher@web\0`);
+  return new TextEncoder().encode(`${btoa(String.fromCharCode(...buf))} universal-android-flasher@web\0`);
 }

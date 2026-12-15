@@ -1,5 +1,5 @@
-import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
-import { SAMSUNG_DOWNLOAD_MODE_PIDS, SUPPORTED_ANDROID_VIDS, classifySamsungUsbDevice, type SamsungUsbMode, type UsbDescriptorLike } from "@samsung-otg-flasher/mode-switcher";
+import type { UsbBulkTransport } from "@universal-android-flasher/loke-protocol";
+import { SAMSUNG_DOWNLOAD_MODE_PIDS, SUPPORTED_ANDROID_VIDS, classifySamsungUsbDevice, type SamsungUsbMode, type UsbDescriptorLike } from "@universal-android-flasher/mode-switcher";
 
 export interface ConnectedWebUsbSession {
   device: USBDevice; mode: SamsungUsbMode; transport: UsbBulkTransport;

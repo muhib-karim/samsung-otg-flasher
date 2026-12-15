@@ -28,7 +28,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-UA = "universal-android-flasher-indexer/2.0 (+https://github.com/muhib-karim/samsung-otg-flasher)"
+UA = "universal-android-flasher-indexer/2.0 (+https://github.com/muhib-karim/universal-android-flasher)"
 GH_TOKEN = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
 MAX_WORKERS = int(os.environ.get("CATALOG_WORKERS", "48"))
 

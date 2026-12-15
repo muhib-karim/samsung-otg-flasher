@@ -44,15 +44,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v2.0.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v2.1.0"; fi
           OUT="android/app/build/outputs/apk/release"
-          cp "$OUT/app-release.apk" "$OUT/samsung-otg-flasher-${TAG}.apk"
-          (cd "$OUT" && sha256sum "samsung-otg-flasher-${TAG}.apk" > "samsung-otg-flasher-${TAG}.apk.sha256")
+          cp "$OUT/app-release.apk" "$OUT/universal-android-flasher-${TAG}.apk"
+          (cd "$OUT" && sha256sum "universal-android-flasher-${TAG}.apk" > "universal-android-flasher-${TAG}.apk.sha256")
           gh release create "$TAG" \
-            "$OUT/samsung-otg-flasher-${TAG}.apk" \
-            "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" \
-            --title "Universal Android Flasher ${TAG} — Hyperion Turbo Engine (250x–500x Faster Edge Catalog, Sparse Fastboot & OPFS)" \
-            --notes "Major release (${TAG}, permanent-key in-place update): introduces the Sharded Universal Edge Catalog (636+ Android devices across 56 OEMs, 2,721+ official builds across 15 ecosystems incl. CalyxOS, Evolution X A17, RisingOS Revived & YAAP — 250x–500x faster <15ms lookups with zero CORS or GitHub rate limits), Android Sparse Image (0xED26FF3A) automatic resparse splitting for oversized Fastboot/Treble GSI images + 512 KB USB bulk chunks, Mutex-safe predictive read-ahead ADB Sideload, 4-connection parallel HTTP Range + single-pass inline SHA-256 downloader, browser OPFS zero-RAM streaming cache, and the Instant Universal Device Explorer." \
+            "$OUT/universal-android-flasher-${TAG}.apk" \
+            "$OUT/universal-android-flasher-${TAG}.apk.sha256" \
+            --title "Universal Android Flasher ${TAG} — Unified Repository, Brand & Package Alignment" \
+            --notes "Production alignment release (${TAG}, permanent-key in-place update): officially aligns the GitHub repository (muhib-karim/universal-android-flasher), live GitHub Pages site (https://muhib-karim.github.io/universal-android-flasher/), Sharded Edge Catalog CDN, release APK filenames (universal-android-flasher-${TAG}.apk), @universal-android-flasher/* TypeScript workspace scopes, Gradle root project name, Android theme, and all in-app & documentation links while preserving the Android applicationId and permanent release certificate for seamless 1-tap in-place upgrades from all prior versions." \
             || gh release upload "$TAG" \
-              "$OUT/samsung-otg-flasher-${TAG}.apk" \
-              "$OUT/samsung-otg-flasher-${TAG}.apk.sha256" --clobber
+              "$OUT/universal-android-flasher-${TAG}.apk" \
+              "$OUT/universal-android-flasher-${TAG}.apk.sha256" --clobber

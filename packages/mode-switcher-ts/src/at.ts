@@ -1,4 +1,4 @@
-import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
+import type { UsbBulkTransport } from "@universal-android-flasher/loke-protocol";
 
 export type AtResponseKind = "OK" | "AT_COMMAND_REJECTED_CME_ERROR" | "ERROR" | "UNKNOWN";
 export interface ParsedAtResponse { kind: AtResponseKind; raw: string; fields?: Record<string, string>; }

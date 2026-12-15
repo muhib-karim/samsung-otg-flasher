@@ -1,5 +1,5 @@
 {
-  "name": "@samsung-otg-flasher/os-catalog",
+  "name": "@universal-android-flasher/os-catalog",
   "version": "0.2.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -11,8 +11,8 @@
     }
   },
   "dependencies": {
-    "@samsung-otg-flasher/loke-protocol": "0.1.0",
-    "@samsung-otg-flasher/mode-switcher": "0.1.0"
+    "@universal-android-flasher/loke-protocol": "0.1.0",
+    "@universal-android-flasher/mode-switcher": "0.1.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

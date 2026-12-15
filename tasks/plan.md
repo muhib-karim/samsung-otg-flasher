@@ -1,8 +1,8 @@
-# samsung-otg-flasher V1 Implementation Plan
+# universal-android-flasher V1 Implementation Plan
 
 > **For agentic workers:** Implementing sequentially with TDD (red-green-refactor) across TypeScript workspaces (tested locally via Vitest) and Kotlin Android modules (verified via GitHub Actions Gradle CI).
 
-**Goal:** Build and publish the public open-source `muhib-karim/samsung-otg-flasher` monorepo shipping V1 of both a cross-platform WebUSB PWA and a native Kotlin Android USB OTG APK with automated ADB/AT mode switching, read-only Samsung Odin/Loke v3 handshake & PIT inspection, and firmware anti-rollback safety verification.
+**Goal:** Build and publish the public open-source `muhib-karim/universal-android-flasher` monorepo shipping V1 of both a cross-platform WebUSB PWA and a native Kotlin Android USB OTG APK with automated ADB/AT mode switching, read-only Samsung Odin/Loke v3 handshake & PIT inspection, and firmware anti-rollback safety verification.
 
 **Architecture:** Transport-agnostic protocol (`loke-protocol`) and USB mode-switching (`mode-switcher`) libraries share golden byte-level fixtures (`spec/fixtures/loke-golden.json`) across TypeScript and Kotlin. `apps/web-flasher` wraps them with WebUSB + Demo Mode (deployed on GitHub Pages); `android/app` wraps them with Android `UsbManager` (`claimInterface(force=true)`), `OtgSessionService` (Foreground Service + WakeLock), and accessible Jetpack Compose UI (compiled to `.apk` via free public GitHub Actions).
 
@@ -29,4 +29,4 @@
 - [ ] **Task 2**: `packages/mode-switcher-ts` (TDD: Samsung USB classifier, ADB-over-USB packet codec & `reboot:<mode>` client, CDC-ACM AT fallback parser)
 - [ ] **Task 3**: `apps/web-flasher` WebUSB PWA (Vite + React + industrial-diagnostic UI, `WebUsbBulkTransport`, Demo Mode with realistic Galaxy S10+ `beyond2lte` PIT & build fixtures, unit + component tests, production build)
 - [ ] **Task 4**: `android/` multi-module Kotlin project (`:loke-protocol`, `:mode-switcher`, `:app` Jetpack Compose UI, `AndroidUsbBulkTransport`, `OtgSessionService` Foreground Service + WakeLock, Gradle wrapper + JUnit 5 tests mirroring shared fixtures)
-- [ ] **Task 5**: GitHub Actions CI/Pages/Release workflows (`.github/workflows/ci.yml`, `pages.yml`, `release.yml`), polished `README.md`, create public repo `muhib-karim/samsung-otg-flasher`, push, and verify green CI + downloadable APK + live GitHub Pages URL
+- [ ] **Task 5**: GitHub Actions CI/Pages/Release workflows (`.github/workflows/ci.yml`, `pages.yml`, `release.yml`), polished `README.md`, create public repo `muhib-karim/universal-android-flasher`, push, and verify green CI + downloadable APK + live GitHub Pages URL

@@ -50,7 +50,7 @@ export class WebUsbBulkTransport implements UsbBulkTransport {
 ## Testing Strategy
 - Unit test `WebUsbBulkTransport` against a mocked `USBDevice` (open, selectConfiguration, claimInterface, transferIn/Out, release, error states).
 - Component tests verify Demo Mode runs the full `ADB -> Download Mode -> ODIN/LOKE -> PIT Parse -> Anti-Rollback Check` flow end-to-end with zero hardware attached.
-- Build check (`vite build`) verifies zero TypeScript/bundle errors and clean relative asset paths for GitHub Pages (`/samsung-otg-flasher/`).
+- Build check (`vite build`) verifies zero TypeScript/bundle errors and clean relative asset paths for GitHub Pages (`/universal-android-flasher/`).
 
 ## Boundaries
 - **Always**: Show clear browser compatibility notice if `navigator.usb` is missing (e.g. Firefox/Safari); display an unmistakable **V1 Read-Only Mode** badge; keep Demo Mode available so anyone visiting the live GitHub Pages URL can test the protocol UI immediately.

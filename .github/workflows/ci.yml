@@ -53,7 +53,7 @@ jobs:
             keytool -genkeypair -v -storetype PKCS12 -keystore /tmp/release-keystore.p12 \
               -alias samsung-otg-release -keyalg RSA -keysize 2048 -validity 3650 \
               -storepass samsung-otg-ci-temp -keypass samsung-otg-ci-temp \
-              -dname "CN=Samsung OTG Flasher, OU=Open Source, O=muhib-karim, C=AU"
+              -dname "CN=Universal Android Flasher, OU=Open Source, O=muhib-karim, C=AU"
           fi
           echo "ANDROID_KEYSTORE_PATH=/tmp/release-keystore.p12" >> "$GITHUB_ENV"
       - name: Run Kotlin unit tests & assemble signed Release APK
@@ -76,14 +76,14 @@ jobs:
         run: |
           VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts)
           OUT="android/app/build/outputs/apk/release"
-          APK="samsung-otg-flasher-v${VER}-release.apk"
+          APK="universal-android-flasher-v${VER}-release.apk"
           cp "$OUT/app-release.apk" "$OUT/$APK"
           ls -lh "$OUT/$APK"
           keytool -printcert -jarfile "$OUT/$APK" | head -n 15
           (cd "$OUT" && sha256sum "$APK" > "${APK}.sha256" && cat "${APK}.sha256")
       - uses: actions/upload-artifact@v4
         with:
-          name: samsung-otg-flasher-apk
+          name: universal-android-flasher-apk
           path: |
-            android/app/build/outputs/apk/release/samsung-otg-flasher-v*-release.apk
-            android/app/build/outputs/apk/release/samsung-otg-flasher-v*-release.apk.sha256
+            android/app/build/outputs/apk/release/universal-android-flasher-v*-release.apk
+            android/app/build/outputs/apk/release/universal-android-flasher-v*-release.apk.sha256

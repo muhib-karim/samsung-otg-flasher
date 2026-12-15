@@ -26,7 +26,7 @@ class OtgSessionService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             else startForeground(NOTIF_ID, notif)
             releaseWakeLock()
-            wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SamsungOtgFlasher::OtgSession").apply { acquire(3_600_000L) }
+            wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "UniversalAndroidFlasher::OtgSession").apply { acquire(3_600_000L) }
         }
         return START_NOT_STICKY
     }

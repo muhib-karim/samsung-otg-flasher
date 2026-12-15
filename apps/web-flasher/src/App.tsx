@@ -2,17 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   LokeControlledWriter, LokeReadOnlyClient, inspectTarHeader, pitPartitionCapacityBytes, validateAntiRollback,
   type AntiRollbackReport, type PitDumpResult, type TarInspectionReport,
-} from "@samsung-otg-flasher/loke-protocol";
+} from "@universal-android-flasher/loke-protocol";
 import {
   AdbDeviceInspectorClient, AdbRebootClient, AdbSideloadClient, FastbootClient, buildAtRebootDownloadCommand,
   type InspectedDeviceProfile, type RebootTarget,
-} from "@samsung-otg-flasher/mode-switcher";
+} from "@universal-android-flasher/mode-switcher";
 import {
   EDGE_CATALOG_BASE_URL, evaluatePreFlightSafety, fetchEdgeCatalogIndex, fetchLiveCatalog, fetchMindTheGappsLive,
   inferSamsungCodenameFromModel, parseLineageOemsJson, resolveDeviceMeta, resolveDeviceQuery,
   type DeviceHardwareSpec, type EdgeCatalogIndex, type EdgeDeviceSummary, type GlobalDeviceIndexEntry,
   type OsArtifact, type OsCatalogEntry, type VisualConfirmations,
-} from "@samsung-otg-flasher/os-catalog";
+} from "@universal-android-flasher/os-catalog";
 import { connectSamsungWebUsbDevice, isWebUsbSupported, type ConnectedWebUsbSession } from "./usb/webusb.js";
 import { DEMO_S10_PLUS_BUILD, createDemoAdbTransport, createDemoFastbootTransport, createDemoLokeTransport } from "./usb/demo.js";
 import { getAdbPublicKeyBytes, signAdbToken } from "./usb/rsa.js";
@@ -21,9 +21,9 @@ import {
   type OpfsCacheEntry,
 } from "./usb/opfs.js";
 
-const APP_VERSION = "2.0.0";
+const APP_VERSION = "2.1.0";
 const SAME_ORIGIN_CATALOG = "./catalog";
-const REPO = "https://github.com/muhib-karim/samsung-otg-flasher";
+const REPO = "https://github.com/muhib-karim/universal-android-flasher";
 const URLS = {
   releases: `${REPO}/releases/latest`, repo: REPO,
   bug: `${REPO}/issues/new?template=bug_report.md`, feedback: `${REPO}/issues/new?template=device_test_report.md`,
@@ -137,7 +137,7 @@ export function App(): React.ReactElement {
           fetch("https://download.lineageos.org/api/v2/oems").then(async (r) => (r.ok ? parseLineageOemsJson(await r.text()) : [])).then((l) => l.length && setGlobalDir(l)).catch(() => {});
         }
       }).catch(() => {});
-    fetch("https://api.github.com/repos/muhib-karim/samsung-otg-flasher/releases?per_page=30")
+    fetch("https://api.github.com/repos/muhib-karim/universal-android-flasher/releases?per_page=30")
       .then(async (r) => (r.ok ? ((await r.json()) as Array<{ tag_name?: string; assets?: Array<{ download_count?: number }> }>) : []))
       .then((rels) => {
         if (!Array.isArray(rels) || !rels.length) return;

@@ -26,7 +26,7 @@ import {
   probeSamsungAtModem,
   type UsbDescriptorLike,
 } from "../src/index.js";
-import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
+import type { UsbBulkTransport } from "@universal-android-flasher/loke-protocol";
 
 describe("Samsung USB descriptor classifier", () => {
   it("classifies ADB, Download Mode, CDC-ACM, and unknown devices", () => {
@@ -117,7 +117,7 @@ describe("ADB-over-USB packet codec & reboot flow", () => {
     const events: string[] = [];
     const client = new AdbRebootClient(transport, {
       signToken: async () => new Uint8Array(256).fill(0x11),
-      getPublicKeyBytes: async () => new TextEncoder().encode("AAAA_TEST_PUBKEY samsung-otg-flasher\0"),
+      getPublicKeyBytes: async () => new TextEncoder().encode("AAAA_TEST_PUBKEY universal-android-flasher\0"),
       onStatus: (s) => events.push(s),
     });
 

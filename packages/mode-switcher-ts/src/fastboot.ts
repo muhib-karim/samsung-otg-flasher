@@ -1,4 +1,4 @@
-import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
+import type { UsbBulkTransport } from "@universal-android-flasher/loke-protocol";
 import { isSparseImage, splitToSparseChunks } from "./sparse.js";
 
 export interface FastbootDeviceInfo {

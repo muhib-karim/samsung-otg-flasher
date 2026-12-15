@@ -1,4 +1,4 @@
-import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
+import type { UsbBulkTransport } from "@universal-android-flasher/loke-protocol";
 
 export type RebootTarget = "download" | "recovery" | "bootloader" | "fastboot" | "normal";
 export type AdbRebootStatus = "CONNECTING" | "AWAITING_ADB_RSA_CONFIRMATION" | "CONNECTED" | "REBOOT_SENT";

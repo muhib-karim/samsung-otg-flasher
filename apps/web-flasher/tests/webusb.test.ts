@@ -1,12 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import { LokeReadOnlyClient, validateAntiRollback } from "@samsung-otg-flasher/loke-protocol";
+import { LokeReadOnlyClient, validateAntiRollback } from "@universal-android-flasher/loke-protocol";
 import {
   AdbRebootClient,
   FastbootClient,
   GOOGLE_VID,
   ONEPLUS_VID,
   SAMSUNG_VID,
-} from "@samsung-otg-flasher/mode-switcher";
+} from "@universal-android-flasher/mode-switcher";
 import {
   WebUsbBulkTransport,
   buildUniversalWebUsbFilters,

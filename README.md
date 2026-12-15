@@ -2,28 +2,28 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner.png">
-    <img src="docs/assets/hero-banner.png" alt="Universal Android Flasher v2.0.0 — Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer" width="100%">
+    <img src="docs/assets/hero-banner.png" alt="Universal Android Flasher v2.1.0 — Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer" width="100%">
   </picture>
 </p>
 
 <p align="center"><b>Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer — 636+ Phones across 56 OEMs, 2,721+ Builds across 15 Official OS Ecosystems, &lt;15ms Sharded Edge Catalog, Android Sparse Fastboot &amp; OPFS Zero-RAM Streaming.</b></p>
 
 <p align="center">
-  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases/latest"><img src="https://img.shields.io/badge/Download-v2.0.0%20APK-F6B13E?style=for-the-badge&logo=android&logoColor=071222&labelColor=0B192E" alt="Download v2.0.0 Signed APK"></a>
-  <a href="https://muhib-karim.github.io/samsung-otg-flasher/"><img src="https://img.shields.io/badge/WebUSB-Launch%20Web%20Flasher-34D399?style=for-the-badge&logo=googlechrome&logoColor=071222&labelColor=0B192E" alt="Launch Live WebUSB Flasher"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/releases/latest"><img src="https://img.shields.io/badge/Download-v2.1.0%20APK-F6B13E?style=for-the-badge&logo=android&logoColor=071222&labelColor=0B192E" alt="Download v2.1.0 Signed APK"></a>
+  <a href="https://muhib-karim.github.io/universal-android-flasher/"><img src="https://img.shields.io/badge/WebUSB-Launch%20Web%20Flasher-34D399?style=for-the-badge&logo=googlechrome&logoColor=071222&labelColor=0B192E" alt="Launch Live WebUSB Flasher"></a>
   <a href="SAFETY-AND-REGIONS.md"><img src="https://img.shields.io/badge/Guide-Safety%20%26%20Regions-3B82F6?style=for-the-badge&logo=shield&logoColor=white&labelColor=0B192E" alt="Regional and Brand Safety Manual"></a>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Status-Production-34D399?labelColor=0B192E" alt="Status: Production">
-  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases/latest"><img src="https://img.shields.io/github/v/release/muhib-karim/samsung-otg-flasher?color=F6B13E&labelColor=0B192E" alt="Latest release"></a>
-  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases"><img src="https://img.shields.io/github/downloads/muhib-karim/samsung-otg-flasher/total?label=Total%20Downloads&color=38BDF8&labelColor=0B192E" alt="Total Downloads"></a>
-  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases/latest"><img src="https://img.shields.io/github/downloads/muhib-karim/samsung-otg-flasher/latest/total?label=Latest%20Downloads&color=34D399&labelColor=0B192E" alt="Latest Release Downloads"></a>
-  <a href="https://github.com/muhib-karim/samsung-otg-flasher/stargazers"><img src="https://img.shields.io/github/stars/muhib-karim/samsung-otg-flasher?color=F6B13E&labelColor=0B192E" alt="GitHub Stars"></a>
-  <a href="https://github.com/muhib-karim/samsung-otg-flasher/actions/workflows/ci.yml"><img src="https://github.com/muhib-karim/samsung-otg-flasher/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/muhib-karim/samsung-otg-flasher/actions/workflows/pages.yml"><img src="https://github.com/muhib-karim/samsung-otg-flasher/actions/workflows/pages.yml/badge.svg" alt="WebUSB Site"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/releases/latest"><img src="https://img.shields.io/github/v/release/muhib-karim/universal-android-flasher?color=F6B13E&labelColor=0B192E" alt="Latest release"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/releases"><img src="https://img.shields.io/github/downloads/muhib-karim/universal-android-flasher/total?label=Total%20Downloads&color=38BDF8&labelColor=0B192E" alt="Total Downloads"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/releases/latest"><img src="https://img.shields.io/github/downloads/muhib-karim/universal-android-flasher/latest/total?label=Latest%20Downloads&color=34D399&labelColor=0B192E" alt="Latest Release Downloads"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/stargazers"><img src="https://img.shields.io/github/stars/muhib-karim/universal-android-flasher?color=F6B13E&labelColor=0B192E" alt="GitHub Stars"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/ci.yml"><img src="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/pages.yml"><img src="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/pages.yml/badge.svg" alt="WebUSB Site"></a>
   <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/Hardware_Verified-Galaxy_S10%2B_(beyond2lte)-0E7A48?labelColor=0B192E" alt="Hardware Verified: Galaxy S10+"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/muhib-karim/samsung-otg-flasher?labelColor=0B192E" alt="License: Apache-2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/muhib-karim/universal-android-flasher?labelColor=0B192E" alt="License: Apache-2.0"></a>
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@
   <a href="#license--mandatory-attribution"><b>License</b></a>
 </p>
 
-> **Major Release (`v2.0.0` — Hyperion Turbo Engine):** Open-source universal Android OS installer supporting **Samsung Odin/LOKE v3/v4**, **Multi-Partition + Sparse (`0xED26FF3A`) AOSP Fastboot & `fastbootd`**, and **Pipelined Read-Ahead USB ADB Sideload** — powered by a daily-synced **Sharded Universal Edge Catalog (`636+` phones · `56` OEMs · `2,721+` builds · `15` OS ecosystems · `258x–520x` faster lookups)**, **4-stream parallel HTTP Range + inline SHA-256 downloads**, **browser OPFS zero-RAM cache**, an **R8-shrunk `~1.3 MB` signed APK**, and permanent-key **in-place updates**.
+> **Production Release (`v2.1.0` — Universal Brand Alignment + Hyperion Turbo Engine):** Open-source universal Android OS installer supporting **Samsung Odin/LOKE v3/v4**, **Multi-Partition + Sparse (`0xED26FF3A`) AOSP Fastboot & `fastbootd`**, and **Pipelined Read-Ahead USB ADB Sideload** — powered by a daily-synced **Sharded Universal Edge Catalog (`636+` phones · `56` OEMs · `2,721+` builds · `15` OS ecosystems · `258x–520x` faster lookups)**, **4-stream parallel HTTP Range + inline SHA-256 downloads**, **browser OPFS zero-RAM cache**, an **R8-shrunk `~1.3 MB` signed APK**, and permanent-key **in-place updates**.
 
 ---
 
@@ -55,8 +55,8 @@ Flash any unlockable Android device using either mode — both share the same ve
 
 | Mode | Best For | Direct Link |
 | :--- | :--- | :--- |
-| **Android OTG App (`.apk`)** | **Phone-to-Phone over USB-C OTG (`~1.3 MB` R8-Shrunk)** — 4-stream parallel HTTP Range + single-pass inline SHA-256 downloads, `<15ms` Sharded Edge Catalog, Sparse Fastboot, pipelined read-ahead Sideload, Shizuku auto USB-C host switching, SAF Download Folder, per-OS Delete, & automatic SHA-256 in-app updates. | **[Download Signed APK (`v2.0.0`)](https://github.com/muhib-karim/samsung-otg-flasher/releases/latest)** |
-| **Web Flasher + Explorer (WebUSB)** | **Zero App Install** directly in Chrome, Edge, or Brave — includes the **Instant Universal Device Explorer (636+ phones)**, browser **OPFS zero-RAM streaming cache**, Sparse Fastboot, Samsung Odin, pipelined Sideload, live `% · MB/s · ETA`, & MindTheGapps. | **[Launch Live WebUSB Site](https://muhib-karim.github.io/samsung-otg-flasher/)** |
+| **Android OTG App (`.apk`)** | **Phone-to-Phone over USB-C OTG (`~1.3 MB` R8-Shrunk)** — 4-stream parallel HTTP Range + single-pass inline SHA-256 downloads, `<15ms` Sharded Edge Catalog, Sparse Fastboot, pipelined read-ahead Sideload, Shizuku auto USB-C host switching, SAF Download Folder, per-OS Delete, & automatic SHA-256 in-app updates. | **[Download Signed APK (`v2.1.0`)](https://github.com/muhib-karim/universal-android-flasher/releases/latest)** |
+| **Web Flasher + Explorer (WebUSB)** | **Zero App Install** directly in Chrome, Edge, or Brave — includes the **Instant Universal Device Explorer (636+ phones)**, browser **OPFS zero-RAM streaming cache**, Sparse Fastboot, Samsung Odin, pipelined Sideload, live `% · MB/s · ETA`, & MindTheGapps. | **[Launch Live WebUSB Site](https://muhib-karim.github.io/universal-android-flasher/)** |
 
 ---
 
@@ -139,7 +139,7 @@ End-to-end phone-to-phone flash verified on physical hardware:
 | **OS Sideload** | `lineage-23.2-20261205-nightly-beyond2lte-signed.zip` (`1.17 GB`) streamed at **`5.4 MB/s`** |
 | **On-Device Verification** | Signature verified **`192.5s (result 0)`** → dynamic partitions written → **`script succeeded: result was [1.000000]`** → **`Install completed with status 0`** |
 
-> Full supported brand/model tables & community test submissions: **[COMPATIBILITY.md](COMPATIBILITY.md)** · **[Submit a Device Test Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md)**
+> Full supported brand/model tables & community test submissions: **[COMPATIBILITY.md](COMPATIBILITY.md)** · **[Submit a Device Test Report](https://github.com/muhib-karim/universal-android-flasher/issues/new?template=device_test_report.md)**
 
 ---
 
@@ -181,8 +181,8 @@ gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUn
 
 ## Feedback, Bugs & Contributions
 
-- **Report a Bug / Issue:** [Open a Bug Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=bug_report.md)
-- **Tested on Another Phone?** [Submit a Device Test Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md)
+- **Report a Bug / Issue:** [Open a Bug Report](https://github.com/muhib-karim/universal-android-flasher/issues/new?template=bug_report.md)
+- **Tested on Another Phone?** [Submit a Device Test Report](https://github.com/muhib-karim/universal-android-flasher/issues/new?template=device_test_report.md)
 - **Docs & Policies:** [CHANGELOG.md](CHANGELOG.md) · [SAFETY-AND-REGIONS.md](SAFETY-AND-REGIONS.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---
@@ -193,4 +193,4 @@ gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUn
 
 Licensed under the **[Apache License 2.0](LICENSE)** with mandatory **[NOTICE](NOTICE)** attribution.
 
-> **Credit Required:** If you use, modify, fork, embed, or redistribute this project (in source or binary form), you **MUST** give credit to **Muhib Karim**, link back to https://github.com/muhib-karim/samsung-otg-flasher, and keep the [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) files intact in accordance with Apache License 2.0 Section 4(d).
+> **Credit Required:** If you use, modify, fork, embed, or redistribute this project (in source or binary form), you **MUST** give credit to **Muhib Karim**, link back to https://github.com/muhib-karim/universal-android-flasher, and keep the [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE) files intact in accordance with Apache License 2.0 Section 4(d).

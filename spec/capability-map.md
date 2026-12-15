@@ -1,6 +1,6 @@
-# Capability Map: samsung-otg-flasher
+# Capability Map: universal-android-flasher
 
-**Repository**: `muhib-karim/samsung-otg-flasher` (Public, MIT License)  
+**Repository**: `muhib-karim/universal-android-flasher` (Public, MIT License)  
 **Target V1 Release**: Read-Only Hardware Verification + Automated Mode Switching (WebUSB PWA + Native Android OTG APK + Free Public GitHub Actions CI/CD)  
 **Target V2 Release (Deferred)**: Controlled Partition Flashing (unlocked only after V1 hardware-in-the-loop verification passes on Galaxy S10+ `SM-G975F` / `beyond2lte`)
 

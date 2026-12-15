@@ -33,8 +33,8 @@ private val InkDark = Color(0xFF0F1C2E)
 private val InkBody = Color(0xFF334155)
 private val InkMuted = Color(0xFF64748B)
 
-private const val REPO = "https://github.com/muhib-karim/samsung-otg-flasher"
-private const val WEB_URL = "https://muhib-karim.github.io/samsung-otg-flasher/"
+private const val REPO = "https://github.com/muhib-karim/universal-android-flasher"
+private const val WEB_URL = "https://muhib-karim.github.io/universal-android-flasher/"
 private const val BUG_URL = "$REPO/issues/new?template=bug_report.md"
 private const val FEEDBACK_URL = "$REPO/issues/new?template=device_test_report.md"
 private const val COMPAT_URL = "$REPO/blob/main/COMPATIBILITY.md"

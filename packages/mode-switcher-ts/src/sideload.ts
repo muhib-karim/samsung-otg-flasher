@@ -1,4 +1,4 @@
-import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
+import type { UsbBulkTransport } from "@universal-android-flasher/loke-protocol";
 import {
   ADB_CMD_CLSE, ADB_CMD_OKAY, ADB_CMD_OPEN, ADB_CMD_WRTE,
   AdbTransportSession, BufferedUsbReader, type AdbClientOptions,

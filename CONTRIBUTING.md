@@ -4,8 +4,8 @@ Thank you for helping make open-source Android OS installation safer and more ac
 
 ## Ways to Contribute
 
-1. **Hardware Test Reports:** Flash a device and submit a [Device Test Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md) so we can verify additional models in [`COMPATIBILITY.md`](COMPATIBILITY.md).
-2. **Bug Reports & Regional Safety Rules:** Report USB quirks, carrier locks, or vendor bootloader changes via a [Bug Report](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=bug_report.md).
+1. **Hardware Test Reports:** Flash a device and submit a [Device Test Report](https://github.com/muhib-karim/universal-android-flasher/issues/new?template=device_test_report.md) so we can verify additional models in [`COMPATIBILITY.md`](COMPATIBILITY.md).
+2. **Bug Reports & Regional Safety Rules:** Report USB quirks, carrier locks, or vendor bootloader changes via a [Bug Report](https://github.com/muhib-karim/universal-android-flasher/issues/new?template=bug_report.md).
 3. **Code & Protocol Pull Requests:** Improve protocol engines, OS catalog parsers, safety rules, or UI polish.
 
 ## Local Development & Verification

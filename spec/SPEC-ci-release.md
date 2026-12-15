@@ -1,7 +1,7 @@
 # Spec: ci-release — V1
 
 ## Objective
-Provide a zero-cost, automated **GitHub Actions CI/CD** pipeline on the public repository `muhib-karim/samsung-otg-flasher` (unlimited free Actions minutes + GitHub Pages) that runs all TypeScript & Kotlin protocol/V&V tests on every push/PR, builds downloadable Android `.apk` artifacts (and GitHub Releases on version tags), and deploys the live **WebUSB PWA** to `https://muhib-karim.github.io/samsung-otg-flasher/`.
+Provide a zero-cost, automated **GitHub Actions CI/CD** pipeline on the public repository `muhib-karim/universal-android-flasher` (unlimited free Actions minutes + GitHub Pages) that runs all TypeScript & Kotlin protocol/V&V tests on every push/PR, builds downloadable Android `.apk` artifacts (and GitHub Releases on version tags), and deploys the live **WebUSB PWA** to `https://muhib-karim.github.io/universal-android-flasher/`.
 
 ## Tech Stack
 - GitHub Actions (`ubuntu-latest`), `actions/checkout@v4`, `actions/setup-node@v4` (Node 22), `actions/setup-java@v4` (Temurin JDK 17), `gradle/actions/setup-gradle@v4`, `actions/upload-artifact@v4`, `actions/deploy-pages@v4`
@@ -43,7 +43,7 @@ jobs:
 - Every push to `main` and every PR must pass:
   1. `loke-protocol-ts` + `mode-switcher-ts` + `web-flasher` typecheck, Vitest unit tests, and Vite production build.
   2. `:loke-protocol:test`, `:mode-switcher:test`, `:app:testDebugUnitTest`, `:app:lintDebug`, and `:app:assembleDebug`.
-- Artifacts (`samsung-otg-flasher-debug.apk` + SHA-256) uploaded on every green build so the user can download straight onto S23 Ultra immediately.
+- Artifacts (`universal-android-flasher-debug.apk` + SHA-256) uploaded on every green build so the user can download straight onto S23 Ultra immediately.
 
 ## Boundaries
 - **Always**: Keep repository **public** so GitHub Actions stays free/unlimited; pin least-privilege workflow `permissions`; upload SHA-256 checksum alongside every `.apk`.
@@ -51,9 +51,9 @@ jobs:
 - **Never**: Commit secrets, keystores, or personal tokens into the repo or workflows.
 
 ## Success Criteria
-- Pushing V1 to `muhib-karim/samsung-otg-flasher` produces green `ci.yml` and `pages.yml` runs.
-- Downloadable `samsung-otg-flasher-debug.apk` appears in Actions artifacts (and GitHub Release on `v0.1.0`) and installs cleanly on S23 Ultra.
-- Live WebUSB PWA loads cleanly at `https://muhib-karim.github.io/samsung-otg-flasher/` with Demo Mode working out of the box.
+- Pushing V1 to `muhib-karim/universal-android-flasher` produces green `ci.yml` and `pages.yml` runs.
+- Downloadable `universal-android-flasher-debug.apk` appears in Actions artifacts (and GitHub Release on `v0.1.0`) and installs cleanly on S23 Ultra.
+- Live WebUSB PWA loads cleanly at `https://muhib-karim.github.io/universal-android-flasher/` with Demo Mode working out of the box.
 
 ## Out of Scope (Deferred to V2)
 - Release-signed Play Store AAB builds & instrumented emulator matrix tests (deferred to V2).

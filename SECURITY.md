@@ -2,7 +2,7 @@
 
 ## Release Integrity & Verification
 
-Every official **Universal Android Flasher** Android APK published on [GitHub Releases](https://github.com/muhib-karim/samsung-otg-flasher/releases) is:
+Every official **Universal Android Flasher** Android APK published on [GitHub Releases](https://github.com/muhib-karim/universal-android-flasher/releases) is:
 
 1. Built reproducibly from tagged `main` commits in GitHub Actions (`.github/workflows/release.yml`).
 2. Accompanied by a `.apk.sha256` checksum asset.
@@ -16,8 +16,8 @@ SHA-256 Certificate Fingerprint:
 You can verify any downloaded APK locally:
 
 ```bash
-sha256sum -c samsung-otg-flasher-v*.apk.sha256
-apksigner verify --print-certs samsung-otg-flasher-v*.apk
+sha256sum -c universal-android-flasher-v*.apk.sha256
+apksigner verify --print-certs universal-android-flasher-v*.apk
 ```
 
 ## Protocol & Flashing Safety Invariants
@@ -32,5 +32,5 @@ apksigner verify --print-certs samsung-otg-flasher-v*.apk
 If you discover a security vulnerability, protocol-level brick risk, or unsafe partition handling:
 
 - **Do not** open a public issue with exploit or destructive steps.
-- Use GitHub's private **Security Advisories** tab (`Security -> Advisories -> Report a vulnerability`) on https://github.com/muhib-karim/samsung-otg-flasher, or contact the maintainer (**Muhib Karim**) directly via GitHub.
+- Use GitHub's private **Security Advisories** tab (`Security -> Advisories -> Report a vulnerability`) on https://github.com/muhib-karim/universal-android-flasher, or contact the maintainer (**Muhib Karim**) directly via GitHub.
 - Include the affected version, target device model/codename, protocol path (Odin / Fastboot / ADB Sideload / WebUSB), and reproduction steps.

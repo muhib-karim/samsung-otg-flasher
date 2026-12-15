@@ -1,5 +1,5 @@
-import { normalizeModelCode, validateAndroid12FirmwareBaseline, validateAntiRollback } from "@samsung-otg-flasher/loke-protocol";
-import type { InspectedDeviceProfile } from "@samsung-otg-flasher/mode-switcher";
+import { normalizeModelCode, validateAndroid12FirmwareBaseline, validateAntiRollback } from "@universal-android-flasher/loke-protocol";
+import type { InspectedDeviceProfile } from "@universal-android-flasher/mode-switcher";
 import { inferSamsungCodenameFromModel, resolveDeviceMeta } from "./device-registry.js";
 
 export * from "./device-registry.js";
@@ -27,7 +27,7 @@ export interface PreFlightGate { id: string; title: string; status: GateStatus; 
 export interface VisualConfirmations { confirmedKgChecking: boolean; confirmedOemLockOff: boolean; confirmedFrpLockOff: boolean; confirmedKnoxAndWipeConsent: boolean; }
 export interface PreFlightReport { gates: PreFlightGate[]; canFlashRecovery: boolean; canStartSideload: boolean; blockingReasons: string[]; requiresDownloadModeVisualCheck: boolean; }
 
-export const EDGE_CATALOG_BASE_URL = "https://muhib-karim.github.io/samsung-otg-flasher/catalog";
+export const EDGE_CATALOG_BASE_URL = "https://muhib-karim.github.io/universal-android-flasher/catalog";
 export interface EdgeDeviceSummary { c: string; r: string; v: string; n: string; p: "S" | "F"; o: string[]; a: number; k: string; m?: string[]; }
 export interface EdgeTrebleGsiEntry { arch: "arm64" | "arm"; gapps: boolean; tag: string; releaseDate: string; filename: string; url: string; sizeBytes: number; sha256Hex: string | null; }
 export interface EdgeCatalogStats { devices: number; oems: number; builds: number; ecosystems: number; hardwareSpecs: number; shards: number; crawlSeconds: number; byProvider: Record<string, number>; }

@@ -151,5 +151,5 @@ object AdbRsaSigner {
     }
 
     fun signToken(context: Context, token: ByteArray): ByteArray = AdbRsaCodec.signAdbToken(getOrCreateKeyPair(context).private, token)
-    fun publicKeyBytes(context: Context): ByteArray = AdbRsaCodec.encodeAndroidPubkeyPayload(getOrCreateKeyPair(context).public as RSAPublicKey, "samsung-otg-flasher@android")
+    fun publicKeyBytes(context: Context): ByteArray = AdbRsaCodec.encodeAndroidPubkeyPayload(getOrCreateKeyPair(context).public as RSAPublicKey, "universal-android-flasher@android")
 }

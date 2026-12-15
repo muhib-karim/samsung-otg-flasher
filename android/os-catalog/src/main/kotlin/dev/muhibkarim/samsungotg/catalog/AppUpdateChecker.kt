@@ -13,7 +13,7 @@ data class AppReleaseInfo(
 
 object AppUpdateChecker {
     const val DEFAULT_OWNER = "muhib-karim"
-    const val DEFAULT_REPO = "samsung-otg-flasher"
+    const val DEFAULT_REPO = "universal-android-flasher"
 
     fun normalizeVersion(raw: String): String = raw.trim().removePrefix("v").removePrefix("V").substringBefore("-").substringBefore("+")
     fun parseVersionParts(raw: String): List<Int> = normalizeVersion(raw).split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }.ifEmpty { listOf(0) }
@@ -54,7 +54,7 @@ object AppUpdateChecker {
         require(url.startsWith("https://")) { "URL must use HTTPS" }
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8_000; readTimeout = 8_000; instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "UniversalAndroidFlasher-Updater/1.0")
+            setRequestProperty("User-Agent", "UniversalAndroidFlasher-Updater/2.1")
             if (accept != null) setRequestProperty("Accept", accept)
         }
         try {

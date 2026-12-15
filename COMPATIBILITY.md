@@ -51,4 +51,4 @@ Additionally, **75+ popular models** are explicitly mapped with friendly market 
 
 If you test **Universal Android Flasher** on another Android or Samsung phone, please submit a quick test report so we can mark it **Verified on Hardware**!
 
-👉 **[Submit a Device Test Report on GitHub](https://github.com/muhib-karim/samsung-otg-flasher/issues/new?template=device_test_report.md)**
+👉 **[Submit a Device Test Report on GitHub](https://github.com/muhib-karim/universal-android-flasher/issues/new?template=device_test_report.md)**

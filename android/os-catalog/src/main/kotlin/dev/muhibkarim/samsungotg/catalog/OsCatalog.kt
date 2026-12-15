@@ -712,7 +712,7 @@ class OsCatalogClient(
     }
 
     companion object {
-        const val EDGE_CATALOG_BASE_URL = "https://muhib-karim.github.io/samsung-otg-flasher/catalog"
+        const val EDGE_CATALOG_BASE_URL = "https://muhib-karim.github.io/universal-android-flasher/catalog"
         suspend fun defaultHttpGet(urlStr: String, userAgent: String): String = withContext(Dispatchers.IO) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"; connectTimeout = 12_000; readTimeout = 15_000; instanceFollowRedirects = true

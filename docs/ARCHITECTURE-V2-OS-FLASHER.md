@@ -1,4 +1,4 @@
-# Hardened Research Analysis & Zero-Brick Architecture Blueprint: Phone-to-Phone Internet OS Flasher (`samsung-otg-flasher`)
+# Hardened Research Analysis & Zero-Brick Architecture Blueprint: Phone-to-Phone Internet OS Flasher (`universal-android-flasher`)
 
 > **Executive Summary:** Phone-to-phone internet OS flashing ("plug in phone → pick a verified OS from the internet → guided flash") is **achievable in 2026** for the Samsung Galaxy S10+ (`SM-G975F` / `SM-G975F/DS` / `beyond2lte`) using a hybrid **Loke v3/v4 (`RECOVERY`-only in Download Mode) + USB OTG `adb sideload` (full signed OS `.zip`)** pipeline backed by live, SHA-256-verified internet catalogs (**LineageOS 23.2 / Android 16**, **/e/OS 4.5.1 / Android 15**, plus **Official Samsung Stock** as a full-CSC recovery anchor). Following an independent adversarial brick-risk audit of 14 verified failure modes, this blueprint locks down **every hardware, protocol, SELinux, and recovery-handoff edge case** before a single write byte is coded or tested on your S10+.
 
@@ -89,8 +89,8 @@ flowchart TD
 ```
 
 ### Realistic Note on WebUSB PWA vs Native Android APK
-- **Native Android APK (`samsung-otg-flasher`)** is the **primary phone-to-phone flasher**: holds foreground service + renewed wake-lock, has full disk space for 1.5–6 GB downloads, bypasses browser CORS restrictions (Samsung FUS, SourceForge), and talks natively to Android `UsbManager` (both `0x04E8` and `0x18D1`).
-- **WebUSB PWA (`https://muhib-karim.github.io/samsung-otg-flasher/`)** is ideal for **desktop/Chromebook browsers** and **read-only inspection / Demo Mode / direct-CORS LineageOS builds**, since mobile Chrome cannot hold Android wake-locks reliably across multi-GB flashes or bypass Samsung FUS / SourceForge CORS.
+- **Native Android APK (`universal-android-flasher`)** is the **primary phone-to-phone flasher**: holds foreground service + renewed wake-lock, has full disk space for 1.5–6 GB downloads, bypasses browser CORS restrictions (Samsung FUS, SourceForge), and talks natively to Android `UsbManager` (both `0x04E8` and `0x18D1`).
+- **WebUSB PWA (`https://muhib-karim.github.io/universal-android-flasher/`)** is ideal for **desktop/Chromebook browsers** and **read-only inspection / Demo Mode / direct-CORS LineageOS builds**, since mobile Chrome cannot hold Android wake-locks reliably across multi-GB flashes or bypass Samsung FUS / SourceForge CORS.
 
 ---
 

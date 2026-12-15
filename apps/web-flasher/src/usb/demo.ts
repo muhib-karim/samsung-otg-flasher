@@ -2,8 +2,8 @@ import {
   CONTROL_TYPE_END_SESSION, CONTROL_TYPE_PIT_FILE, CONTROL_TYPE_SESSION, HANDSHAKE_EXPECTED, HANDSHAKE_REQUEST,
   LOKE_PIT_CHUNK_SIZE, PIT_REQ_DUMP, PIT_REQ_END_TRANSFER, PIT_REQ_PART, buildSyntheticPit,
   type PitEntry, type UsbBulkTransport,
-} from "@samsung-otg-flasher/loke-protocol";
-import { ADB_CMD_AUTH, ADB_CMD_CNXN, ADB_CMD_OKAY, ADB_CMD_OPEN, encodeAdbMessage } from "@samsung-otg-flasher/mode-switcher";
+} from "@universal-android-flasher/loke-protocol";
+import { ADB_CMD_AUTH, ADB_CMD_CNXN, ADB_CMD_OKAY, ADB_CMD_OPEN, encodeAdbMessage } from "@universal-android-flasher/mode-switcher";
 
 export const DEMO_S10_PLUS_BUILD = "G975FXXSGHWC1";
 

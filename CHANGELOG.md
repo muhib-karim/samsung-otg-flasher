@@ -2,6 +2,12 @@
 
 All notable changes to **Universal Android Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
 
+## [v2.1.0] - 2026-12-16
+### Complete Repository, Brand, Domain & Package Alignment (`universal-android-flasher`)
+- **Official GitHub Repository & Site Alignment:** Renamed repository to [`muhib-karim/universal-android-flasher`](https://github.com/muhib-karim/universal-android-flasher), live WebUSB site & Sharded Edge Catalog CDN to [`https://muhib-karim.github.io/universal-android-flasher/`](https://muhib-karim.github.io/universal-android-flasher/), and updated GitHub About metadata and topics.
+- **Unified Naming Across Artifacts, Packages & Code:** Renamed release APK assets to `universal-android-flasher-v*.apk` (+ `.apk.sha256`), TypeScript workspace packages to `@universal-android-flasher/*`, Gradle `rootProject.name` to `universal-android-flasher`, Android theme to `Theme.UniversalAndroidFlasher`, ADB RSA key labels to `universal-android-flasher@android` / `@web`, and aligned every badge, updater URL, Edge Catalog URL, `LICENSE`, `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `COMPATIBILITY.md`, and `README.md`.
+- **Seamless In-Place Upgrade Continuity:** Preserved the internal Android `applicationId` and permanent release signing certificate (`59:E9:F6:F9:...`), and GitHub automatically redirects all legacy URLs — so users on `v0.2.x–v2.0.0` receive `v2.1.0` cleanly via 1-tap in-app update.
+
 ## [v2.0.0] - 2026-12-16
 ### Hyperion Turbo Engine — 258x–520x Faster Sharded Edge Catalog, Android Sparse Fastboot, Parallel Downloads, OPFS Zero-RAM & Instant Device Explorer
 - **Sharded Universal Edge Catalog (`scripts/build-catalog-index.py` + `.github/workflows/sync-catalog.yml`):**

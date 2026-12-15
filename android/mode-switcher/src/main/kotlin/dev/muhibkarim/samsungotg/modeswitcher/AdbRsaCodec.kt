@@ -32,7 +32,7 @@ object AdbRsaCodec {
             .putInt(pub.publicExponent.toInt()).array()
     }
 
-    fun encodeAndroidPubkeyPayload(pub: RSAPublicKey, label: String = "samsung-otg-flasher@android"): ByteArray =
+    fun encodeAndroidPubkeyPayload(pub: RSAPublicKey, label: String = "universal-android-flasher@android"): ByteArray =
         "${Base64.getEncoder().encodeToString(encodeAndroidPubkeyStruct(pub))} $label\u0000".toByteArray(Charsets.US_ASCII)
 
     fun signAdbToken(privateKey: PrivateKey, token: ByteArray): ByteArray =

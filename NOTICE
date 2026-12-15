@@ -1,6 +1,6 @@
 Universal Android Flasher
 Copyright 2026 Muhib Karim
-Repository: https://github.com/muhib-karim/samsung-otg-flasher
+Repository: https://github.com/muhib-karim/universal-android-flasher
 
 This software was designed and created by Muhib Karim.
 
@@ -8,7 +8,7 @@ ATTRIBUTION REQUIREMENT (Apache License 2.0, Section 4(d)):
 If you use, modify, fork, embed, or redistribute this Work or any Derivative
 Works (in source or binary form), you MUST retain this NOTICE file and give
 clear attribution to Muhib Karim with a link to:
-https://github.com/muhib-karim/samsung-otg-flasher
+https://github.com/muhib-karim/universal-android-flasher
 
 DISCLAIMER:
 This software interacts with low-level Android bootloaders (Samsung Odin/LOKE

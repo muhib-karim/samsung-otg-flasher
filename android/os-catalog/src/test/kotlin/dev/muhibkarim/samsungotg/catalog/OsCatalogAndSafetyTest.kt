@@ -235,20 +235,20 @@ class OsCatalogAndSafetyTest {
         val fakeRelease = """
             {
               "tag_name": "v0.2.7",
-              "html_url": "https://github.com/muhib-karim/samsung-otg-flasher/releases/tag/v0.2.7",
+              "html_url": "https://github.com/muhib-karim/universal-android-flasher/releases/tag/v0.2.7",
               "body": "In-app update test",
               "draft": false,
               "prerelease": false,
               "assets": [
                 {
-                  "name": "samsung-otg-flasher-v0.2.7.apk",
+                  "name": "universal-android-flasher-v0.2.7.apk",
                   "size": 6700000,
-                  "browser_download_url": "https://github.com/muhib-karim/samsung-otg-flasher/releases/download/v0.2.7/samsung-otg-flasher-v0.2.7.apk"
+                  "browser_download_url": "https://github.com/muhib-karim/universal-android-flasher/releases/download/v0.2.7/universal-android-flasher-v0.2.7.apk"
                 },
                 {
-                  "name": "samsung-otg-flasher-v0.2.7.apk.sha256",
+                  "name": "universal-android-flasher-v0.2.7.apk.sha256",
                   "size": 97,
-                  "browser_download_url": "https://github.com/muhib-karim/samsung-otg-flasher/releases/download/v0.2.7/samsung-otg-flasher-v0.2.7.apk.sha256"
+                  "browser_download_url": "https://github.com/muhib-karim/universal-android-flasher/releases/download/v0.2.7/universal-android-flasher-v0.2.7.apk.sha256"
                 }
               ]
             }
@@ -257,11 +257,11 @@ class OsCatalogAndSafetyTest {
         assertNotNull(parsed)
         assertEquals("v0.2.7", parsed!!.tagName)
         assertEquals("0.2.7", parsed.versionName)
-        assertEquals("samsung-otg-flasher-v0.2.7.apk", parsed.apkName)
+        assertEquals("universal-android-flasher-v0.2.7.apk", parsed.apkName)
         assertEquals(6700000L, parsed.apkSizeBytes)
         assertTrue(parsed.sha256Url!!.endsWith(".apk.sha256"))
 
-        val sha = AppUpdateChecker.parseSha256Text("5ebd47e411613aae8588bd39a253a6828ff67481134e7a96b4aa89d29f39aee2  samsung-otg-flasher-v0.2.5.apk\n")
+        val sha = AppUpdateChecker.parseSha256Text("5ebd47e411613aae8588bd39a253a6828ff67481134e7a96b4aa89d29f39aee2  universal-android-flasher-v0.2.5.apk\n")
         assertEquals("5ebd47e411613aae8588bd39a253a6828ff67481134e7a96b4aa89d29f39aee2", sha)
         assertNull(AppUpdateChecker.parseSha256Text("not-a-sha"))
     }

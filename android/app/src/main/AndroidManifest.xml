@@ -17,7 +17,7 @@
         android:icon="@drawable/ic_otg_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.SamsungOtgFlasher">
+        android:theme="@style/Theme.UniversalAndroidFlasher">
 
         <activity
             android:name=".ui.MainActivity"
