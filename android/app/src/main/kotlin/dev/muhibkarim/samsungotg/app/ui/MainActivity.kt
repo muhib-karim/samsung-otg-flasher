@@ -810,7 +810,7 @@ class MainActivity : ComponentActivity() {
         refreshHostTelemetry()
         uiState.update { it.copy(busy = true, transferBanner = ActiveTransferBanner("Reading Fastboot device...", "Querying model & unlock status", indeterminate = true, cancellable = true)) }
         val dev = activeDevice ?: error("No Fastboot device connected.")
-        val info = withUsb(dev) { FastbootClient(it.transport) { m -> appendLog("Fastboot: $m") }.inspectDevice() }
+        val info = withUsb(dev) { FastbootClient(it.transport, onInfo = { m -> appendLog("Fastboot: $m") }).inspectDevice() }
         val meta = DeviceRegistry.resolve(info.product, info.product)
         val profile = InspectedDeviceProfile(
             codename = meta.canonicalCodename, model = info.product, manufacturer = meta.vendor,
@@ -855,7 +855,7 @@ class MainActivity : ComponentActivity() {
     ) {
         uiState.update { it.copy(busy = true, transferBanner = ActiveTransferBanner("Confirm Unlock on Target Phone!", "Press Volume Up + Power on the phone screen to unlock the bootloader.", indeterminate = true, cancellable = true)) }
         val dev = activeDevice ?: error("Fastboot device disconnected.")
-        withUsb(dev) { FastbootClient(it.transport) { m -> appendLog("Fastboot unlock: $m") }.flashingUnlock() }
+        withUsb(dev) { FastbootClient(it.transport, onInfo = { m -> appendLog("Fastboot unlock: $m") }).flashingUnlock() }
         setMsg("Bootloader unlocked! Once the phone finishes rebooting, re-enable USB Debugging (or boot Fastboot) to install your OS.")
         appendLog("Fastboot unlock completed!")
     }
@@ -864,7 +864,7 @@ class MainActivity : ComponentActivity() {
         val dev = activeDevice ?: return setMsg("Connect phone in Fastboot mode first.", warn = true)
         launchOp(onError = { e -> setMsg("Unlock data error: ${e.message}", warn = true) }) {
             uiState.update { it.copy(busy = true) }; setMsg("Reading Motorola unlock data over Fastboot...")
-            val data = withUsb(dev) { require(it.mode is SamsungUsbMode.Fastboot) { "Phone must be in Fastboot mode." }; FastbootClient(it.transport) { m -> appendLog("Fastboot: $m") }.oemGetUnlockData() }
+            val data = withUsb(dev) { require(it.mode is SamsungUsbMode.Fastboot) { "Phone must be in Fastboot mode." }; FastbootClient(it.transport, onInfo = { m -> appendLog("Fastboot: $m") }).oemGetUnlockData() }
             uiState.update { it.copy(oemUnlockDataOutput = data) }
             setMsg("Motorola unlock data read! Paste it on Motorola's official Unlock Portal, then enter your unlock key below.")
             appendLog("oem get_unlock_data:\n$data")
@@ -875,7 +875,7 @@ class MainActivity : ComponentActivity() {
         val dev = activeDevice ?: return setMsg("Connect phone in Fastboot mode first.", warn = true)
         launchOp(onError = { e -> setMsg("Unlock key error: ${e.message}", warn = true) }) {
             uiState.update { it.copy(busy = true) }; setMsg("Sending official OEM unlock key over Fastboot...")
-            withUsb(dev) { require(it.mode is SamsungUsbMode.Fastboot) { "Phone must be in Fastboot mode." }; FastbootClient(it.transport) { m -> appendLog("Fastboot: $m") }.oemUnlockWithKey(key, isSonyHexKey) }
+            withUsb(dev) { require(it.mode is SamsungUsbMode.Fastboot) { "Phone must be in Fastboot mode." }; FastbootClient(it.transport, onInfo = { m -> appendLog("Fastboot: $m") }).oemUnlockWithKey(key, isSonyHexKey) }
             uiState.update { it.copy(inspectedDevice = it.inspectedDevice?.copy(flashLocked = false)) }
             setMsg("✓ Unlock key accepted! Confirm on your phone screen if prompted — phone will factory reset unlocked.")
             appendLog("OEM unlock key accepted by bootloader.")
@@ -1217,7 +1217,7 @@ class MainActivity : ComponentActivity() {
             OtgSessionService.start(this@MainActivity, "Flashing Recovery via Fastboot")
             withUsb(dev) { opened ->
                 require(opened.mode is SamsungUsbMode.Fastboot) { "Phone must be in Fastboot mode." }
-                val fb = FastbootClient(opened.transport) { appendLog("Fastboot: $it") }
+                val fb = FastbootClient(opened.transport, onInfo = { appendLog("Fastboot: $it") })
                 for (extra in os.additionalFlashArtifacts) {
                     val p = st.extraFlashPaths[extra.targetPartition] ?: ArtifactDownloader.findStoredArtifact(applicationContext, extra)?.locationId
                         ?: error("Missing required boot-stack image '${extra.filename}'. Tap Download & Install again.")
