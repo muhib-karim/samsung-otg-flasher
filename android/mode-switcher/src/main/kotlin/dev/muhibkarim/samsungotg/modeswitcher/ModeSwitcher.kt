@@ -79,7 +79,11 @@ object AdbWire {
 
     data class Frame(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray)
 
-    fun checksum(payload: ByteArray): Int = payload.sumOf { it.toInt() and 0xFF }
+    fun checksum(payload: ByteArray): Int {
+        var sum = 0
+        for (b in payload) sum += b.toInt() and 0xFF
+        return sum
+    }
 
     fun encodeHeader(command: Int, arg0: Int, arg1: Int, payload: ByteArray): ByteArray =
         ByteBuffer.allocate(HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN)
@@ -212,12 +216,16 @@ object SamsungAtProbe {
     fun buildCommand(cmd: String): ByteArray = "${cmd.trimEnd('\r', '\n')}\r\n".toByteArray(Charsets.US_ASCII)
     fun buildRebootDownloadCommand(): ByteArray = REBOOT_DOWNLOAD_CMD.toByteArray(Charsets.US_ASCII)
 
+    private val FIELD_REGEX = Regex("([A-Z0-9_]+)\\(([^)]*)\\)")
+    private val OK_REGEX = Regex("\\bOK\\b")
+    private val ERROR_REGEX = Regex("\\bERROR\\b")
+
     fun parseResponse(raw: String): Pair<String, Map<String, String>> {
         if (raw.contains("+CME ERROR", ignoreCase = true)) return "AT_COMMAND_REJECTED_CME_ERROR" to emptyMap()
-        val fields = Regex("([A-Z0-9_]+)\\(([^)]*)\\)").findAll(raw).associate { it.groupValues[1] to it.groupValues[2] }
+        val fields = FIELD_REGEX.findAll(raw).associate { it.groupValues[1] to it.groupValues[2] }
         val status = when {
-            Regex("\\bOK\\b").containsMatchIn(raw) -> "OK"
-            Regex("\\bERROR\\b").containsMatchIn(raw) -> "ERROR"
+            OK_REGEX.containsMatchIn(raw) -> "OK"
+            ERROR_REGEX.containsMatchIn(raw) -> "ERROR"
             else -> "UNKNOWN"
         }
         return status to fields

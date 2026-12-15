@@ -27,6 +27,7 @@ sealed interface UsbRoleSwitchResult {
 }
 
 object ShizukuUsbController {
+    private val PORT_ID_REGEX = Regex("id=([^,}\\s]+)")
     const val REQUEST_CODE = 4207
     private const val POWER_ROLE_SOURCE = 1
     private const val DATA_ROLE_HOST = 1
@@ -55,7 +56,7 @@ object ShizukuUsbController {
         runCatching { port.javaClass.getDeclaredField("mId").apply { isAccessible = true }.get(port) as? String }.getOrNull()?.takeIf(String::isNotBlank)
             ?: usbManager?.let { runCatching { port.javaClass.getMethod("getUsbPort", UsbManager::class.java).invoke(port, it)?.let { u -> u.javaClass.getMethod("getId").invoke(u) as? String } }.getOrNull()?.takeIf(String::isNotBlank) }
             ?: runCatching { port.javaClass.getMethod("getId").invoke(port) as? String }.getOrNull()?.takeIf(String::isNotBlank)
-            ?: Regex("id=([^,}\\s]+)").find(port.toString())?.groupValues?.getOrNull(1)?.takeIf(String::isNotBlank)
+            ?: PORT_ID_REGEX.find(port.toString())?.groupValues?.getOrNull(1)?.takeIf(String::isNotBlank)
 
     suspend fun ensureHostAndSourceRole(usbManager: UsbManager? = null): UsbRoleSwitchResult = withContext(Dispatchers.IO) {
         if (getState() != ShizukuState.READY) return@withContext UsbRoleSwitchResult.Unavailable("Shizuku permission not active")

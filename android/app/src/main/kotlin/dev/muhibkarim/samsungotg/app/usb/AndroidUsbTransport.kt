@@ -22,20 +22,23 @@ class AndroidUsbBulkTransport(
 ) : UsbBulkTransport {
     @Volatile private var closed = false
 
-    override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int = withContext(Dispatchers.IO) {
-        var offset = 0
-        while (offset < data.size) {
+    override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int = bulkOut(data, 0, data.size, timeoutMs)
+
+    override suspend fun bulkOut(data: ByteArray, offset: Int, length: Int, timeoutMs: Int): Int = withContext(Dispatchers.IO) {
+        require(offset >= 0 && length >= 0 && offset + length <= data.size) { "Invalid bulkOut slice [$offset..+${length}] for size=${data.size}" }
+        var sent = 0
+        while (sent < length) {
             currentCoroutineContext().ensureActive()
             if (closed) throw CancellationException("USB transport closed")
-            val written = connection.bulkTransfer(outEndpoint, data, offset, min(MAX_USBFS_CHUNK, data.size - offset), timeoutMs)
-            require(written > 0) { "Android USB bulkOut failed at offset=$offset/${data.size} (ret=$written)" }
-            offset += written
+            val written = connection.bulkTransfer(outEndpoint, data, offset + sent, min(MAX_USBFS_CHUNK, length - sent), timeoutMs)
+            require(written > 0) { "Android USB bulkOut failed at offset=${offset + sent}/${offset + length} (ret=$written)" }
+            sent += written
         }
-        offset
+        sent
     }
 
     override suspend fun sendZlp(timeoutMs: Int) {
-        withContext(Dispatchers.IO) { if (!closed) connection.bulkTransfer(outEndpoint, ByteArray(0), 0, timeoutMs) }
+        withContext(Dispatchers.IO) { if (!closed) connection.bulkTransfer(outEndpoint, EMPTY_ZLP, 0, timeoutMs) }
     }
 
     override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray = withContext(Dispatchers.IO) {
@@ -67,7 +70,7 @@ class AndroidUsbBulkTransport(
         runCatching { connection.close() }
     }
 
-    companion object { const val MAX_USBFS_CHUNK = 16384 }
+    companion object { const val MAX_USBFS_CHUNK = 16384; private val EMPTY_ZLP = ByteArray(0) }
 }
 
 data class OpenedAndroidUsb(val device: UsbDevice, val mode: SamsungUsbMode, val transport: AndroidUsbBulkTransport)
@@ -119,8 +122,16 @@ object AndroidUsbHelper {
         val dataIf = ifaces.firstOrNull { it.interfaceClass == 0x0A } ?: return null
         val (inEp, outEp) = findBulkEndpoints(dataIf) ?: return null
         val conn = usbManager.openDevice(device) ?: return null
-        runCatching { conn.claimInterface(ctrlIf, true); conn.controlTransfer(0x21, 0x22, 0x0003, ctrlIf.id, null, 0, 1000) }
-        if (!conn.claimInterface(dataIf, true)) { conn.close(); return null }
+        val ctrlClaimed = runCatching {
+            val ok = conn.claimInterface(ctrlIf, true)
+            if (ok) conn.controlTransfer(0x21, 0x22, 0x0003, ctrlIf.id, null, 0, 1000)
+            ok
+        }.getOrDefault(false)
+        if (!conn.claimInterface(dataIf, true)) {
+            if (ctrlClaimed) runCatching { conn.releaseInterface(ctrlIf) }
+            conn.close()
+            return null
+        }
         return OpenedAndroidUsb(device, SamsungUsbMode.CdcAcm(device.vendorId, device.productId, dataIf.id), AndroidUsbBulkTransport(conn, dataIf, inEp, outEp))
     }
 }

@@ -6,17 +6,21 @@ export interface ConnectedWebUsbSession {
   productName: string; serialNumber: string; close: () => Promise<void>;
 }
 
+const EMPTY_ZLP = new Uint8Array(0);
+
 export class WebUsbBulkTransport implements UsbBulkTransport {
   constructor(private readonly device: USBDevice, private readonly inEp: number, private readonly outEp: number, public readonly requiresControlZlp = false) {}
 
   async bulkOut(data: Uint8Array, _timeoutMs: number): Promise<number> {
-    const res = await this.device.transferOut(this.outEp, new Uint8Array(data));
+    const payload: BufferSource =
+      data.buffer instanceof ArrayBuffer ? (data as Uint8Array<ArrayBuffer>) : new Uint8Array(data);
+    const res = await this.device.transferOut(this.outEp, payload);
     if (res.status !== "ok") throw new Error(`WebUSB bulkOut failed: ${res.status}`);
     return res.bytesWritten;
   }
 
   async sendZlp(): Promise<void> {
-    try { await this.device.transferOut(this.outEp, new Uint8Array(0)); } catch { /* best-effort Exynos ZLP */ }
+    try { await this.device.transferOut(this.outEp, EMPTY_ZLP); } catch { /* best-effort Exynos ZLP */ }
   }
 
   async bulkIn(length: number, _timeoutMs: number): Promise<Uint8Array> {

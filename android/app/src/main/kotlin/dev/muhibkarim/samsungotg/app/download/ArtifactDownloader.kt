@@ -9,6 +9,7 @@ import dev.muhibkarim.samsungotg.catalog.MirrorFailover
 import dev.muhibkarim.samsungotg.catalog.OsArtifact
 import dev.muhibkarim.samsungotg.catalog.OsCatalogEntry
 import dev.muhibkarim.samsungotg.catalog.OsTier
+import dev.muhibkarim.samsungotg.loke.SamsungSafetyValidator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -48,7 +49,8 @@ object ArtifactDownloader {
     private const val UA = "universal-android-flasher/1.0"
 
     fun cacheDir(context: Context): File = File(context.getExternalFilesDir(null) ?: context.filesDir, "os_cache").apply { mkdirs() }
-    fun safeFilename(artifact: OsArtifact): String = artifact.filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    private val UNSAFE_FILENAME_REGEX = Regex("[^a-zA-Z0-9._-]")
+    fun safeFilename(artifact: OsArtifact): String = artifact.filename.replace(UNSAFE_FILENAME_REGEX, "_")
     fun cachedFileFor(context: Context, artifact: OsArtifact): File = File(cacheDir(context), safeFilename(artifact))
     fun freeStorageGb(context: Context): Double = StatFs(cacheDir(context).absolutePath).availableBytes.toDouble() / 1_073_741_824.0
 
@@ -158,7 +160,18 @@ object ArtifactDownloader {
     fun openRandomAccessReader(context: Context, locationId: String): RandomAccessSliceReader {
         if (locationId.startsWith("content://")) {
             val pfd = context.contentResolver.openFileDescriptor(Uri.parse(locationId), "r") ?: error("Cannot open OS package ($locationId)")
-            val fis = FileInputStream(pfd.fileDescriptor); val ch = fis.channel; val total = ch.size()
+            var fis: FileInputStream? = null
+            val ch: java.nio.channels.FileChannel
+            val total: Long
+            try {
+                fis = FileInputStream(pfd.fileDescriptor)
+                ch = fis.channel
+                total = ch.size()
+            } catch (t: Throwable) {
+                runCatching { fis?.close() }
+                runCatching { pfd.close() }
+                throw t
+            }
             return object : RandomAccessSliceReader {
                 override val sizeBytes = total
                 override fun readSlice(offset: Long, length: Int): ByteArray {
@@ -166,7 +179,7 @@ object ArtifactDownloader {
                     while (bb.hasRemaining()) { val n = ch.read(bb, pos); if (n <= 0) break; pos += n }
                     return buf
                 }
-                override fun close() { runCatching { ch.close() }; runCatching { fis.close() }; runCatching { pfd.close() } }
+                override fun close() { runCatching { ch.close() }; runCatching { fis?.close() }; runCatching { pfd.close() } }
             }
         }
         val file = File(locationId); val raf = RandomAccessFile(file, "r"); val ch = raf.channel; val total = file.length()
@@ -184,7 +197,7 @@ object ArtifactDownloader {
     private suspend fun hashStream(input: InputStream): String {
         val md = MessageDigest.getInstance("SHA-256"); val buf = ByteArray(65536)
         input.use { s -> while (true) { currentCoroutineContext().ensureActive(); val n = s.read(buf); if (n <= 0) break; md.update(buf, 0, n) } }
-        return md.digest().joinToString("") { "%02x".format(it) }
+        return SamsungSafetyValidator.toHexLower(md.digest())
     }
 
     suspend fun verifyStoredSha256(context: Context, ref: StoredArtifactRef, expectedSha256: String?): VerifiedArtifactFile? = withContext(Dispatchers.IO) {
@@ -256,8 +269,9 @@ object ArtifactDownloader {
                     val rangeEnd = minOf(totalBytes - 1L, rangeStart + chunkSpan - 1L)
                     async(Dispatchers.IO) {
                         if (rangeStart > rangeEnd) return@async
+                        if (!urlStr.startsWith("https://")) error("Refusing non-HTTPS parallel Range URL")
                         val c = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 8_000; readTimeout = 25_000; instanceFollowRedirects = true
+                            connectTimeout = 8_000; readTimeout = 25_000; instanceFollowRedirects = false
                             setRequestProperty("User-Agent", UA)
                             setRequestProperty("Range", "bytes=$rangeStart-$rangeEnd")
                         }
@@ -279,6 +293,7 @@ object ArtifactDownloader {
                                     }
                                 }
                             }
+                            if (writePos != rangeEnd + 1L) error("Truncated parallel Range segment: expected ${rangeEnd + 1L}, wrote $writePos")
                         } finally { c.disconnect() }
                     }
                 }.awaitAll()
@@ -354,7 +369,7 @@ object ArtifactDownloader {
                                 copyStream(inp, out, 0L, total, artifact.filename, host, md, onProgress)
                             }
                         }
-                        val sha = md.digest().joinToString("") { "%02x".format(it) }
+                        val sha = SamsungSafetyValidator.toHexLower(md.digest())
                         val expectedSha = artifact.sha256Hex
                         if (expectedSha != null && !sha.equals(expectedSha.trim(), true)) {
                             runCatching { DocumentsContract.deleteDocument(context.contentResolver, docUri) }
@@ -379,7 +394,7 @@ object ArtifactDownloader {
                                             out.fd.sync()
                                         }
                                     }
-                                    inlineSha = md.digest().joinToString("") { "%02x".format(it) }
+                                    inlineSha = SamsungSafetyValidator.toHexLower(md.digest())
                                 } finally { retryConn.disconnect() }
                             }
                         } else {
@@ -391,7 +406,7 @@ object ArtifactDownloader {
                                     out.fd.sync()
                                 }
                             }
-                            if (md != null) inlineSha = md.digest().joinToString("") { "%02x".format(it) }
+                            if (md != null) inlineSha = SamsungSafetyValidator.toHexLower(md.digest())
                         }
                         val expectedSha = artifact.sha256Hex
                         val verified = if (inlineSha != null) {

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { LokeReadOnlyClient, validateAntiRollback } from "@universal-android-flasher/loke-protocol";
+import { beforeAll, describe, it, expect, vi } from "vitest";
+import { LokeReadOnlyClient, initFastWasmNode, validateAntiRollback } from "@universal-android-flasher/loke-protocol";
 import {
   AdbRebootClient,
   FastbootClient,
@@ -20,6 +20,8 @@ import {
   createDemoLokeTransport,
 } from "../src/usb/demo.js";
 import { StreamingSha256 } from "../src/usb/opfs.js";
+
+beforeAll(async () => { await initFastWasmNode(); });
 
 describe("Universal WebUSB adapter (Samsung Odin + Fastboot Android)", () => {
   it("exposes universal vendor IDs plus generic ADB & Fastboot interface filters", () => {

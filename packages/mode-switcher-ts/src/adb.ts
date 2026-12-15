@@ -1,4 +1,4 @@
-import type { UsbBulkTransport } from "@universal-android-flasher/loke-protocol";
+import { fastAdbPayloadChecksum, type UsbBulkTransport } from "@universal-android-flasher/loke-protocol";
 
 export type RebootTarget = "download" | "recovery" | "bootloader" | "fastboot" | "normal";
 export type AdbRebootStatus = "CONNECTING" | "AWAITING_ADB_RSA_CONFIRMATION" | "CONNECTED" | "REBOOT_SENT";
@@ -21,10 +21,10 @@ export interface AdbRebootResult { status: "REBOOT_SENT"; target: RebootTarget; 
 const ENC = new TextEncoder();
 const ASCII = new TextDecoder("ascii");
 
+const EMPTY_BYTES = new Uint8Array(0);
+
 export function adbPayloadChecksum(payload: Uint8Array): number {
-  let sum = 0;
-  for (let i = 0; i < payload.byteLength; i++) sum = (sum + payload[i]!) >>> 0;
-  return sum;
+  return fastAdbPayloadChecksum(payload);
 }
 
 export function encodeAdbMessage(command: number, arg0: number, arg1: number, payload: Uint8Array): EncodedAdbMessage {
@@ -51,8 +51,10 @@ export class BufferedUsbReader {
   constructor(private readonly transport: UsbBulkTransport) {}
 
   async readExact(length: number, timeoutMs: number): Promise<Uint8Array> {
-    if (length === 0) return new Uint8Array(0);
+    if (length === 0) return EMPTY_BYTES;
     const out = new Uint8Array(length);
+    const deadline = Date.now() + Math.max(timeoutMs, 1);
+    let emptyReads = 0;
     for (let filled = 0; filled < length; ) {
       const avail = this.buf.byteLength - this.off;
       if (avail > 0) {
@@ -60,8 +62,16 @@ export class BufferedUsbReader {
         out.set(this.buf.subarray(this.off, this.off + take), filled);
         this.off += take; filled += take;
       } else {
-        const chunk = await this.transport.bulkIn(Math.max(512, length - filled), timeoutMs);
-        if (chunk.byteLength === 0) continue;
+        const rem = Math.max(1, deadline - Date.now());
+        const chunk = await this.transport.bulkIn(Math.max(512, length - filled), rem);
+        if (chunk.byteLength === 0) {
+          emptyReads++;
+          if (Date.now() >= deadline || emptyReads >= 64) {
+            throw new Error(`USB read timed out after ${timeoutMs}ms (received ${filled}/${length} bytes)`);
+          }
+          continue;
+        }
+        emptyReads = 0;
         this.buf = chunk; this.off = 0;
       }
     }
@@ -89,7 +99,7 @@ export class AdbTransportSession {
   protected async recv(t = this.timeoutMs): Promise<AdbMessage> {
     const hdr = await this.reader.readExact(ADB_HEADER_SIZE, t);
     const len = new DataView(hdr.buffer, hdr.byteOffset, hdr.byteLength).getUint32(12, true);
-    return decodeAdbMessage(hdr, len > 0 ? await this.reader.readExact(len, t) : new Uint8Array(0));
+    return decodeAdbMessage(hdr, len > 0 ? await this.reader.readExact(len, t) : EMPTY_BYTES);
   }
 
   protected async connect(maxSteps = 12): Promise<{ banner: string; peerMaxData: number }> {

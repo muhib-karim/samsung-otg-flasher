@@ -8,6 +8,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.min
 
+private val EMPTY_BYTES = ByteArray(0)
+
 data class InspectedDeviceProfile(
     val codename: String,
     val model: String,
@@ -72,10 +74,10 @@ class AdbDeviceInspector(
                 AdbWire.CMD_WRTE -> {
                     remoteId = frame.arg0
                     out.append(String(frame.payload, Charsets.UTF_8))
-                    sendFrame(AdbWire.CMD_OKAY, localId, remoteId, ByteArray(0))
+                    sendFrame(AdbWire.CMD_OKAY, localId, remoteId, EMPTY_BYTES)
                 }
                 AdbWire.CMD_CLSE -> {
-                    if (remoteId != 0) runCatching { sendFrame(AdbWire.CMD_CLSE, localId, remoteId, ByteArray(0)) }
+                    if (remoteId != 0) runCatching { sendFrame(AdbWire.CMD_CLSE, localId, remoteId, EMPTY_BYTES) }
                     break
                 }
                 else -> break
@@ -205,7 +207,7 @@ class AdbSideloadClient(
                     when (frame.command) {
                         AdbWire.CMD_CLSE -> return@coroutineScope closeResult((highest * 100L) / fileSize)
                         AdbWire.CMD_WRTE -> {
-                            sendFrame(AdbWire.CMD_OKAY, localId, remoteId, ByteArray(0), timeoutMs)
+                            sendFrame(AdbWire.CMD_OKAY, localId, remoteId, EMPTY_BYTES, timeoutMs)
                             val token = String(frame.payload, Charsets.US_ASCII).trim()
                             if (token == "DONEDONE") {
                                 onStatus("AWAITING_VISUAL_STATUS_0")

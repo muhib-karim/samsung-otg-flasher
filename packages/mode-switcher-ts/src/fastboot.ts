@@ -30,8 +30,11 @@ export function patchVbmetaDisableVerity(vbmetaBytes: Uint8Array): Uint8Array {
 }
 
 async function sha256HexBytes(data: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(data.byteLength); copy.set(data);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", copy);
+  const src: BufferSource =
+    data.buffer instanceof ArrayBuffer
+      ? (data as Uint8Array<ArrayBuffer>)
+      : new Uint8Array(data);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", src);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 

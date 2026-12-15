@@ -2,6 +2,20 @@
 
 All notable changes to **Universal Android Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+### Fat-LTO Rust/WASM & C-ABI Protocol Accelerator (`rust/flasher-fast`) & Deep USB/Protocol Hardening
+- **New `rust/flasher-fast` Crate (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`):**
+  - Implements SIMD-friendly **CRC-32 IEEE**, **ADB payload checksum**, **MD5**, **SHA-256** (one-shot & streaming), **XXH32**, **Odin/LOKE PIT binary parser**, **USTAR TAR + POSIX checksum + MD5 trailer scanner**, **Android Sparse (`0xED26FF3A`) validator**, **LZ4 frame validator + doubling `extend_from_within` block decompressor**, and **Fastboot packet classifier** with both **C-ABI (`ffi.rs`)** for native/JNI parity and **WebAssembly (`wasm.rs`, `81.8 KB` `.wasm`)** for Node/WebUSB.
+  - Integrated into `@universal-android-flasher/loke-protocol` (`src/fast.ts`) with a **100%-parity pure-JS fallback** toggleable via `FLASHER_FAST_BACKEND=auto|wasm|js` (or `setFastBackendMode()`), CSP-safe dynamic loading (zero `eval`/`new Function`), and automatic compute-vs-boundary routing in `auto` mode.
+  - Measured **`2.22x–12.96x` Rust/WASM speedups** over pure JS (`LZ4 4 MiB × 10`: `100.60 → 7.76 ms` / `1.62 ms` native; `MD5 16 MiB`: `262.41 → 33.29 ms`; `SHA-256 16 MiB`: `297.16 → 65.98 ms` / `10.63 ms` native; `CRC-32 16 MiB`: `42.33 → 11.72 ms`; `TAR scan`: `83.70 → 35.21 ms`; `ADB checksum 16 MiB`: `15.27 → 6.87 ms`), verified with bit-exact parity tests across both `js` and `wasm` backends.
+- **WebUSB, OPFS & TypeScript Protocol Audit (`apps/web-flasher`, `packages/*`):**
+  - Added strict **`Content-Security-Policy`** (`script-src 'self' 'wasm-unsafe-eval'; object-src 'none'`) and `referrer="no-referrer"` headers to `apps/web-flasher/index.html`.
+  - Eliminated redundant full-chunk `Uint8Array` copies in `WebUsbBulkTransport.bulkOut()`, `opfs.ts` streaming writes, and `fastboot.ts::sha256HexBytes()`, hoisted `EMPTY_ZLP` / `EMPTY_BYTES`, routed `opfs.ts::hashFileStream()` through `createFastStreamingSha256()`, added a deadline + empty-read guard to `BufferedUsbReader.readExact()`, and hardened `sparse.ts` with chunk bounds validation, 4-byte unrolled `isZeroBlock`, and AOSP `CHUNK_TYPE_CRC32 (0xCAC4)` handling.
+- **Android Kotlin OTG & Protocol Audit (`android/*`):**
+  - Added zero-copy `UsbBulkTransport.bulkOut(data, offset, length, timeoutMs)` implemented directly via `UsbDeviceConnection.bulkTransfer(..., offset, ...)` in `AndroidUsbBulkTransport`, eliminating 512 KB `copyOfRange` allocations in `FastbootProtocol.kt`.
+  - Hardened `ArtifactDownloader.kt::tryParallelRangeDownload()` to enforce HTTPS-only URLs with `instanceFollowRedirects = false` and exact segment-length verification (`writePos == rangeEnd + 1L`), closed `ParcelFileDescriptor`/`FileInputStream` leaks on `content://` channel errors, and replaced `"%02x".format(it)` hex loops with fast lookup-table `SamsungSafetyValidator.toHexLower()`.
+  - Hardened `SparseImageCodec.kt` (bounds checks, `CHUNK_TYPE_CRC32`, reusable 12-byte header buffer, hoisted `ZERO_4`, 4-byte unrolled `isZeroBlock`), released claimed CDC control interfaces on `dataIf` claim failure in `AndroidUsbHelper`, and hoisted hot regexes & `EMPTY_BYTES` across `ModeSwitcher.kt`, `AdbSideloadAndInspector.kt`, `ShizukuUsbController.kt`, `DeviceRegistry.kt`, and `OsCatalog.kt`.
+
 ## [v2.1.0] - 2026-12-16
 ### Complete Repository, Brand, Domain & Package Alignment (`universal-android-flasher`)
 - **Official GitHub Repository & Site Alignment:** Renamed repository to [`muhib-karim/universal-android-flasher`](https://github.com/muhib-karim/universal-android-flasher), live WebUSB site & Sharded Edge Catalog CDN to [`https://muhib-karim.github.io/universal-android-flasher/`](https://muhib-karim.github.io/universal-android-flasher/), and updated GitHub About metadata and topics.

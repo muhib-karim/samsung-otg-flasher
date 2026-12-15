@@ -21,21 +21,38 @@ object SparseImageCodec {
     const val CHUNK_TYPE_RAW: Short = 0xCAC1.toShort()
     const val CHUNK_TYPE_FILL: Short = 0xCAC2.toShort()
     const val CHUNK_TYPE_DONT_CARE: Short = 0xCAC3.toShort()
+    const val CHUNK_TYPE_CRC32: Short = 0xCAC4.toShort()
+    private val ZERO_4 = ByteArray(4)
 
     fun isSparseImage(bytes: ByteArray): Boolean =
         bytes.size >= FILE_HEADER_SIZE &&
             ByteBuffer.wrap(bytes, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int == SPARSE_MAGIC
 
     private fun isZeroBlock(raw: ByteArray, offset: Int, len: Int): Boolean {
+        var i = offset
         val end = offset + len
-        for (i in offset until end) if (raw[i] != 0.toByte()) return false
+        val end4 = end - ((end - i) and 3)
+        while (i < end4) {
+            if ((raw[i].toInt() or raw[i + 1].toInt() or raw[i + 2].toInt() or raw[i + 3].toInt()) != 0) return false
+            i += 4
+        }
+        while (i < end) {
+            if (raw[i] != 0.toByte()) return false
+            i++
+        }
         return true
     }
 
-    private fun putChunkHeader(out: ByteArrayOutputStream, type: Short, blocks: Int, payloadBytes: Int) {
-        val h = ByteBuffer.allocate(CHUNK_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN)
-            .putShort(type).putShort(0).putInt(blocks).putInt(CHUNK_HEADER_SIZE + payloadBytes).array()
-        out.write(h)
+    private fun putChunkHeader(out: ByteArrayOutputStream, hdrBuf: ByteArray, type: Short, blocks: Int, payloadBytes: Int) {
+        val t = type.toInt()
+        val total = CHUNK_HEADER_SIZE + payloadBytes
+        hdrBuf[0] = (t and 0xFF).toByte(); hdrBuf[1] = ((t ushr 8) and 0xFF).toByte()
+        hdrBuf[2] = 0; hdrBuf[3] = 0
+        hdrBuf[4] = (blocks and 0xFF).toByte(); hdrBuf[5] = ((blocks ushr 8) and 0xFF).toByte()
+        hdrBuf[6] = ((blocks ushr 16) and 0xFF).toByte(); hdrBuf[7] = ((blocks ushr 24) and 0xFF).toByte()
+        hdrBuf[8] = (total and 0xFF).toByte(); hdrBuf[9] = ((total ushr 8) and 0xFF).toByte()
+        hdrBuf[10] = ((total ushr 16) and 0xFF).toByte(); hdrBuf[11] = ((total ushr 24) and 0xFF).toByte()
+        out.write(hdrBuf, 0, CHUNK_HEADER_SIZE)
     }
 
     private fun buildSparseFile(totalBlocks: Int, blockSize: Int, chunkCount: Int, body: ByteArray): ByteArray {
@@ -68,11 +85,12 @@ object SparseImageCodec {
         val result = mutableListOf<ByteArray>()
         var blk = 0
 
+        val hdrBuf = ByteArray(CHUNK_HEADER_SIZE)
         while (blk < totalBlocks) {
             val body = ByteArrayOutputStream()
             var chunks = 0
             if (blk > 0) {
-                putChunkHeader(body, CHUNK_TYPE_DONT_CARE, blk, 0)
+                putChunkHeader(body, hdrBuf, CHUNK_TYPE_DONT_CARE, blk, 0)
                 chunks++
             }
             val startBlk = blk
@@ -88,8 +106,8 @@ object SparseImageCodec {
                         if (!isZeroBlock(raw, nOff, min(blockSize, raw.size - nOff))) break
                         run++
                     }
-                    putChunkHeader(body, CHUNK_TYPE_FILL, run, 4)
-                    body.write(ByteArray(4))
+                    putChunkHeader(body, hdrBuf, CHUNK_TYPE_FILL, run, 4)
+                    body.write(ZERO_4)
                     chunks++
                     blk += run
                 } else {
@@ -105,7 +123,7 @@ object SparseImageCodec {
                         if (isZeroBlock(raw, nOff, min(blockSize, raw.size - nOff))) break
                         run++
                     }
-                    putChunkHeader(body, CHUNK_TYPE_RAW, run, run * blockSize)
+                    putChunkHeader(body, hdrBuf, CHUNK_TYPE_RAW, run, run * blockSize)
                     for (i in 0 until run) {
                         val rOff = (blk + i) * blockSize
                         val rLen = min(blockSize, raw.size - rOff)
@@ -117,7 +135,7 @@ object SparseImageCodec {
                 }
             }
             if (blk < totalBlocks) {
-                putChunkHeader(body, CHUNK_TYPE_DONT_CARE, totalBlocks - blk, 0)
+                putChunkHeader(body, hdrBuf, CHUNK_TYPE_DONT_CARE, totalBlocks - blk, 0)
                 chunks++
             }
             result.add(buildSparseFile(totalBlocks, blockSize, chunks, body.toByteArray()))
@@ -145,19 +163,24 @@ object SparseImageCodec {
             val nChunks = bb.int
             var pos = fileHdrSz
             var outBlk = 0
-            repeat(nChunks) {
+            repeat(nChunks) { idx ->
+                require(pos + chunkHdrSz <= sparse.size) { "Truncated sparse chunk header #$idx" }
                 bb.position(pos)
                 val cType = bb.short
                 bb.short // reserved
                 val cBlks = bb.int
                 val cTotalSz = bb.int
+                require(cTotalSz >= chunkHdrSz && pos + cTotalSz <= sparse.size) { "Truncated sparse chunk payload #$idx" }
+                require(outBlk + cBlks <= totalBlocks) { "Sparse chunk #$idx exceeds totalBlocks ($totalBlocks)" }
                 val dataOff = pos + chunkHdrSz
                 when (cType) {
                     CHUNK_TYPE_RAW -> {
                         val len = cBlks * blockSize
+                        require(dataOff + len <= pos + cTotalSz) { "RAW chunk #$idx length mismatch" }
                         System.arraycopy(sparse, dataOff, out, outBlk * blockSize, len)
                     }
                     CHUNK_TYPE_FILL -> {
+                        require(dataOff + 4 <= pos + cTotalSz) { "FILL chunk #$idx missing 4-byte pattern" }
                         val b0 = sparse[dataOff]; val b1 = sparse[dataOff + 1]
                         val b2 = sparse[dataOff + 2]; val b3 = sparse[dataOff + 3]
                         val start = outBlk * blockSize
@@ -167,7 +190,7 @@ object SparseImageCodec {
                             while (p < end) { out[p] = b0; out[p + 1] = b1; out[p + 2] = b2; out[p + 3] = b3; p += 4 }
                         }
                     }
-                    CHUNK_TYPE_DONT_CARE -> Unit
+                    CHUNK_TYPE_DONT_CARE, CHUNK_TYPE_CRC32 -> Unit
                     else -> error("Unsupported sparse chunk type: 0x${(cType.toInt() and 0xFFFF).toString(16)}")
                 }
                 outBlk += cBlks

@@ -14,6 +14,7 @@ export const SPARSE_DEFAULT_BLOCK_SIZE = 4096;
 export const CHUNK_TYPE_RAW = 0xcac1;
 export const CHUNK_TYPE_FILL = 0xcac2;
 export const CHUNK_TYPE_DONT_CARE = 0xcac3;
+export const CHUNK_TYPE_CRC32 = 0xcac4;
 
 export function isSparseImage(bytes: Uint8Array): boolean {
   if (bytes.byteLength < SPARSE_FILE_HEADER_SIZE) return false;
@@ -21,8 +22,13 @@ export function isSparseImage(bytes: Uint8Array): boolean {
 }
 
 function isZeroBlock(raw: Uint8Array, offset: number, len: number): boolean {
+  let i = offset;
   const end = offset + len;
-  for (let i = offset; i < end; i++) if (raw[i] !== 0) return false;
+  const end4 = end - ((end - i) & 3);
+  for (; i < end4; i += 4) {
+    if ((raw[i]! | raw[i + 1]! | raw[i + 2]! | raw[i + 3]!) !== 0) return false;
+  }
+  for (; i < end; i++) if (raw[i] !== 0) return false;
   return true;
 }
 
@@ -142,20 +148,25 @@ export function decodeSparseChunks(chunks: Uint8Array[]): Uint8Array {
     let pos = fileHdrSz;
     let outBlk = 0;
     for (let i = 0; i < nChunks; i++) {
+      if (pos + chunkHdrSz > sparse.byteLength) throw new Error(`Truncated sparse chunk header #${i}`);
       const cType = v.getUint16(pos, true);
       const cBlks = v.getUint32(pos + 4, true);
       const cTotalSz = v.getUint32(pos + 8, true);
+      if (cTotalSz < chunkHdrSz || pos + cTotalSz > sparse.byteLength) throw new Error(`Truncated sparse chunk payload #${i}`);
+      if (outBlk + cBlks > totalBlocks) throw new Error(`Sparse chunk #${i} exceeds totalBlocks (${totalBlocks})`);
       const dataOff = pos + chunkHdrSz;
       if (cType === CHUNK_TYPE_RAW) {
         const len = cBlks * blockSize;
+        if (dataOff + len > pos + cTotalSz) throw new Error(`RAW chunk #${i} size mismatch`);
         out.set(sparse.subarray(dataOff, dataOff + len), outBlk * blockSize);
       } else if (cType === CHUNK_TYPE_FILL) {
+        if (dataOff + 4 > pos + cTotalSz) throw new Error(`FILL chunk #${i} missing 4-byte pattern`);
         const b0 = sparse[dataOff]!, b1 = sparse[dataOff + 1]!, b2 = sparse[dataOff + 2]!, b3 = sparse[dataOff + 3]!;
         if (b0 || b1 || b2 || b3) {
           const start = outBlk * blockSize, end = start + cBlks * blockSize;
           for (let p = start; p < end; p += 4) { out[p] = b0; out[p + 1] = b1; out[p + 2] = b2; out[p + 3] = b3; }
         }
-      } else if (cType !== CHUNK_TYPE_DONT_CARE) {
+      } else if (cType !== CHUNK_TYPE_DONT_CARE && cType !== CHUNK_TYPE_CRC32) {
         throw new Error(`Unsupported sparse chunk type: 0x${cType.toString(16)}`);
       }
       outBlk += cBlks;

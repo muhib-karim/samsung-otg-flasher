@@ -73,6 +73,20 @@ Measured on cloud Linux (`Node 22` / `Python 3.12` / `Gradle 8.10.2` / headless 
 | **Android APK Footprint (R8 + Resource Shrinking)** | `6.58 MB` (`v0.7.0`) | **`~1.29 MB`** (`v2.0.0`) | **`~80% smaller`** · same permanent signing cert |
 | **Browser ROM Sideload RAM (OPFS)** | `~2.4 GB` peak JS RAM on 1.2 GB ROM | **`<4 MB` constant RAM** (`OPFS` + `StreamingSha256`) | **Zero OOM crashes** + instant cached reuse |
 
+### Fat-LTO Rust/WASM & C-ABI Accelerator (`rust/flasher-fast`)
+
+An optional zero-dependency-fallback fat-LTO Rust accelerator (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`) provides bit-exact Rust/WASM (`pkg-node` / `pkg-web`, `81.8 KB` `.wasm`) and C-ABI (`ffi.rs`) protocol & digest kernels with an automatic **100%-parity pure-JS fallback** toggleable via `FLASHER_FAST_BACKEND=auto|wasm|js` (or `setFastBackendMode()`):
+
+| Workload (`node scripts/bench-flasher-fast.mjs` · `cargo run --release --example bench_flasher`) | Pure-JS Fallback | Rust/WASM (`pkg-node`) | Native Rust (fat LTO) | WASM / Native Speedup |
+| :--- | ---: | ---: | ---: | ---: |
+| **LZ4 block decompress** *(4 MiB × 10)* | `100.602 ms` | **`7.760 ms`** | **`1.622 ms`** | **`12.96x`** / **`62.0x`** |
+| **MD5 digest** *(16 MiB)* | `262.414 ms` | **`33.288 ms`** | **`32.458 ms`** | **`7.88x`** / **`8.08x`** |
+| **SHA-256 digest** *(16 MiB)* | `297.155 ms` | **`65.978 ms`** | **`10.628 ms`** | **`4.50x`** / **`28.0x`** |
+| **Streaming SHA-256** *(16 MiB in 4 MiB slices)* | `297.197 ms` | **`67.094 ms`** | — | **`4.43x`** |
+| **CRC-32 IEEE** *(16 MiB)* | `42.328 ms` | **`11.720 ms`** | **`2.197 ms`** | **`3.61x`** / **`19.3x`** |
+| **TAR USTAR + checksum scan** *(2,000 × 16 entries)* | `83.698 ms` | **`35.213 ms`** | **`8.115 ms`** *(scaled from 10k)* | **`2.38x`** / **`10.3x`** |
+| **ADB payload checksum** *(16 MiB)* | `15.271 ms` | **`6.874 ms`** | **`1.596 ms`** | **`2.22x`** / **`9.57x`** |
+
 ---
 
 ## 4-Step Zero-Brick Flashing Workflow
@@ -161,7 +175,8 @@ Every major regional lock and brick vector is enforced in code and documented in
 | `packages/mode-switcher-ts` & `android/mode-switcher` | 29-VID universal USB classifier, persisted AOSP 524-byte ADB RSA auth, ADB Device Inspector (CPU ABI, A/B, Treble, VNDK, dynamic partitions), multi-partition Fastboot + `fastbootd` + AVB0 `vbmeta` + OEM unlock key client, Samsung `AT+SUDDLMOD`, and `sideload-host` streaming engine. |
 | `packages/os-catalog-ts` & `android/os-catalog` | 25+ OEM `DeviceRegistry`, live `LineageWiki` YAML hardware spec parser, 38-OEM/370+ device directory, 12 live OS parsers + Project Treble GSI + MindTheGapps resolver, and Pre-Flight Safety Engine. |
 | `android/app` | Native Kotlin + Jetpack Compose Phone-to-Phone USB OTG APK with Shizuku auto USB-C host switching, SAF Download Folder manager, automatic SHA-256 in-app updater, and About/Feedback/License UI. |
-| `apps/web-flasher` | React + Vite WebUSB Installer deployed to GitHub Pages with zero-RAM local file streaming and live release download stats. |
+| `apps/web-flasher` | React + Vite WebUSB Installer deployed to GitHub Pages with strict CSP, zero-copy WebUSB/OPFS streaming, and live release download stats. |
+| `rust/flasher-fast` | Optional fat-LTO Rust/WASM (`wasm-bindgen`) & C-ABI (`ffi.rs`) accelerator for CRC-32, MD5, SHA-256, XXH32, Odin PIT, USTAR TAR, Android Sparse, LZ4 block/frame, ADB checksum, and Fastboot packet classification (with 100%-parity pure-JS fallback). |
 
 ### Build & Test Locally
 
@@ -175,6 +190,18 @@ npm run test
 ```bash
 cd android
 gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleRelease
+```
+
+```bash
+# Optional: build & benchmark the fat-LTO Rust/WASM + C-ABI accelerator
+cd rust/flasher-fast
+cargo test --release
+cargo clippy --all-targets -- -D warnings
+cargo run --release --example bench_flasher
+wasm-pack build --release --target nodejs --out-dir pkg-node -- --features wasm
+cd ../..
+FLASHER_FAST_BACKEND=js npm run test && FLASHER_FAST_BACKEND=wasm npm run test
+node scripts/bench-flasher-fast.mjs
 ```
 
 ---

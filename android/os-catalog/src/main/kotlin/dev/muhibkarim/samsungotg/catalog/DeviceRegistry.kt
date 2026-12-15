@@ -50,6 +50,9 @@ data class DeviceProfileMeta(
 }
 
 object DeviceRegistry {
+    private val TOKEN_SPLIT_REGEX = Regex("[^a-z0-9]+")
+    private val CARRIER_LOCKED_REGEX = Regex("^[GNSAEFM]\\d{3}(U|U1|W|J|D)$")
+    private val CHINA_HK_SNAPDRAGON_REGEX = Regex("^[GNS]\\d{3}0$")
     private data class SamsungModelEntry(val codename: String, val displayName: String, val buttonStyle: SamsungButtonStyle, val exynos9820Baseline: Boolean = false)
     private data class VendorRule(val method: UnlockMethodType, val note: String, val warnings: List<String>)
 
@@ -104,7 +107,7 @@ object DeviceRegistry {
     fun inferSamsungCodenameFromModel(model: String): String? = SAMSUNG_MODELS[SamsungSafetyValidator.normalizeModelCode(model)]?.codename
 
     fun inferSamsungFromFilename(filename: String): Pair<String, String>? {
-        val tokens = filename.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotBlank() }.toSet()
+        val tokens = filename.lowercase().split(TOKEN_SPLIT_REGEX).filter { it.isNotBlank() }.toSet()
         return SAMSUNG_MODELS.entries.firstOrNull { (_, e) -> e.codename in tokens }?.let { (k, e) -> "SM-$k" to e.codename }
     }
 
@@ -124,12 +127,12 @@ object DeviceRegistry {
         val norm = SamsungSafetyValidator.normalizeModelCode(model)
         val c = codename.trim().lowercase()
         return upper.startsWith("SC-") || upper.startsWith("SCG") || upper.startsWith("SCV") ||
-            Regex("^[GNSAEFM]\\d{3}(U|U1|W|J|D)$").matches(norm) ||
+            CARRIER_LOCKED_REGEX.matches(norm) ||
             (c.endsWith("q") && (c.startsWith("beyond") || c.startsWith("d1") || c.startsWith("d2")) && !norm.endsWith("0"))
     }
 
     fun isNorthAmericanLockedSamsung(model: String, codename: String): Boolean = isCarrierLockedSamsung(model, codename)
-    fun isChinaHkSnapdragonSamsung(model: String): Boolean = Regex("^[GNS]\\d{3}0$").matches(SamsungSafetyValidator.normalizeModelCode(model))
+    fun isChinaHkSnapdragonSamsung(model: String): Boolean = CHINA_HK_SNAPDRAGON_REGEX.matches(SamsungSafetyValidator.normalizeModelCode(model))
 
     private fun vendorRule(vendor: String): VendorRule = when (vendor.lowercase()) {
         "google" -> VendorRule(UnlockMethodType.FASTBOOT_DIRECT, "Google Store / global unlocked Pixels unlock directly via Fastboot ('OEM unlocking' toggle + volume confirmation).", listOf(

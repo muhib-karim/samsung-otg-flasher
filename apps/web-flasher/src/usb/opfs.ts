@@ -5,6 +5,8 @@
  * buffering 2x the file size in JS heap) and caches verified artifacts across sessions.
  */
 
+import { createFastStreamingSha256 } from "@universal-android-flasher/loke-protocol";
+
 export interface OpfsCacheEntry {
   name: string;
   sizeBytes: number;
@@ -94,9 +96,9 @@ export async function streamResponseToOpfs(
       const { done, value } = await reader.read();
       if (done) break;
       if (value) {
-        const copy = new Uint8Array(value.byteLength);
-        copy.set(value);
-        await writable.write(copy);
+        const chunk: Uint8Array<ArrayBuffer> =
+          value.buffer instanceof ArrayBuffer ? (value as Uint8Array<ArrayBuffer>) : new Uint8Array(value);
+        await writable.write(chunk);
         loaded += value.byteLength;
         onProgress?.(loaded, total);
       }
@@ -119,7 +121,7 @@ export async function hashFileSha256(file: File): Promise<string> {
     const digest = await crypto.subtle.digest("SHA-256", buf);
     return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
   }
-  const hasher = new StreamingSha256();
+  const hasher = createFastStreamingSha256();
   const SLICE = 4 * 1024 * 1024;
   for (let off = 0; off < file.size; off += SLICE) {
     const chunk = new Uint8Array(await file.slice(off, Math.min(file.size, off + SLICE)).arrayBuffer());

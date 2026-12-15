@@ -1,5 +1,6 @@
 package dev.muhibkarim.samsungotg.modeswitcher
 
+import dev.muhibkarim.samsungotg.loke.SamsungSafetyValidator
 import dev.muhibkarim.samsungotg.loke.UsbBulkTransport
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -98,7 +99,7 @@ class FastbootClient(
             throw FastbootException("REQUIRES_FASTBOOTD", "Flashing '$norm' (Project Treble GSI) requires userspace fastbootd ('fastboot reboot fastboot') first.")
         }
         require(imageBytes.isNotEmpty()) { "Refusing to flash empty image to '$norm'" }
-        val actualSha = MessageDigest.getInstance("SHA-256").digest(imageBytes).joinToString("") { "%02x".format(it) }
+        val actualSha = SamsungSafetyValidator.sha256Hex(imageBytes)
         if (expectedSha256Hex != null && !actualSha.equals(expectedSha256Hex.trim(), ignoreCase = true)) {
             throw FastbootException("SHA256_MISMATCH", "Image SHA-256 mismatch before Fastboot write (aborted safely).")
         }
@@ -125,8 +126,7 @@ class FastbootClient(
             while (offset < payload.size) {
                 currentCoroutineContext().ensureActive()
                 val len = min(bulkChunk, payload.size - offset)
-                val slice = if (offset == 0 && len == payload.size) payload else payload.copyOfRange(offset, offset + len)
-                transport.bulkOut(slice, 15_000)
+                transport.bulkOut(payload, offset, len, 15_000)
                 offset += len
                 wireSent += len
                 onProgress?.invoke(FastbootFlashProgress(norm, min(total, (wireSent * total) / totalWire), total, "SENDING"))

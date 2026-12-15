@@ -41,6 +41,19 @@ data class CatalogFetchResult(val entries: List<OsCatalogEntry>, val sourceError
 object OsCatalogParsers {
     private val HEX64 = Regex("^[0-9a-fA-F]{64}$")
     private val DATE8 = Regex("20\\d{6}")
+    private val WS_REGEX = Regex("\\s+")
+    private val KBD_TAG_REGEX = Regex("</?kbd>", RegexOption.IGNORE_CASE)
+    private val TO_PC_USB_REGEX = Regex("\\bto(?: a)? PC via USB cable\\b", RegexOption.IGNORE_CASE)
+    private val TO_PC_REGEX = Regex("\\bto(?: a)? PC\\b", RegexOption.IGNORE_CASE)
+    private val PC_WORD_REGEX = Regex("\\bPC\\b")
+    private val BOOT_STACK_REGEX = Regex("partitions:\\s*\\[([^\\]]+)\\]")
+    private val REQ_FW_REGEX = Regex("version:\\s*['\"]?([0-9.]+)['\"]?")
+    private val VER_V_REGEX = Regex("-v(\\d+)")
+    private val VER_DASH_REGEX = Regex("-(\\d{2})\\.\\d+-")
+    private val BUILD_ID_REGEX = Regex("^\\d{8,12}$")
+    private val FUS_TRIPLET_REGEX = Regex("<latest[^>]*>([^<]+)</latest>", RegexOption.IGNORE_CASE)
+    private val FUS_OS_REGEX = Regex("<latest[^>]*o=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE)
+    private val YAAP_VER_REGEX = Regex("YAAP-(\\d+)", RegexOption.IGNORE_CASE)
     private val WORD_VERSIONS = mapOf("seventeen" to 17, "sixteen" to 16, "fifteen" to 15, "fourteen" to 14, "thirteen" to 13, "twelve" to 12)
 
     private fun JsonObject.str(k: String): String = get(k)?.takeIf { !it.isJsonNull }?.asString.orEmpty()
@@ -56,13 +69,13 @@ object OsCatalogParsers {
     private fun parseWordAndroid(raw: String): Int = raw.trim().lowercase().let { WORD_VERSIONS[it] ?: it.toIntOrNull() ?: 14 }
     private fun extractGhSha256(a: JsonObject): String? = a.str("digest").takeIf { it.startsWith("sha256:", ignoreCase = true) }?.substringAfter(":")?.trim()?.lowercase()
 
-    fun parseSha256SumText(text: String): String? = text.trim().split(Regex("\\s+")).firstOrNull()?.takeIf { HEX64.matches(it) }?.lowercase()
+    fun parseSha256SumText(text: String): String? = text.trim().split(WS_REGEX).firstOrNull()?.takeIf { HEX64.matches(it) }?.lowercase()
 
     private fun sanitizeWikiInstructions(raw: String): String = raw
-        .replace(Regex("</?kbd>", RegexOption.IGNORE_CASE), "").replace("*", "")
-        .replace(Regex("\\bto(?: a)? PC via USB cable\\b", RegexOption.IGNORE_CASE), "via USB cable")
-        .replace(Regex("\\bto(?: a)? PC\\b", RegexOption.IGNORE_CASE), "via USB")
-        .replace(Regex("\\bPC\\b"), "USB host").replace(Regex("\\s+"), " ").trim().trim('\'', '"')
+        .replace(KBD_TAG_REGEX, "").replace("*", "")
+        .replace(TO_PC_USB_REGEX, "via USB cable")
+        .replace(TO_PC_REGEX, "via USB")
+        .replace(PC_WORD_REGEX, "USB host").replace(WS_REGEX, " ").trim().trim('\'', '"')
 
     fun parseLineageWikiYaml(codename: String, yaml: String): DeviceHardwareSpec? {
         if (yaml.isBlank()) return null
@@ -71,10 +84,10 @@ object OsCatalogParsers {
         if (name.isBlank() && vendor.isBlank()) return null
         val models = field("models").takeIf { it.startsWith("[") && it.endsWith("]") }
             ?.removeSurrounding("[", "]")?.split(",")?.map { it.trim().trim('\'', '"') }?.filter { it.isNotEmpty() }.orEmpty()
-        val bootStack = Regex("partitions:\\s*\\[([^\\]]+)\\]").find(field("before_recovery_install"))?.groupValues?.get(1)
+        val bootStack = BOOT_STACK_REGEX.find(field("before_recovery_install"))?.groupValues?.get(1)
             ?.split(",")?.map { it.trim().trim('\'', '"').lowercase() }?.filter { it.isNotEmpty() }.orEmpty()
         val beforeInst = field("before_install")
-        val reqFw = if (beforeInst.contains("needs_specific_android_fw", ignoreCase = true)) Regex("version:\\s*['\"]?([0-9.]+)['\"]?").find(beforeInst)?.groupValues?.get(1) else null
+        val reqFw = if (beforeInst.contains("needs_specific_android_fw", ignoreCase = true)) REQ_FW_REGEX.find(beforeInst)?.groupValues?.get(1) else null
         return DeviceHardwareSpec(
             codename.trim(), name, vendor, models, field("install_method"),
             field("recovery_partition_name").ifBlank { "recovery" }.lowercase(), bootStack,
@@ -273,7 +286,7 @@ object OsCatalogParsers {
         val filename = item.str("filename").ifBlank { return emptyList() }
         val url = item.str("url").ifBlank { return emptyList() }
         val ver = item.str("version").removePrefix("v")
-        val androidVer = ver.substringBefore('.').toIntOrNull() ?: Regex("-v(\\d+)").find(filename)?.groupValues?.get(1)?.toIntOrNull() ?: 16
+        val androidVer = ver.substringBefore('.').toIntOrNull() ?: VER_V_REGEX.find(filename)?.groupValues?.get(1)?.toIntOrNull() ?: 16
         val date = fmtEpoch(item.lng("datetime")).ifBlank { dateFromName(filename) }
         val sha = item.str("id").takeIf { HEX64.matches(it) }?.lowercase()
         val meta = DeviceRegistry.resolve(codename)
@@ -352,7 +365,7 @@ object OsCatalogParsers {
             val url = a.str("browser_download_url").ifBlank { return@mapNotNull null }
             if (!name.lowercase().contains(archToken) || (!name.endsWith(".img.xz") && !name.endsWith(".img"))) return@mapNotNull null
             val isGapps = name.contains("gapps", true)
-            val androidVer = Regex("-(\\d{2})\\.\\d+-").find(name)?.groupValues?.get(1)?.toIntOrNull() ?: 16
+            val androidVer = VER_DASH_REGEX.find(name)?.groupValues?.get(1)?.toIntOrNull() ?: 16
             OsCatalogEntry(
                 "treble-gsi-$codename-$archToken-${if (isGapps) "gapps" else "vanilla"}-$tag", "Project Treble GSI",
                 "Universal AOSP $androidVer GSI (${if (isGapps) "Google Play Built-In" else "De-Googled Vanilla"})",
@@ -398,10 +411,10 @@ object OsCatalogParsers {
     }
 
     fun parseGrapheneOsChannel(codename: String, channelText: String): List<OsCatalogEntry> {
-        val parts = channelText.trim().split(Regex("\\s+"))
+        val parts = channelText.trim().split(WS_REGEX)
         if (parts.size < 3) return emptyList()
         val buildId = parts[0]; val code = parts[2].lowercase()
-        if (code != codename.lowercase() || !Regex("^\\d{8,12}$").matches(buildId)) return emptyList()
+        if (code != codename.lowercase() || !BUILD_ID_REGEX.matches(buildId)) return emptyList()
         return listOf(OsCatalogEntry(
             "grapheneos-$code-$buildId", "GrapheneOS", "GrapheneOS $buildId (Official Stable · Pixel Only)", buildId, 16,
             fmtEpoch(parts[1].toLongOrNull() ?: 0L).ifBlank { buildId.take(8) }, code, tier = OsTier.TIER_1_VERIFIED,
@@ -417,8 +430,8 @@ object OsCatalogParsers {
     }
 
     fun parseSamsungFotaXml(model: String, csc: String, xml: String): OsCatalogEntry? {
-        val versionTriplet = Regex("<latest[^>]*>([^<]+)</latest>", RegexOption.IGNORE_CASE).find(xml)?.groupValues?.get(1)?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        val androidVer = Regex("<latest[^>]*o=['\"]([^'\"]+)['\"]", RegexOption.IGNORE_CASE).find(xml)?.groupValues?.get(1)?.toIntOrNull() ?: 12
+        val versionTriplet = FUS_TRIPLET_REGEX.find(xml)?.groupValues?.get(1)?.trim()?.takeIf(String::isNotEmpty) ?: return null
+        val androidVer = FUS_OS_REGEX.find(xml)?.groupValues?.get(1)?.toIntOrNull() ?: 12
         val norm = SamsungSafetyValidator.normalizeModelCode(model)
         val pda = versionTriplet.substringBefore('/')
         return OsCatalogEntry(
@@ -543,7 +556,7 @@ object OsCatalogParsers {
     fun parseYaap(codename: String, json: String): List<OsCatalogEntry> {
         val item = firstArrayObj(json, "response") ?: return emptyList()
         val fn = item.str("filename"); if (fn.isBlank()) return emptyList()
-        val av = Regex("YAAP-(\\d+)", RegexOption.IGNORE_CASE).find(fn)?.groupValues?.get(1)?.toIntOrNull() ?: 15
+        val av = YAAP_VER_REGEX.find(fn)?.groupValues?.get(1)?.toIntOrNull() ?: 15
         val low = codename.trim().lowercase()
         return listOf(OsCatalogEntry(
             "yaap-$low-a$av-${dateFromName(fn)}", "YAAP", "YAAP $av (Android $av · Official)",

@@ -9,6 +9,8 @@ import kotlin.math.min
 
 interface UsbBulkTransport {
     suspend fun bulkOut(data: ByteArray, timeoutMs: Int = 5000): Int
+    suspend fun bulkOut(data: ByteArray, offset: Int, length: Int, timeoutMs: Int = 5000): Int =
+        bulkOut(if (offset == 0 && length == data.size) data else data.copyOfRange(offset, offset + length), timeoutMs)
     suspend fun bulkIn(length: Int, timeoutMs: Int = 5000): ByteArray
     val requiresControlZlp: Boolean get() = false
     suspend fun sendZlp(timeoutMs: Int = 5000) {}
@@ -261,7 +263,19 @@ object SamsungSafetyValidator {
         return StockPackageSafetyReport(reasons.isEmpty(), reasons)
     }
 
-    fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
+    fun toHexLower(digest: ByteArray): String {
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
+    }
+
+    fun sha256Hex(bytes: ByteArray): String = toHexLower(MessageDigest.getInstance("SHA-256").digest(bytes))
 }
 
 open class LokeReadOnlyClient(
@@ -299,7 +313,12 @@ open class LokeReadOnlyClient(
         repeat(4) {
             val reply = readNonEmpty(1024, timeoutMs)
             lastAscii = String(reply, Charsets.US_ASCII)
-            if ((reply.size >= 4 && reply.copyOfRange(0, 4).contentEquals(LokePackets.HANDSHAKE_EXPECTED)) ||
+            val matchesLoke = reply.size >= 4 &&
+                reply[0] == LokePackets.HANDSHAKE_EXPECTED[0] &&
+                reply[1] == LokePackets.HANDSHAKE_EXPECTED[1] &&
+                reply[2] == LokePackets.HANDSHAKE_EXPECTED[2] &&
+                reply[3] == LokePackets.HANDSHAKE_EXPECTED[3]
+            if (matchesLoke ||
                 (lastAscii.startsWith("FAIL", ignoreCase = true) && lastAscii.endsWith("LOKE"))
             ) return
             if (!lastAscii.startsWith("FAIL", ignoreCase = true)) {

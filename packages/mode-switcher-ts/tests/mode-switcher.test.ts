@@ -1,3 +1,5 @@
+import { beforeAll } from "vitest";
+import { initFastWasmNode } from "@universal-android-flasher/loke-protocol";
 import { describe, it, expect } from "vitest";
 import {
   SAMSUNG_VID,
@@ -27,6 +29,8 @@ import {
   type UsbDescriptorLike,
 } from "../src/index.js";
 import type { UsbBulkTransport } from "@universal-android-flasher/loke-protocol";
+
+beforeAll(async () => { await initFastWasmNode(); });
 
 describe("Samsung USB descriptor classifier", () => {
   it("classifies ADB, Download Mode, CDC-ACM, and unknown devices", () => {

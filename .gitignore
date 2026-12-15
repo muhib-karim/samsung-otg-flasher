@@ -9,3 +9,13 @@ android/**/build/
 *.keystore
 *.jks
 *.p12
+rust/**/target/
+rust/**/pkg/
+rust/**/pkg-*/
+*.wasm
+*.node
+*.so
+*.dylib
+*.dll
+*.apk
+*.aab
