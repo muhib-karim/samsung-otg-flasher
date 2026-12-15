@@ -73,15 +73,17 @@ jobs:
           fi
           exit "$EC"
       - name: Verify APK signature & compute SHA-256 checksum
-        working-directory: android/app/build/outputs/apk/release
         run: |
-          cp app-release.apk samsung-otg-flasher-v0.4.1-release.apk
-          keytool -printcert -jarfile samsung-otg-flasher-v0.4.1-release.apk | head -n 15
-          sha256sum samsung-otg-flasher-v0.4.1-release.apk > samsung-otg-flasher-v0.4.1-release.apk.sha256
-          cat samsung-otg-flasher-v0.4.1-release.apk.sha256
+          VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts)
+          OUT="android/app/build/outputs/apk/release"
+          APK="samsung-otg-flasher-v${VER}-release.apk"
+          cp "$OUT/app-release.apk" "$OUT/$APK"
+          ls -lh "$OUT/$APK"
+          keytool -printcert -jarfile "$OUT/$APK" | head -n 15
+          (cd "$OUT" && sha256sum "$APK" > "${APK}.sha256" && cat "${APK}.sha256")
       - uses: actions/upload-artifact@v4
         with:
           name: samsung-otg-flasher-apk
           path: |
-            android/app/build/outputs/apk/release/samsung-otg-flasher-v0.4.1-release.apk
-            android/app/build/outputs/apk/release/samsung-otg-flasher-v0.4.1-release.apk.sha256
+            android/app/build/outputs/apk/release/samsung-otg-flasher-v*-release.apk
+            android/app/build/outputs/apk/release/samsung-otg-flasher-v*-release.apk.sha256

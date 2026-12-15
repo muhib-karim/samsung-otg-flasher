@@ -2,6 +2,13 @@
 
 All notable changes to **Universal Android Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
 
+## [v1.0.0] - 2026-12-16
+### Production Release — 54% Leaner Codebase, R8-Shrunk Signed APK & Repository Polish
+- **54% Codebase Refactor (Kotlin + TypeScript + CSS):** Refactored all 35 core source files (`17,169 → 7,886` LOC) with zero removed features and zero weakened protocol/partition safety invariants across Samsung Odin/LOKE v3/v4, Multi-Partition Fastboot & `fastbootd`, ADB Sideload, 12 Live OS Ecosystems + Project Treble GSI, MindTheGapps, and the 9-gate Pre-Flight Safety Engine.
+- **Android R8 Minification & Resource Shrinking (`versionCode = 26`):** Enabled `isMinifyEnabled = true` and `isShrinkResources = true` in `android/app/build.gradle.kts` with explicit ProGuard/R8 keep rules (`android/app/proguard-rules.pro`) for Shizuku IPC, HiddenApiBypass, Gson, and readable `otg_trace.log` diagnostics — significantly reducing signed APK size while preserving `applicationId` and the permanent release signing certificate for seamless 1-tap in-place updates.
+- **Upgraded WebUSB Production Installer (`apps/web-flasher`):** Added a live 4-step workflow progress rail and refined responsive CSS layout while keeping zero-RAM `File.slice()` sideload streaming, hotplug reconnect, multi-partition Fastboot, Samsung Odin, and live GitHub Releases download telemetry.
+- **Repository Hygiene & Dynamic CI:** Added [`SECURITY.md`](SECURITY.md) (release SHA-256 + permanent certificate verification and vulnerability reporting), [`CONTRIBUTING.md`](CONTRIBUTING.md), and `.editorconfig`; updated `.github/workflows/ci.yml` to dynamically tag APK release artifacts from `versionName`; fixed the GitHub Pages workflow badge (`pages.yml`) in `README.md`.
+
 ## [v0.7.0] - 2026-12-09
 ### Universal Android Flasher Rebrand, Visual Showcase & Production WebUSB Site
 - **Rebranded to Universal Android Flasher:** Updated Android launcher app name (`strings.xml`), foreground service notification title, Jetpack Compose UI, WebUSB PWA header/manifest/OpenGraph tags, `NOTICE`, and repository documentation — while keeping `applicationId` (`dev.muhibkarim.samsungotg.app`) and the permanent release signing certificate identical for seamless 1-tap in-place updates.

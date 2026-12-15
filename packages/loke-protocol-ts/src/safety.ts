@@ -10,174 +10,87 @@ import {
 } from "./types.js";
 
 const BUILD_PATTERN = /^([A-Z0-9]{4,7})(XX|OXM|UE|SQ|ZC|ZH|JP|KD|OV|WV|BR|UB)[A-Z]([0-9A-Z])([A-Z0-9]{4})$/i;
+const ASCII = new TextDecoder("ascii");
 
 export function decodeBase36Bit(ch: string): number {
-  const upper = ch.toUpperCase();
-  const val = parseInt(upper, 36);
-  if (Number.isNaN(val) || upper.length !== 1) {
-    throw new LokeProtocolError("INVALID_BUILD_STRING", `Invalid Samsung binary revision character: '${ch}'`);
-  }
+  const up = ch.toUpperCase();
+  const val = parseInt(up, 36);
+  if (Number.isNaN(val) || up.length !== 1) throw new LokeProtocolError("INVALID_BUILD_STRING", `Invalid Samsung binary revision char: '${ch}'`);
   return val;
 }
 
-export function normalizeModelCode(model: string): string {
-  return model.trim().toUpperCase().replace(/^SM-/, "").split("/")[0] ?? "";
-}
+export const normalizeModelCode = (model: string): string => model.trim().toUpperCase().replace(/^SM-/, "").split("/")[0] ?? "";
 
 export function parseSamsungBuild(buildString: string): SamsungBuildInfo {
   const cleaned = buildString.trim().toUpperCase().replace(/^SM-/, "");
-  const match = BUILD_PATTERN.exec(cleaned);
-  if (match) {
-    const modelPrefix = match[1]!;
-    const revChar = match[3]!;
-    return {
-      raw: cleaned,
-      modelPrefix,
-      binaryRevisionChar: revChar,
-      binaryRevision: decodeBase36Bit(revChar),
-    };
-  }
-  // Fallback heuristic for unusual regional codes: 5th char from end is the bootloader SW revision bit
-  if (cleaned.length < 10) {
-    throw new LokeProtocolError(
-      "INVALID_BUILD_STRING",
-      `Unrecognized Samsung build string '${buildString}' (too short)`,
-    );
-  }
-  const revChar = cleaned[cleaned.length - 5]!;
-  const modelPrefix = cleaned.slice(0, cleaned.length - 8);
-  return {
-    raw: cleaned,
-    modelPrefix,
-    binaryRevisionChar: revChar,
-    binaryRevision: decodeBase36Bit(revChar),
-  };
+  const m = BUILD_PATTERN.exec(cleaned);
+  if (m) return { raw: cleaned, modelPrefix: m[1]!, binaryRevisionChar: m[3]!, binaryRevision: decodeBase36Bit(m[3]!) };
+  if (cleaned.length < 10) throw new LokeProtocolError("INVALID_BUILD_STRING", `Unrecognized Samsung build string '${buildString}'`);
+  const rev = cleaned[cleaned.length - 5]!;
+  return { raw: cleaned, modelPrefix: cleaned.slice(0, cleaned.length - 8), binaryRevisionChar: rev, binaryRevision: decodeBase36Bit(rev) };
 }
 
 export function validateAntiRollback(deviceBuild: string, firmwareBuild: string): AntiRollbackReport {
   const device = parseSamsungBuild(deviceBuild);
   const firmware = parseSamsungBuild(firmwareBuild);
   const reasons: string[] = [];
-
-  if (device.modelPrefix !== firmware.modelPrefix) {
-    reasons.push(
-      `Model mismatch: device is '${device.modelPrefix}' but firmware targets '${firmware.modelPrefix}'`,
-    );
-  }
+  if (device.modelPrefix !== firmware.modelPrefix) reasons.push(`Model mismatch: device is '${device.modelPrefix}' but firmware targets '${firmware.modelPrefix}'`);
   if (firmware.binaryRevision < device.binaryRevision) {
-    reasons.push(
-      `Bootloader anti-rollback violation: firmware binary bit '${firmware.binaryRevisionChar}' (${firmware.binaryRevision}) < device bit '${device.binaryRevisionChar}' (${device.binaryRevision})`,
-    );
+    reasons.push(`Bootloader anti-rollback violation: firmware bit '${firmware.binaryRevisionChar}' (${firmware.binaryRevision}) < device bit '${device.binaryRevisionChar}' (${device.binaryRevision})`);
   }
-
-  return {
-    safe: reasons.length === 0,
-    reasons,
-    device,
-    firmware,
-  };
+  return { safe: reasons.length === 0, reasons, device, firmware };
 }
 
-export function validateAndroid12FirmwareBaseline(
-  androidRelease: string,
-  bootloaderVersion: string,
-  deviceCodename: string,
-): FirmwareBaselineReport {
+export function validateAndroid12FirmwareBaseline(androidRelease: string, bootloaderVersion: string, deviceCodename: string): FirmwareBaselineReport {
   const reasons: string[] = [];
   const major = Number.parseInt(androidRelease.trim().split(".")[0] ?? "", 10);
-  let blParsed: SamsungBuildInfo | null = null;
-  try {
-    blParsed = parseSamsungBuild(bootloaderVersion);
-  } catch {
-    blParsed = null;
-  }
-
-  if (Number.isFinite(major) && major < 12) {
-    reasons.push(`Device is on Android ${major} — Exynos 9820 custom ROMs strictly require Stock Android 12 firmware first.`);
-  }
-  if (deviceCodename.toLowerCase() === "beyond2lte" && blParsed && blParsed.binaryRevision < 14) {
-    reasons.push(`Bootloader '${bootloaderVersion}' (bit ${blParsed.binaryRevisionChar}) is older than Stock Android 12 baseline.`);
-  }
-  if (!Number.isFinite(major) && !blParsed) {
-    reasons.push(`Unable to verify Android 12 firmware baseline (release='${androidRelease}', bl='${bootloaderVersion}').`);
-  }
+  let bl: SamsungBuildInfo | null = null;
+  try { bl = parseSamsungBuild(bootloaderVersion); } catch { bl = null; }
+  if (Number.isFinite(major) && major < 12) reasons.push(`Device is on Android ${major} — Exynos 9820 custom ROMs strictly require Stock Android 12 firmware first.`);
+  if (deviceCodename.toLowerCase() === "beyond2lte" && bl && bl.binaryRevision < 14) reasons.push(`Bootloader '${bootloaderVersion}' (bit ${bl.binaryRevisionChar}) is older than Stock Android 12 baseline.`);
+  if (!Number.isFinite(major) && !bl) reasons.push(`Unable to verify Android 12 firmware baseline (release='${androidRelease}', bl='${bootloaderVersion}').`);
   return { meetsBaseline: reasons.length === 0, reasons };
 }
 
-export function validateStockRestorePackage(
-  filenames: string[],
-  revertingFromCustomOs: boolean,
-): StockPackageSafetyReport {
-  const reasons: string[] = [];
-  const upper = filenames.map((f) => f.toUpperCase());
-  const hasHomeCsc = upper.some((f) => f.includes("HOME_CSC"));
-  const hasFullCsc = upper.some((f) => f.startsWith("CSC_") || (f.includes("CSC_") && !f.includes("HOME_CSC")));
-  if (revertingFromCustomOs && hasHomeCsc && !hasFullCsc) {
-    reasons.push("HOME_CSC is blocked when reverting from Custom OS (causes omr/metadata bootloop). Use full CSC_*.");
-  }
+export function validateStockRestorePackage(filenames: string[], revertingFromCustomOs: boolean): StockPackageSafetyReport {
+  const up = filenames.map((f) => f.toUpperCase());
+  const hasHome = up.some((f) => f.includes("HOME_CSC"));
+  const hasFull = up.some((f) => f.startsWith("CSC_") || (f.includes("CSC_") && !f.includes("HOME_CSC")));
+  const reasons = revertingFromCustomOs && hasHome && !hasFull
+    ? ["HOME_CSC is blocked when reverting from Custom OS (causes omr/metadata bootloop). Use full CSC_*."] : [];
   return { safe: reasons.length === 0, reasons };
 }
 
 function readAscii(buf: Uint8Array, start: number, len: number): string {
   let end = start;
-  const limit = Math.min(buf.byteLength, start + len);
-  while (end < limit && buf[end] !== 0) end++;
-  return new TextDecoder("ascii").decode(buf.subarray(start, end)).trim();
+  const lim = Math.min(buf.byteLength, start + len);
+  while (end < lim && buf[end] !== 0) end++;
+  return ASCII.decode(buf.subarray(start, end)).trim();
 }
 
 export function inspectTarHeader(bytes: Uint8Array, pit?: PitData): TarInspectionReport {
   const entries: TarHeaderEntry[] = [];
   const unmatchedFiles: string[] = [];
   let isValidUstar = false;
-  let offset = 0;
+  const pitByFile = new Map((pit?.entries ?? []).filter((e) => e.flashFilename).map((e) => [e.flashFilename.toLowerCase(), e.partitionName]));
 
-  const pitByFilename = new Map<string, string>();
-  if (pit) {
-    for (const e of pit.entries) {
-      if (e.flashFilename) {
-        pitByFilename.set(e.flashFilename.toLowerCase(), e.partitionName);
-      }
-    }
-  }
-
-  while (offset + 512 <= bytes.byteLength) {
-    const block = bytes.subarray(offset, offset + 512);
-    // Two zero blocks mark end of archive
-    if (block.every((b) => b === 0)) {
-      offset += 512;
-      continue;
-    }
-
-    const magic = readAscii(block, 257, 6);
-    if (!magic.startsWith("ustar")) {
-      break;
-    }
+  for (let off = 0; off + 512 <= bytes.byteLength; ) {
+    const blk = bytes.subarray(off, off + 512);
+    if (blk.every((b) => b === 0)) { off += 512; continue; }
+    if (!readAscii(blk, 257, 6).startsWith("ustar")) break;
     isValidUstar = true;
-
-    const name = readAscii(block, 0, 100);
-    const sizeOctal = readAscii(block, 124, 12);
-    const sizeBytes = parseInt(sizeOctal || "0", 8);
+    const name = readAscii(blk, 0, 100);
+    const sizeBytes = parseInt(readAscii(blk, 124, 12) || "0", 8);
     if (Number.isNaN(sizeBytes) || sizeBytes < 0) break;
-
     const isLz4 = name.toLowerCase().endsWith(".lz4");
-    const stripped = isLz4 ? name.slice(0, -4) : name;
-    const baseName = stripped.split("/").pop()?.toLowerCase() ?? stripped.toLowerCase();
-    const matchedPartition = pitByFilename.get(baseName) ?? null;
-    if (pit && !matchedPartition && name.length > 0) {
-      unmatchedFiles.push(name);
-    }
-
+    const base = (isLz4 ? name.slice(0, -4) : name).split("/").pop()?.toLowerCase() ?? "";
+    const matchedPartition = pitByFile.get(base) ?? null;
+    if (pit && !matchedPartition && name) unmatchedFiles.push(name);
     entries.push({ name, sizeBytes, isLz4, matchedPartition });
-    const dataBlocks = Math.ceil(sizeBytes / 512) * 512;
-    offset += 512 + dataBlocks;
+    off += 512 + Math.ceil(sizeBytes / 512) * 512;
   }
 
-  // Detect standard .tar.md5 trailing hex checksum line if entire file tail is provided
-  let hasMd5TrailerHint = false;
-  if (bytes.byteLength >= 40) {
-    const tail = new TextDecoder("ascii").decode(bytes.subarray(Math.max(0, bytes.byteLength - 128)));
-    hasMd5TrailerHint = /[0-9a-f]{32}\s{1,2}\S+\.tar/i.test(tail);
-  }
-
+  const hasMd5TrailerHint = bytes.byteLength >= 40 &&
+    /[0-9a-f]{32}\s{1,2}\S+\.tar/i.test(ASCII.decode(bytes.subarray(Math.max(0, bytes.byteLength - 128))));
   return { isValidUstar, hasMd5TrailerHint, entries, unmatchedFiles };
 }

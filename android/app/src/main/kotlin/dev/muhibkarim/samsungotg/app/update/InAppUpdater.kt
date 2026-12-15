@@ -17,101 +17,55 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-data class UpdateDownloadProgress(
-    val bytesDownloaded: Long,
-    val totalBytes: Long,
-    val verifying: Boolean = false,
-)
+data class UpdateDownloadProgress(val bytesDownloaded: Long, val totalBytes: Long, val verifying: Boolean = false)
 
 object InAppUpdater {
-    suspend fun downloadAndVerifyApk(
-        context: Context,
-        release: AppReleaseInfo,
-        onProgress: (UpdateDownloadProgress) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
+    suspend fun downloadAndVerifyApk(context: Context, release: AppReleaseInfo, onProgress: (UpdateDownloadProgress) -> Unit): File = withContext(Dispatchers.IO) {
         require(release.apkUrl.startsWith("https://")) { "Update APK URL must use HTTPS" }
         val expectedSha = release.sha256Url?.let { runCatching { AppUpdateChecker.fetchExpectedSha256(it) }.getOrNull() }
-
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        // Clean stale cached APKs
-        dir.listFiles()?.forEach { old ->
-            if (old.name != release.apkName) runCatching { old.delete() }
-        }
-
-        val target = File(dir, release.apkName)
-        val part = File(dir, "${release.apkName}.part")
-        if (part.exists()) part.delete()
+        dir.listFiles()?.filter { it.name != release.apkName }?.forEach { runCatching { it.delete() } }
+        val target = File(dir, release.apkName); val part = File(dir, "${release.apkName}.part").apply { delete() }
 
         val conn = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "SamsungOtgFlasher-Updater/1.0")
+            connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "UniversalAndroidFlasher-Updater/1.0")
         }
         try {
-            val code = conn.responseCode
-            if (code !in 200..299) error("Update download failed (HTTP $code)")
+            if (conn.responseCode !in 200..299) error("Update download failed (HTTP ${conn.responseCode})")
             val total = conn.contentLengthLong.takeIf { it > 0L } ?: release.apkSizeBytes.coerceAtLeast(1L)
-            val digest = MessageDigest.getInstance("SHA-256")
-            var downloaded = 0L
-            var lastEmit = 0L
-
-            conn.inputStream.use { input ->
+            val md = MessageDigest.getInstance("SHA-256")
+            var done = 0L; var lastEmit = 0L
+            conn.inputStream.use { inp ->
                 FileOutputStream(part).use { out ->
-                    val buf = ByteArray(64 * 1024)
+                    val buf = ByteArray(65536)
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                        digest.update(buf, 0, n)
-                        downloaded += n
+                        val n = inp.read(buf); if (n <= 0) break
+                        out.write(buf, 0, n); md.update(buf, 0, n); done += n
                         val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 120L || downloaded >= total) {
-                            lastEmit = now
-                            onProgress(UpdateDownloadProgress(downloaded, maxOf(total, downloaded), verifying = false))
-                        }
+                        if (now - lastEmit >= 120L || done >= total) { lastEmit = now; onProgress(UpdateDownloadProgress(done, maxOf(total, done))) }
                     }
                     out.flush()
                 }
             }
-
-            onProgress(UpdateDownloadProgress(downloaded, maxOf(total, downloaded), verifying = true))
-            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-            if (expectedSha != null && !actualSha.equals(expectedSha, ignoreCase = true)) {
-                part.delete()
-                error("Update APK SHA-256 verification failed! Corrupt file deleted.")
-            }
-
+            onProgress(UpdateDownloadProgress(done, maxOf(total, done), verifying = true))
+            val actual = md.digest().joinToString("") { "%02x".format(it) }
+            if (expectedSha != null && !actual.equals(expectedSha, true)) { part.delete(); error("Update APK SHA-256 verification failed! Corrupt file deleted.") }
             if (target.exists()) target.delete()
             check(part.renameTo(target)) { "Failed to stage verified update APK" }
             target
-        } finally {
-            conn.disconnect()
-        }
+        } finally { conn.disconnect() }
     }
 
-    fun canRequestPackageInstalls(context: Context): Boolean =
-        context.packageManager.canRequestPackageInstalls()
+    fun canRequestPackageInstalls(context: Context): Boolean = context.packageManager.canRequestPackageInstalls()
 
     fun openInstallUnknownAppsSettings(context: Context) {
-        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-            data = Uri.parse("package:${context.packageName}")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
+        context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     fun launchInstaller(context: Context, apkFile: File) {
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            apkFile,
-        )
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
