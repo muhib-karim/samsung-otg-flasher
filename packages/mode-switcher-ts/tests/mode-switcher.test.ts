@@ -7,6 +7,9 @@ import {
   classifySamsungUsbDevice,
   canonicalizeSamsungCodename,
   FastbootClient,
+  isSparseImage,
+  splitToSparseChunks,
+  decodeSparseChunks,
   encodeAdbMessage,
   decodeAdbMessage,
   ADB_CMD_CNXN,
@@ -289,5 +292,43 @@ describe("Universal multi-vendor Fastboot & codename canonicalization", () => {
     expect(report.dryRun).toBe(false);
     expect(infos).toContain("Writing vendor_boot...");
     expect(sentCmds).toContain("flash:vendor_boot");
+  });
+
+  it("encodes, splits, and round-trip decodes Android Sparse images (0xED26FF3A) and auto-resparse flashes oversized Fastboot partitions", async () => {
+    // 160 KB image with large zero regions + non-4K tail -> split under 32 KB maxChunkBytes
+    const raw = new Uint8Array(160 * 1024 + 137);
+    for (let i = 0; i < 12 * 1024; i++) raw[i] = (i * 31 + 7) & 0xff;
+    // Middle 120 KB is pure zeros (compresses via CHUNK_TYPE_FILL)
+    for (let i = 132 * 1024; i < raw.byteLength; i++) raw[i] = (i * 17 + 3) & 0xff;
+
+    const chunks = splitToSparseChunks(raw, 32 * 1024);
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    for (const c of chunks) {
+      expect(isSparseImage(c)).toBe(true);
+      expect(c.byteLength).toBeLessThanOrEqual(32 * 1024);
+    }
+    const totalWire = chunks.reduce((a, b) => a + b.byteLength, 0);
+    expect(totalWire).toBeLessThan(raw.byteLength / 2); // >2x compression from zero runs!
+
+    const decoded = decodeSparseChunks(chunks);
+    expect(decoded.subarray(0, raw.byteLength)).toEqual(raw);
+
+    // Verify FastbootClient auto-resparse sends multiple download + flash commands
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    const queue: Uint8Array[] = [];
+    let flashCount = 0;
+    const fb = new FastbootClient({
+      async bulkOut(data) {
+        const text = data.byteLength <= 64 ? dec.decode(data) : "";
+        if (text.startsWith("download:")) queue.push(enc.encode(`DATA${text.slice(9)}`));
+        else if (text.startsWith("flash:")) { flashCount++; queue.push(enc.encode("OKAY")); }
+        else queue.push(enc.encode("OKAY"));
+        return data.byteLength;
+      },
+      async bulkIn() { return queue.shift() ?? enc.encode("OKAY"); },
+    });
+    const rep = await fb.flashSafePartition("vendor_boot", raw, null, false, undefined, false, 32 * 1024);
+    expect(rep.bytesWritten).toBe(raw.byteLength);
+    expect(flashCount).toBe(chunks.length);
   });
 });

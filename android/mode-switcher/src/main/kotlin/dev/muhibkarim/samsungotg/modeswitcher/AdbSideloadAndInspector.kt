@@ -1,6 +1,11 @@
 package dev.muhibkarim.samsungotg.modeswitcher
 
 import dev.muhibkarim.samsungotg.loke.UsbBulkTransport
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.min
 
 data class InspectedDeviceProfile(
@@ -171,6 +176,8 @@ class AdbSideloadClient(
         onStatus("SIDELOAD_STREAMING")
         var blocks = 0L; var bytes = 0L; var highest = 0L
         val maxWrte = min(session.peerMaxData, blockSize).coerceAtLeast(4096)
+        val totalBlocks = (fileSize + blockSize - 1L) / blockSize
+        val prefetchDepth = 16
 
         fun closeResult(pct: Long): SideloadResult {
             val ok = pct >= 45L
@@ -180,43 +187,70 @@ class AdbSideloadClient(
             return SideloadResult(if (ok) SideloadOutcome.AWAITING_VISUAL_STATUS_0 else SideloadOutcome.FAILED, blocks, bytes, ok, msg)
         }
 
-        while (true) {
-            val frame = try { recvFrame(commandTimeoutMs) } catch (e: Exception) {
-                val pct = (highest * 100L) / fileSize
-                if (pct >= 45L) return closeResult(pct) else throw e
+        return coroutineScope {
+            val prefetch = LinkedHashMap<Long, Deferred<ByteArray>>()
+            val readLock = Mutex()
+            fun queueAhead(bIdx: Long) {
+                if (bIdx < 0L || bIdx >= totalBlocks || prefetch.containsKey(bIdx)) return
+                val off = bIdx * blockSize.toLong()
+                prefetch[bIdx] = async { readLock.withLock { readSlice(off, min(blockSize.toLong(), fileSize - off).toInt()) } }
             }
-            when (frame.command) {
-                AdbWire.CMD_CLSE -> return closeResult((highest * 100L) / fileSize)
-                AdbWire.CMD_WRTE -> {
-                    sendFrame(AdbWire.CMD_OKAY, localId, remoteId, ByteArray(0), timeoutMs)
-                    val token = String(frame.payload, Charsets.US_ASCII).trim()
-                    if (token == "DONEDONE") {
-                        onStatus("AWAITING_VISUAL_STATUS_0")
-                        return SideloadResult(SideloadOutcome.AWAITING_VISUAL_STATUS_0, blocks, bytes, false, "Recovery sent DONEDONE. Visually verify 'Install completed with status 0' on the target screen before rebooting.")
+            fun cancelAll() { prefetch.values.forEach { it.cancel() }; prefetch.clear() }
+            try {
+                while (true) {
+                    val frame = try { recvFrame(commandTimeoutMs) } catch (e: Exception) {
+                        val pct = (highest * 100L) / fileSize
+                        if (pct >= 45L) return@coroutineScope closeResult(pct) else throw e
                     }
-                    if (token == "FAILFAIL" || token == "FAIL") {
-                        onStatus("SIDELOAD_FAILED")
-                        return SideloadResult(SideloadOutcome.FAILED, blocks, bytes, false, "Recovery reported FAILFAIL during sideload.")
+                    when (frame.command) {
+                        AdbWire.CMD_CLSE -> return@coroutineScope closeResult((highest * 100L) / fileSize)
+                        AdbWire.CMD_WRTE -> {
+                            sendFrame(AdbWire.CMD_OKAY, localId, remoteId, ByteArray(0), timeoutMs)
+                            val token = String(frame.payload, Charsets.US_ASCII).trim()
+                            if (token == "DONEDONE") {
+                                onStatus("AWAITING_VISUAL_STATUS_0")
+                                return@coroutineScope SideloadResult(SideloadOutcome.AWAITING_VISUAL_STATUS_0, blocks, bytes, false, "Recovery sent DONEDONE. Visually verify 'Install completed with status 0' on the target screen before rebooting.")
+                            }
+                            if (token == "FAILFAIL" || token == "FAIL") {
+                                onStatus("SIDELOAD_FAILED")
+                                return@coroutineScope SideloadResult(SideloadOutcome.FAILED, blocks, bytes, false, "Recovery reported FAILFAIL during sideload.")
+                            }
+                            val blockIdx = token.toLongOrNull() ?: error("Unexpected 8-byte sideload request from minadbd: '$token'")
+                            val offset = blockIdx * blockSize.toLong()
+                            if (offset >= fileSize) error("Requested sideload block #$blockIdx (offset=$offset) exceeds fileSize=$fileSize")
+                            val deferred = prefetch.remove(blockIdx)
+                            if (prefetch.size > prefetchDepth * 2) {
+                                val stale = prefetch.keys.filter { it < blockIdx || it > blockIdx + prefetchDepth }
+                                stale.forEach { prefetch.remove(it)?.cancel() }
+                            }
+                            for (i in 1L..prefetchDepth.toLong()) queueAhead(blockIdx + i)
+                            val chunk = deferred?.await() ?: readLock.withLock { readSlice(offset, min(blockSize.toLong(), fileSize - offset).toInt()) }
+                            if (chunk.size <= maxWrte) {
+                                sendFrame(AdbWire.CMD_WRTE, localId, remoteId, chunk, timeoutMs)
+                                val ack = recvFrame(commandTimeoutMs)
+                                if (ack.command == AdbWire.CMD_CLSE) return@coroutineScope SideloadResult(SideloadOutcome.AWAITING_VISUAL_STATUS_0, blocks, bytes, true, "Recovery closed stream mid-block (normal on completion). Visually verify 'status 0'.")
+                                if (ack.command != AdbWire.CMD_OKAY) error("Expected ADB OKAY after sideload WRTE, got 0x${ack.command.toString(16)}")
+                            } else {
+                                var pos = 0
+                                while (pos < chunk.size) {
+                                    val end = min(chunk.size, pos + maxWrte)
+                                    sendFrame(AdbWire.CMD_WRTE, localId, remoteId, chunk.copyOfRange(pos, end), timeoutMs)
+                                    val ack = recvFrame(commandTimeoutMs)
+                                    if (ack.command == AdbWire.CMD_CLSE) return@coroutineScope SideloadResult(SideloadOutcome.AWAITING_VISUAL_STATUS_0, blocks, bytes, true, "Recovery closed stream mid-block (normal on completion). Visually verify 'status 0'.")
+                                    if (ack.command != AdbWire.CMD_OKAY) error("Expected ADB OKAY after sideload WRTE, got 0x${ack.command.toString(16)}")
+                                    pos = end
+                                }
+                            }
+                            blocks++; bytes += chunk.size; highest = maxOf(highest, offset + chunk.size)
+                            onProgress?.invoke(SideloadProgress(blocks, bytes, fileSize, highest))
+                        }
+                        AdbWire.CMD_OKAY -> Unit
+                        else -> error("Unexpected ADB command during sideload: 0x${frame.command.toString(16)}")
                     }
-                    val blockIdx = token.toLongOrNull() ?: error("Unexpected 8-byte sideload request from minadbd: '$token'")
-                    val offset = blockIdx * blockSize.toLong()
-                    if (offset >= fileSize) error("Requested sideload block #$blockIdx (offset=$offset) exceeds fileSize=$fileSize")
-                    val chunk = readSlice(offset, min(blockSize.toLong(), fileSize - offset).toInt())
-                    var pos = 0
-                    while (pos < chunk.size) {
-                        val end = min(chunk.size, pos + maxWrte)
-                        sendFrame(AdbWire.CMD_WRTE, localId, remoteId, chunk.copyOfRange(pos, end), timeoutMs)
-                        val ack = recvFrame(commandTimeoutMs)
-                        if (ack.command == AdbWire.CMD_CLSE) return SideloadResult(SideloadOutcome.AWAITING_VISUAL_STATUS_0, blocks, bytes, true, "Recovery closed stream mid-block (normal on completion). Visually verify 'status 0'.")
-                        if (ack.command != AdbWire.CMD_OKAY) error("Expected ADB OKAY after sideload WRTE, got 0x${ack.command.toString(16)}")
-                        pos = end
-                    }
-                    blocks++; bytes += chunk.size; highest = maxOf(highest, offset + chunk.size)
-                    onProgress?.invoke(SideloadProgress(blocks, bytes, fileSize, highest))
                 }
-                AdbWire.CMD_OKAY -> Unit
-                else -> error("Unexpected ADB command during sideload: 0x${frame.command.toString(16)}")
-            }
+                @Suppress("UNREACHABLE_CODE")
+                error("Unreachable")
+            } finally { cancelAll() }
         }
     }
 }

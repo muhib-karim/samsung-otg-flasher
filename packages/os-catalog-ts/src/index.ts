@@ -27,6 +27,13 @@ export interface PreFlightGate { id: string; title: string; status: GateStatus; 
 export interface VisualConfirmations { confirmedKgChecking: boolean; confirmedOemLockOff: boolean; confirmedFrpLockOff: boolean; confirmedKnoxAndWipeConsent: boolean; }
 export interface PreFlightReport { gates: PreFlightGate[]; canFlashRecovery: boolean; canStartSideload: boolean; blockingReasons: string[]; requiresDownloadModeVisualCheck: boolean; }
 
+export const EDGE_CATALOG_BASE_URL = "https://muhib-karim.github.io/samsung-otg-flasher/catalog";
+export interface EdgeDeviceSummary { c: string; r: string; v: string; n: string; p: "S" | "F"; o: string[]; a: number; k: string; m?: string[]; }
+export interface EdgeTrebleGsiEntry { arch: "arm64" | "arm"; gapps: boolean; tag: string; releaseDate: string; filename: string; url: string; sizeBytes: number; sha256Hex: string | null; }
+export interface EdgeCatalogStats { devices: number; oems: number; builds: number; ecosystems: number; hardwareSpecs: number; shards: number; crawlSeconds: number; byProvider: Record<string, number>; }
+export interface EdgeCatalogIndex { schema: number; generatedAt: string; stats: EdgeCatalogStats; gapps: Record<string, OsArtifact>; trebleGsi: EdgeTrebleGsiEntry[]; devices: EdgeDeviceSummary[]; }
+export interface EdgeCatalogShard { s: string; d: Record<string, { spec: DeviceHardwareSpec | null; builds: OsCatalogEntry[] }>; }
+
 const fmtEpoch = (sec: number) => (Number.isFinite(sec) && sec > 0 ? new Date(sec * 1000).toISOString().slice(0, 10) : "");
 const dateFromName = (s: string) => { const d = /20\d{6}/.exec(s)?.[0]; return d ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : ""; };
 const stripQ = (s: string) => s.trim().replace(/^['"]|['"]$/g, "");
@@ -339,6 +346,112 @@ export function parseSamsungFotaXml(model: string, csc: string, xml: string): Os
   };
 }
 
+// ---- Sharded Edge Catalog (<15ms lookup, zero CORS, zero GitHub API rate-limits) + Live Fallback ----
+let cachedEdgeIndex: { base: string; ts: number; data: EdgeCatalogIndex } | null = null;
+const cachedEdgeShards = new Map<string, { ts: number; data: EdgeCatalogShard }>();
+const EDGE_CACHE_TTL_MS = 60 * 60 * 1000;
+
+export function clearEdgeCatalogCache(): void { cachedEdgeIndex = null; cachedEdgeShards.clear(); }
+
+export function buildTrebleGsiEntriesFromEdge(codename: string, cpuArch: "arm64" | "arm", gsis: EdgeTrebleGsiEntry[]): OsCatalogEntry[] {
+  const code = codename.trim().toLowerCase();
+  return gsis.filter((g) => g.arch === cpuArch).map((g) => ({
+    id: `treble-gsi-${code}-${g.tag}-${g.gapps ? "gapps" : "vanilla"}-${g.arch}`,
+    provider: "Project Treble AOSP GSI",
+    title: `Universal Android 16 GSI (${g.gapps ? "Google Play Built-In" : "Pure Vanilla AOSP"} · ${g.arch})`,
+    version: g.tag, androidVersion: 16, releaseDate: g.releaseDate, codename: code, tier: "TIER_2_ADVANCED" as const,
+    summary: `Universal Project Treble AOSP 16 system image for unlockable Treble Android devices (${g.gapps ? "Google Play included" : "Pure AOSP"}). Flashes in fastbootd with automatic Android Sparse splitting.`,
+    recoveryArtifact: { role: "RECOVERY_IMAGE" as const, filename: g.filename, url: g.url, sizeBytes: g.sizeBytes, sha256Hex: g.sha256Hex, targetPartition: "system" },
+    otaZipArtifact: null,
+    warnings: [
+      "Universal Project Treble GSI: decompress .img.xz and flash via fastbootd ('fastboot reboot fastboot') + AVB0 vbmeta --disable-verity.",
+      "Automatic Android Sparse Image resparse splits large system.img files cleanly across bootloader max-download-size limits.",
+    ],
+    requiresBootloaderUnlock: true, requiresAndroid12Baseline: false, requiredHostStorageGb: 6,
+    gappsPolicy: g.gapps ? ("INCLUDED_GAPPS" as const) : ("OPTIONAL_MINDTHEGAPPS" as const),
+    officialGuideUrl: "https://github.com/ponces/treble_aosp/releases/latest", isTrebleGsi: true,
+  }));
+}
+
+export async function fetchEdgeCatalogIndex(baseUrl = EDGE_CATALOG_BASE_URL): Promise<EdgeCatalogIndex | null> {
+  const now = Date.now();
+  if (cachedEdgeIndex && cachedEdgeIndex.base === baseUrl && now - cachedEdgeIndex.ts < EDGE_CACHE_TTL_MS) return cachedEdgeIndex.data;
+  try {
+    const r = await fetch(`${baseUrl.replace(/\/$/, "")}/index.json`);
+    if (!r.ok) return null;
+    const data = (await r.json()) as EdgeCatalogIndex;
+    if (!data || !Array.isArray(data.devices)) return null;
+    cachedEdgeIndex = { base: baseUrl, ts: now, data };
+    return data;
+  } catch { return null; }
+}
+
+export async function fetchEdgeDeviceCatalog(
+  codename: string,
+  opts: { baseUrl?: string; trebleEnabled?: boolean; cpuArch?: "arm64" | "arm" } = {},
+): Promise<{ entries: OsCatalogEntry[]; hardwareSpec: DeviceHardwareSpec | null; fromEdge: boolean; latencyMs: number } | null> {
+  const code = codename.trim().toLowerCase();
+  if (!code || code === "unknown") return null;
+  const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const base = (opts.baseUrl ?? EDGE_CATALOG_BASE_URL).replace(/\/$/, "");
+  const shardKey = /^[a-z0-9]$/.test(code[0]!) ? code[0]! : "_";
+  const cacheKey = `${base}:${shardKey}`;
+  const now = Date.now();
+  let shard = cachedEdgeShards.get(cacheKey);
+  if (!shard || now - shard.ts >= EDGE_CACHE_TTL_MS) {
+    try {
+      const r = await fetch(`${base}/shards/${shardKey}.json`);
+      if (!r.ok) return null;
+      const parsed = (await r.json()) as EdgeCatalogShard;
+      if (!parsed || typeof parsed.d !== "object") return null;
+      shard = { ts: now, data: parsed };
+      cachedEdgeShards.set(cacheKey, shard);
+    } catch { return null; }
+  }
+  const rec = shard.data.d[code];
+  if (!rec || !Array.isArray(rec.builds) || rec.builds.length === 0) return null;
+  const meta = resolveDeviceMeta(code);
+  let entries = rec.builds;
+  if (meta.protocol === "FASTBOOT" && opts.trebleEnabled) {
+    const idx = await fetchEdgeCatalogIndex(base);
+    if (idx?.trebleGsi?.length) entries = [...entries, ...buildTrebleGsiEntriesFromEdge(code, opts.cpuArch ?? "arm64", idx.trebleGsi)];
+  }
+  const dt = Math.max(0.1, (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0);
+  return { entries, hardwareSpec: rec.spec ?? null, fromEdge: true, latencyMs: Math.round(dt * 10) / 10 };
+}
+
+export function parseRisingOs(codename: string, androidVersion: number, json: string): OsCatalogEntry[] {
+  const item = (JSON.parse(json) as { response?: Array<{ filename?: string; download?: string; timestamp?: number; size?: number; sha256?: string; version?: string; forum?: string }> }).response?.[0];
+  if (!item?.filename || !item.download) return [];
+  const ver = item.version ?? "";
+  return [{
+    id: `rising-${codename.toLowerCase()}-${ver}-a${androidVersion}`, provider: "RisingOS Revived",
+    title: `RisingOS Revived ${ver} (Android ${androidVersion} · Official)`, version: ver, androidVersion,
+    releaseDate: fmtEpoch(item.timestamp ?? 0) || dateFromName(item.filename), codename: codename.toLowerCase(), tier: "TIER_2_ADVANCED",
+    summary: `Feature-packed Android ${androidVersion} with Google Play Store built-in & SHA-256 verified OTA.`,
+    recoveryArtifact: null, otaZipArtifact: { role: "OTA_ZIP", filename: item.filename, url: item.download, sizeBytes: item.size ?? 0, sha256Hex: item.sha256 ?? null },
+    warnings: ["Google Play Store is BUILT-IN — do NOT flash MindTheGapps.", "Requires Custom Recovery already installed before sideloading."],
+    requiresBootloaderUnlock: true, requiresAndroid12Baseline: resolveDeviceMeta(codename).requiresExynos9820Android12Baseline,
+    requiredHostStorageGb: 6, gappsPolicy: "INCLUDED_GAPPS", officialGuideUrl: item.forum || "https://github.com/RisingOS-Revived/official_devices",
+  }];
+}
+
+export function parseYaap(codename: string, json: string): OsCatalogEntry[] {
+  const item = (JSON.parse(json) as { response?: Array<{ filename?: string; datetime?: number }> }).response?.[0];
+  if (!item?.filename) return [];
+  const av = Number.parseInt(/YAAP-(\d+)/i.exec(item.filename)?.[1] ?? "15", 10) || 15;
+  return [{
+    id: `yaap-${codename.toLowerCase()}-a${av}-${dateFromName(item.filename)}`, provider: "YAAP",
+    title: `YAAP ${av} (Android ${av} · Official)`, version: String(av), androidVersion: av,
+    releaseDate: fmtEpoch(item.datetime ?? 0) || dateFromName(item.filename), codename: codename.toLowerCase(), tier: "TIER_2_ADVANCED",
+    summary: `Minimal, rock-solid AOSP Android ${av} with Google Play Store built-in.`,
+    recoveryArtifact: null, otaZipArtifact: { role: "OTA_ZIP", filename: item.filename, url: `https://mirror.codebucket.de/yaap/${codename}/${item.filename}`, sizeBytes: 0, sha256Hex: null },
+    warnings: ["Google Play Store is BUILT-IN — do NOT flash MindTheGapps.", "Requires Custom Recovery already installed before sideloading."],
+    requiresBootloaderUnlock: true, requiresAndroid12Baseline: resolveDeviceMeta(codename).requiresExynos9820Android12Baseline,
+    requiredHostStorageGb: 6, gappsPolicy: "INCLUDED_GAPPS", officialGuideUrl: "https://github.com/yaap",
+  }];
+}
+
 // ---- Live catalog & MindTheGapps fetchers ----
 async function fetchCaseText(urlFn: (c: string) => string, cands: string[]): Promise<string | null> {
   for (const c of cands) { try { const r = await fetch(urlFn(encodeURIComponent(c))); if (r.ok) return await r.text(); } catch { /* next */ } }
@@ -353,7 +466,14 @@ async function fetchFirstBranch(branches: Array<[string, number]>, urlFn: (b: st
   return [];
 }
 
-export async function fetchMindTheGappsLive(androidVersion: number, cpuArch: "arm64" | "arm" = "arm64"): Promise<OsArtifact | null> {
+export async function fetchMindTheGappsLive(
+  androidVersion: number,
+  cpuArch: "arm64" | "arm" = "arm64",
+  edgeBaseUrl?: string,
+): Promise<OsArtifact | null> {
+  const edge = await fetchEdgeCatalogIndex(edgeBaseUrl ?? EDGE_CATALOG_BASE_URL);
+  const pre = edge?.gapps?.[`${androidVersion}-${cpuArch}`];
+  if (pre?.url) return pre;
   const tag = androidVersion === 12 ? "12.1.0" : `${androidVersion}.0.0`;
   const resp = await fetch(`https://api.github.com/repos/MindTheGapps/${tag}-${cpuArch}/releases/latest`);
   if (!resp.ok) return null;
@@ -372,10 +492,17 @@ export async function fetchMindTheGappsLive(androidVersion: number, cpuArch: "ar
 export async function fetchLiveCatalog(
   codename: string,
   log: (m: string) => void = () => {},
-  opts: { rawCodename?: string; trebleEnabled?: boolean; cpuArch?: "arm64" | "arm" } = {},
-): Promise<{ entries: OsCatalogEntry[]; hardwareSpec: DeviceHardwareSpec | null }> {
+  opts: { rawCodename?: string; trebleEnabled?: boolean; cpuArch?: "arm64" | "arm"; edgeBaseUrl?: string; forceLive?: boolean } = {},
+): Promise<{ entries: OsCatalogEntry[]; hardwareSpec: DeviceHardwareSpec | null; fromEdge?: boolean; latencyMs?: number }> {
   const code = codename.trim().toLowerCase();
   if (!code || code === "unknown") return { entries: [], hardwareSpec: null };
+  if (!opts.forceLive) {
+    const edgeHit = await fetchEdgeDeviceCatalog(code, { baseUrl: opts.edgeBaseUrl, trebleEnabled: opts.trebleEnabled, cpuArch: opts.cpuArch });
+    if (edgeHit && edgeHit.entries.length > 0) {
+      log(`Edge Catalog hit for ${code}: ${edgeHit.entries.length} builds in ${edgeHit.latencyMs}ms (zero CORS / zero rate limit).`);
+      return edgeHit;
+    }
+  }
   const exact = (opts.rawCodename || codename).trim();
   const cands = [...new Set([exact, code, exact[0]!.toUpperCase() + exact.slice(1)].filter(Boolean))];
   const meta = resolveDeviceMeta(code), enc = encodeURIComponent(code);
@@ -390,13 +517,15 @@ export async function fetchLiveCatalog(
     wikiP.then((spec) => safe(async () => { const t = await fetchCaseText((c) => `https://download.lineageos.org/api/v2/devices/${c}/builds`, [code, exact]); return t ? parseLineageV2(code, t, spec) : []; }, "LineageOS")),
     safe(async () => { const r = await fetch(`https://download.lineage.microg.org/${enc}/`, { headers: { Accept: "application/json" } }); return r.ok ? parseLineageMicroG(code, await r.text()) : []; }),
     safe(async () => { const r = await fetch(`https://images.ecloud.global/api/v2/devices/${enc}/downloads`); return r.ok ? parseEosV2(code, await r.text()) : []; }, "/e/OS"),
-    safe(() => fetchFirstBranch([["bka", 16], ["vic", 15]], (b, c) => `https://raw.githubusercontent.com/Evolution-X/OTA/${b}/builds/${c}.json`, cands, (av, t) => parseEvolutionX(code, av, t))),
+    safe(() => fetchFirstBranch([["cnb", 17], ["bka", 16], ["vic", 15]], (b, c) => `https://raw.githubusercontent.com/Evolution-X/OTA/${b}/builds/${c}.json`, cands, (av, t) => parseEvolutionX(code, av, t))),
     safe(async () => { const t = await fetchCaseText((c) => `https://raw.githubusercontent.com/DerpFest-AOSP/Updater-Stuff/master/${c}.json`, cands); return t ? parseDerpFest(exact, t) : []; }),
     safe(() => fetchFirstBranch([["17", 17], ["16", 16]], (b, c) => `https://raw.githubusercontent.com/ProjectInfinity-X/official_devices/${b}/gapps/${c}.json`, cands, (av, t) => parseInfinityX(exact, av, true, t))),
     safe(async () => { const t = await fetchCaseText((c) => `https://raw.githubusercontent.com/AxionAOSP/official_devices/main/OTA/GMS/${c}.json`, cands); return t ? parseAxionAosp(exact, t) : []; }),
     safe(async () => { const r = await fetch(`https://api.paranoidandroid.co/updates/${enc}`); return r.ok ? parseParanoidAndroid(code, await r.text()) : []; }),
     safe(() => fetchFirstBranch([["16.0", 16], ["15.0", 15]], (b, c) => `https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/${b}/${c}.json`, cands, (av, t) => parseCrDroidOta(code, av, t))),
     safe(() => fetchFirstBranch([["sixteen", 16], ["fifteen", 15]], (b, c) => `https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/${b}/API/devices/${c}.json`, cands, (_, t) => parsePixelOs(code, t))),
+    safe(async () => { const t = await fetchCaseText((c) => `https://raw.githubusercontent.com/RisingOS-Revived/official_devices/fifteen/OTA/device/GAPPS/${c}.json`, cands); return t ? parseRisingOs(exact, 15, t) : []; }),
+    safe(async () => { const t = await fetchCaseText((c) => `https://raw.githubusercontent.com/yaap/ota-info/full-signed/${c}/${c}.json`, cands); return t ? parseYaap(exact, t) : []; }),
     meta.isGooglePixel ? safe(async () => { const r = await fetch(`https://releases.grapheneos.org/${enc}-stable`); return r.ok ? parseGrapheneOsChannel(code, await r.text()) : []; }) : Promise.resolve([]),
   ];
 
@@ -406,7 +535,7 @@ export async function fetchLiveCatalog(
     ? await safe(async () => { const r = await fetch("https://api.github.com/repos/ponces/treble_aosp/releases/latest"); return r.ok ? parseTrebleGsiRelease(code, opts.cpuArch ?? "arm64", await r.text()) : []; }) : [];
 
   const rank = (e: OsCatalogEntry) => (e.tier === "STOCK_RECOVERY_ANCHOR" ? 5 : e.isTrebleGsi ? 4 : e.archived ? 3 : e.tier === "TIER_1_VERIFIED" ? 0 : e.recoveryArtifact ? 1 : 2);
-  return { entries: [...specific, ...gsis].sort((a, b) => rank(a) - rank(b) || b.androidVersion - a.androidVersion), hardwareSpec };
+  return { entries: [...specific, ...gsis].sort((a, b) => rank(a) - rank(b) || b.androidVersion - a.androidVersion), hardwareSpec, fromEdge: false };
 }
 
 // ---- 9-Gate Pre-Flight Safety Engine ----

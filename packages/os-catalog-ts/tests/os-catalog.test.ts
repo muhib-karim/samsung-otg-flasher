@@ -10,6 +10,9 @@ import {
   parseInfinityX,
   parseAxionAosp,
   parseParanoidAndroid,
+  parseRisingOs,
+  parseYaap,
+  buildTrebleGsiEntriesFromEdge,
   parseTrebleGsiRelease,
   parseCrDroidOta,
   parsePixelOs,
@@ -298,5 +301,16 @@ describe("Live internet OS catalog parsers & 9-gate safety engine", () => {
     expect(resolveDeviceMeta("pd2241", "V2241", "vivo").unlockMethod).toBe("CARRIER_OR_VENDOR_LOCKED");
     expect(resolveDeviceMeta("RMX2061", "RMX2061", "realme").unlockMethod).toBe("OEM_PORTAL_KEY");
     expect(resolveDeviceMeta("X6833B", "Infinix X6833B", "Infinix").unlockMethod).toBe("FASTBOOT_DIRECT");
+
+    // v2.0 RisingOS Revived, YAAP & Edge Treble GSI builder
+    const rising = parseRisingOs("Pong", 15, JSON.stringify({ response: [{ filename: "RisingOS_Revived-8.0-GAPPS-Pong.zip", download: "https://sf/r.zip", sha256: "b".repeat(64), version: "8.0" }] }));
+    expect(rising).toHaveLength(1);
+    expect(rising[0]?.provider).toBe("RisingOS Revived");
+    const yaap = parseYaap("a71", JSON.stringify({ response: [{ filename: "YAAP-15-Voyager-a71-20250302.zip", datetime: 1740922807 }] }));
+    expect(yaap).toHaveLength(1);
+    expect(yaap[0]?.androidVersion).toBe(15);
+    const edgeGsi = buildTrebleGsiEntriesFromEdge("x6833b", "arm64", [{ arch: "arm64", gapps: true, tag: "v2026", releaseDate: "2026-12-01", filename: "aosp_arm64_bgN.img.xz", url: "https://gh/g.img.xz", sizeBytes: 1_200_000_000, sha256Hex: "f".repeat(64) }]);
+    expect(edgeGsi).toHaveLength(1);
+    expect(edgeGsi[0]?.isTrebleGsi).toBe(true);
   });
 });

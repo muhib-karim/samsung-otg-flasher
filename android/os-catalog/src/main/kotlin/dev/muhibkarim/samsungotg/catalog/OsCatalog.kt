@@ -13,6 +13,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 
 enum class OsTier { TIER_1_VERIFIED, TIER_2_ADVANCED, STOCK_RECOVERY_ANCHOR }
 enum class ArtifactRole { RECOVERY_IMAGE, OTA_ZIP, GAPPS_ZIP, VBMETA_IMAGE, STOCK_INFO }
@@ -446,14 +447,146 @@ object OsCatalogParsers {
         }
         return zip?.let { it to shaUrl }
     }
+
+    fun parseEdgeDeviceDirectory(json: String): List<GlobalDeviceIndexEntry> {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return emptyList()
+        val arr = root.asJsonObject.getAsJsonArray("devices") ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el.asJsonObject
+            val c = o.str("r").ifBlank { o.str("c") }; val n = o.str("n"); val v = o.str("v")
+            if (c.isBlank() || n.isBlank()) null else GlobalDeviceIndexEntry(v.ifBlank { "Android" }, n, c)
+        }
+    }
+
+    fun parseEdgeMindTheGapps(indexJson: String, androidVersion: Int, cpuArch: String): OsArtifact? {
+        val root = JsonParser.parseString(indexJson)
+        if (!root.isJsonObject) return null
+        val gapps = root.asJsonObject.getAsJsonObject("gapps") ?: return null
+        val arch = if (cpuArch.trim().equals("arm", true)) "arm" else "arm64"
+        val item = gapps.getAsJsonObject("$androidVersion-$arch") ?: return null
+        val fn = item.str("filename"); val url = item.str("url")
+        if (fn.isBlank() || url.isBlank()) return null
+        return OsArtifact(ArtifactRole.GAPPS_ZIP, fn, url, item.lng("sizeBytes"), item.str("sha256Hex").ifBlank { null }, "gapps")
+    }
+
+    private fun parseEdgeArtifact(obj: JsonObject?): OsArtifact? {
+        if (obj == null) return null
+        val fn = obj.str("filename"); val url = obj.str("url")
+        if (fn.isBlank() || url.isBlank()) return null
+        val role = runCatching { ArtifactRole.valueOf(obj.str("role")) }.getOrDefault(ArtifactRole.OTA_ZIP)
+        return OsArtifact(role, fn, url, obj.lng("sizeBytes"), obj.str("sha256Hex").ifBlank { null }, obj.str("targetPartition").ifBlank { "recovery" })
+    }
+
+    fun parseEdgeShardDevice(shardJson: String, codename: String): Pair<List<OsCatalogEntry>, DeviceHardwareSpec?>? {
+        val root = JsonParser.parseString(shardJson)
+        if (!root.isJsonObject) return null
+        val devObj = root.asJsonObject.getAsJsonObject("d")?.getAsJsonObject(codename.trim().lowercase()) ?: return null
+        val spec = devObj.get("spec")?.takeIf { it.isJsonObject }?.asJsonObject?.let { s ->
+            DeviceHardwareSpec(
+                codename = s.str("codename").ifBlank { codename }, name = s.str("name"), vendor = s.str("vendor"),
+                models = s.getAsJsonArray("models")?.mapNotNull { it.takeIf { e -> !e.isJsonNull }?.asString } ?: emptyList(),
+                installMethod = s.str("installMethod"), recoveryPartitionName = s.str("recoveryPartitionName").ifBlank { "recovery" },
+                bootStackPartitions = s.getAsJsonArray("bootStackPartitions")?.mapNotNull { it.takeIf { e -> !e.isJsonNull }?.asString } ?: emptyList(),
+                isAbDevice = s.get("isAbDevice")?.takeIf { !it.isJsonNull }?.asBoolean == true,
+                requiredStockAndroidVersion = s.str("requiredStockAndroidVersion").ifBlank { null },
+                downloadBootCombo = s.str("downloadBootCombo"), recoveryBootCombo = s.str("recoveryBootCombo"),
+            )
+        }
+        val buildsArr = devObj.getAsJsonArray("builds") ?: return null
+        val entries = buildsArr.mapNotNull { el ->
+            if (!el.isJsonObject) return@mapNotNull null
+            val b = el.asJsonObject
+            val id = b.str("id"); val prov = b.str("provider"); val title = b.str("title")
+            if (id.isBlank() || prov.isBlank()) return@mapNotNull null
+            val tier = runCatching { OsTier.valueOf(b.str("tier")) }.getOrDefault(OsTier.TIER_2_ADVANCED)
+            val gapps = runCatching { GappsPolicy.valueOf(b.str("gappsPolicy")) }.getOrDefault(GappsPolicy.OPTIONAL_MINDTHEGAPPS)
+            val extras = b.getAsJsonArray("additionalFlashArtifacts")?.mapNotNull { ae -> if (ae.isJsonObject) parseEdgeArtifact(ae.asJsonObject) else null } ?: emptyList()
+            val warns = b.getAsJsonArray("warnings")?.mapNotNull { w -> w.takeIf { !it.isJsonNull }?.asString } ?: emptyList()
+            OsCatalogEntry(
+                id = id, provider = prov, title = title, version = b.str("version"),
+                androidVersion = b.get("androidVersion")?.takeIf { !it.isJsonNull }?.asInt ?: 15,
+                releaseDate = b.str("releaseDate"), codename = b.str("codename").ifBlank { codename },
+                tier = tier, summary = b.str("summary"),
+                recoveryArtifact = b.get("recoveryArtifact")?.takeIf { it.isJsonObject }?.asJsonObject?.let(::parseEdgeArtifact),
+                additionalFlashArtifacts = extras,
+                otaZipArtifact = b.get("otaZipArtifact")?.takeIf { it.isJsonObject }?.asJsonObject?.let(::parseEdgeArtifact),
+                warnings = warns,
+                requiresBootloaderUnlock = b.get("requiresBootloaderUnlock")?.takeIf { !it.isJsonNull }?.asBoolean != false,
+                requiresAndroid12Baseline = b.get("requiresAndroid12Baseline")?.takeIf { !it.isJsonNull }?.asBoolean == true,
+                requiredHostStorageGb = b.get("requiredHostStorageGb")?.takeIf { !it.isJsonNull }?.asInt ?: 4,
+                gappsPolicy = gapps,
+                archived = b.get("archived")?.takeIf { !it.isJsonNull }?.asBoolean == true,
+                officialGuideUrl = b.str("officialGuideUrl").ifBlank { null },
+                isTrebleGsi = b.get("isTrebleGsi")?.takeIf { !it.isJsonNull }?.asBoolean == true,
+            )
+        }
+        return if (entries.isEmpty()) null else entries to spec
+    }
+
+    fun parseRisingOs(codename: String, androidVersion: Int, json: String): List<OsCatalogEntry> {
+        val item = firstArrayObj(json, "response") ?: return emptyList()
+        val fn = item.str("filename"); val dl = item.str("download")
+        if (fn.isBlank() || dl.isBlank()) return emptyList()
+        val ver = item.str("version"); val low = codename.trim().lowercase()
+        return listOf(OsCatalogEntry(
+            "rising-$low-$ver-a$androidVersion", "RisingOS Revived", "RisingOS Revived $ver (Android $androidVersion · Official)",
+            ver, androidVersion, fmtEpoch(item.lng("timestamp")).ifBlank { dateFromName(fn) }, low, tier = OsTier.TIER_2_ADVANCED,
+            summary = "Feature-packed Android $androidVersion with Google Play Store built-in & SHA-256 verified OTA.",
+            otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, fn, dl, item.lng("size"), item.str("sha256").ifBlank { null }),
+            warnings = listOf("Google Play Store is BUILT-IN — do NOT flash MindTheGapps.", "Requires Custom Recovery already installed before sideloading."),
+            requiresAndroid12Baseline = DeviceRegistry.resolve(low).requiresExynos9820Android12Baseline, requiredHostStorageGb = 6,
+            gappsPolicy = GappsPolicy.INCLUDED_GAPPS, officialGuideUrl = item.str("forum").ifBlank { "https://github.com/RisingOS-Revived/official_devices" },
+        ))
+    }
+
+    fun parseYaap(codename: String, json: String): List<OsCatalogEntry> {
+        val item = firstArrayObj(json, "response") ?: return emptyList()
+        val fn = item.str("filename"); if (fn.isBlank()) return emptyList()
+        val av = Regex("YAAP-(\\d+)", RegexOption.IGNORE_CASE).find(fn)?.groupValues?.get(1)?.toIntOrNull() ?: 15
+        val low = codename.trim().lowercase()
+        return listOf(OsCatalogEntry(
+            "yaap-$low-a$av-${dateFromName(fn)}", "YAAP", "YAAP $av (Android $av · Official)",
+            "$av", av, fmtEpoch(item.lng("datetime")).ifBlank { dateFromName(fn) }, low, tier = OsTier.TIER_2_ADVANCED,
+            summary = "Minimal, rock-solid AOSP Android $av with Google Play Store built-in.",
+            otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, fn, "https://mirror.codebucket.de/yaap/$codename/$fn", 0L, null),
+            warnings = listOf("Google Play Store is BUILT-IN — do NOT flash MindTheGapps.", "Requires Custom Recovery already installed before sideloading."),
+            requiresAndroid12Baseline = DeviceRegistry.resolve(low).requiresExynos9820Android12Baseline, requiredHostStorageGb = 6,
+            gappsPolicy = GappsPolicy.INCLUDED_GAPPS, officialGuideUrl = "https://github.com/yaap",
+        ))
+    }
 }
 
-class OsCatalogClient(private val httpGet: suspend (url: String, userAgent: String) -> String = ::defaultHttpGet) {
-    private val ua = "universal-android-flasher/1.0"
+class OsCatalogClient(
+    private val httpGet: suspend (url: String, userAgent: String) -> String = ::defaultHttpGet,
+    private val edgeBaseUrl: String = EDGE_CATALOG_BASE_URL,
+) {
+    private val ua = "universal-android-flasher/2.0"
+    @Volatile private var edgeIndexCache: Pair<Long, String>? = null
+    private val edgeShardCache = ConcurrentHashMap<String, Pair<Long, String>>()
+    private val edgeTtlMs = 60L * 60L * 1000L
 
-    suspend fun fetchGlobalDeviceDirectory(): List<GlobalDeviceIndexEntry> = runCatching {
-        OsCatalogParsers.parseLineageOemsJson(httpGet("https://download.lineageos.org/api/v2/oems", ua))
-    }.getOrDefault(emptyList())
+    private suspend fun getEdgeIndexJson(): String? {
+        val now = System.currentTimeMillis()
+        edgeIndexCache?.let { (ts, body) -> if (now - ts < edgeTtlMs) return body }
+        val fresh = runCatching { httpGet("$edgeBaseUrl/index.json", ua) }.getOrNull() ?: return null
+        edgeIndexCache = now to fresh
+        return fresh
+    }
+
+    private suspend fun getEdgeShardJson(shardKey: String): String? {
+        val now = System.currentTimeMillis()
+        edgeShardCache[shardKey]?.let { (ts, body) -> if (now - ts < edgeTtlMs) return body }
+        val fresh = runCatching { httpGet("$edgeBaseUrl/shards/$shardKey.json", ua) }.getOrNull() ?: return null
+        edgeShardCache[shardKey] = now to fresh
+        return fresh
+    }
+
+    suspend fun fetchGlobalDeviceDirectory(): List<GlobalDeviceIndexEntry> {
+        val edgeList = getEdgeIndexJson()?.let { runCatching { OsCatalogParsers.parseEdgeDeviceDirectory(it) }.getOrNull() }
+        if (!edgeList.isNullOrEmpty()) return edgeList
+        return runCatching { OsCatalogParsers.parseLineageOemsJson(httpGet("https://download.lineageos.org/api/v2/oems", ua)) }.getOrDefault(emptyList())
+    }
 
     private suspend fun getCaseAware(urlFor: (String) -> String, candidates: List<String>): String {
         var last: Throwable? = null
@@ -477,7 +610,7 @@ class OsCatalogClient(private val httpGet: suspend (url: String, userAgent: Stri
     }
 
     suspend fun fetchCatalogForDevice(
-        codename: String, model: String, salesCode: String = "", rawCodename: String = "", trebleEnabled: Boolean = false, cpuArch: String = "arm64",
+        codename: String, model: String, salesCode: String = "", rawCodename: String = "", trebleEnabled: Boolean = false, cpuArch: String = "arm64", forceLive: Boolean = false,
     ): CatalogFetchResult = coroutineScope {
         val clean = codename.trim().lowercase()
         val exact = rawCodename.trim().ifBlank { codename.trim() }
@@ -486,6 +619,32 @@ class OsCatalogClient(private val httpGet: suspend (url: String, userAgent: Stri
         val cleanCsc = salesCode.trim().uppercase()
         val meta = DeviceRegistry.resolve(clean, cleanModel)
         val errors = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        val stockJob = async {
+            if (cleanModel.startsWith("SM-") && cleanCsc.isNotBlank()) {
+                runCatching { listOfNotNull(OsCatalogParsers.parseSamsungFotaXml(cleanModel, cleanCsc, httpGet("https://fota-cloud-dn.ospserver.net/firmware/$cleanCsc/$cleanModel/version.xml", "Kies2.0_FUS"))) }
+                    .onFailure { errors.add("Samsung FOTA ($cleanModel/$cleanCsc): ${it.message}") }.getOrDefault(emptyList())
+            } else emptyList()
+        }
+
+        // Fast Path (<15ms): Sharded Universal Edge Catalog (zero rate-limits, 15+ ecosystems pre-indexed!)
+        if (!forceLive && clean.isNotBlank() && clean != "unknown") {
+            val shardKey = clean.first().takeIf { it.isLetterOrDigit() }?.toString() ?: "_"
+            val edgePair = getEdgeShardJson(shardKey)?.let { runCatching { OsCatalogParsers.parseEdgeShardDevice(it, clean) }.getOrNull() }
+            if (edgePair != null && edgePair.first.isNotEmpty()) {
+                val combined = (edgePair.first + stockJob.await()).sortedWith(compareBy({
+                    when {
+                        it.tier == OsTier.STOCK_RECOVERY_ANCHOR -> 5
+                        it.isTrebleGsi -> 4
+                        it.archived -> 3
+                        it.tier == OsTier.TIER_1_VERIFIED -> 0
+                        it.recoveryArtifact != null -> 1
+                        else -> 2
+                    }
+                }, { -it.androidVersion }))
+                return@coroutineScope CatalogFetchResult(combined, errors, edgePair.second)
+            }
+        }
 
         val wikiJob = async { runCatching { OsCatalogParsers.parseLineageWikiYaml(exact, getCaseAware({ "https://raw.githubusercontent.com/LineageOS/lineage_wiki/main/_data/devices/$it.yml" }, cases)) }.getOrNull() }
         val jobs = listOf(
@@ -510,20 +669,16 @@ class OsCatalogClient(private val httpGet: suspend (url: String, userAgent: Stri
                 }.onFailure { errors.add("LineageOS for microG: ${it.message}") }.getOrDefault(emptyList())
             },
             async { runCatching { OsCatalogParsers.parseEosV2(clean, httpGet("https://images.ecloud.global/api/v2/devices/$clean/downloads", ua)) }.onFailure { errors.add("/e/OS: ${it.message}") }.getOrDefault(emptyList()) },
-            async { fetchFirst(cases, listOf({ c: String -> "https://raw.githubusercontent.com/Evolution-X/OTA/bka/builds/$c.json" } to { j: String -> OsCatalogParsers.parseEvolutionX(clean, 16, j) }, { c: String -> "https://raw.githubusercontent.com/Evolution-X/OTA/vic/builds/$c.json" } to { j: String -> OsCatalogParsers.parseEvolutionX(clean, 15, j) }), "Evolution X", errors) },
+            async { fetchFirst(cases, listOf({ c: String -> "https://raw.githubusercontent.com/Evolution-X/OTA/cnb/builds/$c.json" } to { j: String -> OsCatalogParsers.parseEvolutionX(clean, 17, j) }, { c: String -> "https://raw.githubusercontent.com/Evolution-X/OTA/bka/builds/$c.json" } to { j: String -> OsCatalogParsers.parseEvolutionX(clean, 16, j) }, { c: String -> "https://raw.githubusercontent.com/Evolution-X/OTA/vic/builds/$c.json" } to { j: String -> OsCatalogParsers.parseEvolutionX(clean, 15, j) }), "Evolution X", errors) },
             async { fetchFirst(cases, listOf({ c: String -> "https://raw.githubusercontent.com/DerpFest-AOSP/Updater-Stuff/master/$c.json" } to { j: String -> OsCatalogParsers.parseDerpFest(exact, j) })) },
             async { fetchFirst(cases, listOf({ c: String -> "https://raw.githubusercontent.com/ProjectInfinity-X/official_devices/17/gapps/$c.json" } to { j: String -> OsCatalogParsers.parseInfinityX(exact, 17, true, j) }, { c: String -> "https://raw.githubusercontent.com/ProjectInfinity-X/official_devices/16/gapps/$c.json" } to { j: String -> OsCatalogParsers.parseInfinityX(exact, 16, true, j) })) },
             async { fetchFirst(cases, listOf({ c: String -> "https://raw.githubusercontent.com/AxionAOSP/official_devices/main/OTA/GMS/$c.json" } to { j: String -> OsCatalogParsers.parseAxionAosp(exact, j) })) },
             async { runCatching { OsCatalogParsers.parseParanoidAndroid(clean, httpGet("https://api.paranoidandroid.co/updates/$clean", ua)) }.getOrDefault(emptyList()) },
             async { fetchFirst(cases, listOf({ c: String -> "https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/16.0/$c.json" } to { j: String -> OsCatalogParsers.parseCrDroidOta(clean, 16, j) }, { c: String -> "https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/15.0/$c.json" } to { j: String -> OsCatalogParsers.parseCrDroidOta(clean, 15, j) }), "crDroid", errors) },
             async { fetchFirst(cases, listOf({ c: String -> "https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/sixteen/API/devices/$c.json" } to { j: String -> OsCatalogParsers.parsePixelOs(clean, j) }, { c: String -> "https://raw.githubusercontent.com/PixelOS-AOSP/official_devices/fifteen/API/devices/$c.json" } to { j: String -> OsCatalogParsers.parsePixelOs(clean, j) }), "PixelOS", errors) },
+            async { fetchFirst(cases, listOf({ c: String -> "https://raw.githubusercontent.com/RisingOS-Revived/official_devices/fifteen/OTA/device/GAPPS/$c.json" } to { j: String -> OsCatalogParsers.parseRisingOs(exact, 15, j) })) },
+            async { fetchFirst(cases, listOf({ c: String -> "https://raw.githubusercontent.com/yaap/ota-info/full-signed/$c/$c.json" } to { j: String -> OsCatalogParsers.parseYaap(exact, j) })) },
         )
-        val stockJob = async {
-            if (cleanModel.startsWith("SM-") && cleanCsc.isNotBlank()) {
-                runCatching { listOfNotNull(OsCatalogParsers.parseSamsungFotaXml(cleanModel, cleanCsc, httpGet("https://fota-cloud-dn.ospserver.net/firmware/$cleanCsc/$cleanModel/version.xml", "Kies2.0_FUS"))) }
-                    .onFailure { errors.add("Samsung FOTA ($cleanModel/$cleanCsc): ${it.message}") }.getOrDefault(emptyList())
-            } else emptyList()
-        }
 
         val specific = jobs.flatMap { it.await() }
         val gsis = if (meta.protocol == FlashProtocol.FASTBOOT && (trebleEnabled || specific.isEmpty())) {
@@ -545,6 +700,9 @@ class OsCatalogClient(private val httpGet: suspend (url: String, userAgent: Stri
     }
 
     suspend fun fetchMindTheGapps(androidVersion: Int, cpuArch: String = "arm64"): OsArtifact? {
+        getEdgeIndexJson()?.let { idx ->
+            runCatching { OsCatalogParsers.parseEdgeMindTheGapps(idx, androidVersion, cpuArch) }.getOrNull()?.let { return it }
+        }
         val arch = if (cpuArch.trim().equals("arm", true)) "arm" else "arm64"
         val verTag = if (androidVersion == 12) "12.1.0" else "$androidVersion.0.0"
         val (art, shaUrl) = OsCatalogParsers.parseMindTheGappsRelease(httpGet("https://api.github.com/repos/MindTheGapps/$verTag-$arch/releases/latest", ua)) ?: return null
@@ -554,6 +712,7 @@ class OsCatalogClient(private val httpGet: suspend (url: String, userAgent: Stri
     }
 
     companion object {
+        const val EDGE_CATALOG_BASE_URL = "https://muhib-karim.github.io/samsung-otg-flasher/catalog"
         suspend fun defaultHttpGet(urlStr: String, userAgent: String): String = withContext(Dispatchers.IO) {
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"; connectTimeout = 12_000; readTimeout = 15_000; instanceFollowRedirects = true

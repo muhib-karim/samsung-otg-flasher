@@ -39,6 +39,22 @@ a { color: var(--accent); }
 .link-sky { color: #7dd3fc; text-decoration: none; } .link-gold { color: #fcd34d; text-decoration: none; }
 .link-sky:hover, .link-gold:hover { text-decoration: underline; }
 
+/* Workspace Tabs & Instant Device Explorer */
+.view-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.view-tab { flex: 1 1 220px; justify-content: center; padding: 10px 14px; border-radius: 11px; font-weight: 700; background: var(--surface); border: 1.5px solid var(--border); color: var(--ink-2); }
+.view-tab.active { background: var(--navy-1); border-color: var(--navy-1); color: #fff; box-shadow: 0 4px 14px rgba(12,28,52,.18); }
+.view-tab.active:hover:not(:disabled) { background: var(--navy-0); border-color: var(--navy-0); }
+.explorer-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.explorer-filters input, .explorer-filters select { padding: 9px 12px; border-radius: 9px; border: 1px solid var(--border-strong); font: 13px var(--sans); background: var(--surface); color: var(--ink); }
+.explorer-filters input { flex: 2 1 260px; }
+.explorer-filters select { flex: 1 1 160px; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--subtle); border: 1px solid var(--border); color: var(--ink-2); }
+.chip.active, .chip.active:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
+.explorer-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(265px, 100%), 1fr)); gap: 10px; }
+.explorer-card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.explorer-card:hover { border-color: var(--accent); box-shadow: 0 4px 12px rgba(11,95,255,.08); }
+
 /* Progress Stepper */
 .stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .stepper-item { display: flex; align-items: center; gap: 7px; padding: 8px 11px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 12.5px; font-weight: 600; color: var(--ink-2); }

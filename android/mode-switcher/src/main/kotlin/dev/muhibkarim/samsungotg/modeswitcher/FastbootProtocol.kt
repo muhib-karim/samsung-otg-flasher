@@ -87,6 +87,7 @@ class FastbootClient(
     suspend fun flashSafePartition(
         partition: String, imageBytes: ByteArray, expectedSha256Hex: String? = null,
         dryRun: Boolean = false, allowUserspaceSystemGsi: Boolean = false,
+        maxDownloadSizeBytes: Long? = null,
         onProgress: ((FastbootFlashProgress) -> Unit)? = null,
     ): FastbootFlashReport {
         val norm = partition.trim().lowercase()
@@ -106,29 +107,41 @@ class FastbootClient(
             onProgress?.invoke(FastbootFlashProgress(norm, total, total, "DRY_RUN_OK"))
             return FastbootFlashReport(norm, total, actualSha, true)
         }
-        val sizeHex = "%08x".format(imageBytes.size)
-        val (tag, dataLenHex) = sendCommand("download:$sizeHex", 15_000)
-        if (tag != "DATA") throw FastbootException("EXPECTED_DATA", "Expected DATA reply for download:$sizeHex, got $tag$dataLenHex")
-        if ((dataLenHex.trim().toLongOrNull(16) ?: -1L) != total) throw FastbootException("DATA_LEN_MISMATCH", "Bootloader size mismatch for $total B image")
+        val effectiveMaxDl = maxDownloadSizeBytes ?: if (total > 64L * 1024L * 1024L) parseFastbootSize(getVar("max-download-size")) else null
+        val payloads = if (effectiveMaxDl != null && total > effectiveMaxDl && !SparseImageCodec.isSparseImage(imageBytes)) {
+            SparseImageCodec.splitToSparseChunks(imageBytes, effectiveMaxDl)
+        } else listOf(imageBytes)
+        val totalWire = payloads.sumOf { it.size.toLong() }.coerceAtLeast(1L)
+        var wireSent = 0L
+        val bulkChunk = 512 * 1024
 
-        var offset = 0
-        while (offset < imageBytes.size) {
-            currentCoroutineContext().ensureActive()
-            val len = min(65536, imageBytes.size - offset)
-            transport.bulkOut(imageBytes.copyOfRange(offset, offset + len), 15_000)
-            offset += len
-            onProgress?.invoke(FastbootFlashProgress(norm, offset.toLong(), total, "SENDING"))
+        for (payload in payloads) {
+            val sizeHex = "%08x".format(payload.size)
+            val (tag, dataLenHex) = sendCommand("download:$sizeHex", 15_000)
+            if (tag != "DATA") throw FastbootException("EXPECTED_DATA", "Expected DATA reply for download:$sizeHex, got $tag$dataLenHex")
+            if ((dataLenHex.trim().toLongOrNull(16) ?: -1L) != payload.size.toLong()) throw FastbootException("DATA_LEN_MISMATCH", "Bootloader size mismatch for ${payload.size} B image")
+
+            var offset = 0
+            while (offset < payload.size) {
+                currentCoroutineContext().ensureActive()
+                val len = min(bulkChunk, payload.size - offset)
+                val slice = if (offset == 0 && len == payload.size) payload else payload.copyOfRange(offset, offset + len)
+                transport.bulkOut(slice, 15_000)
+                offset += len
+                wireSent += len
+                onProgress?.invoke(FastbootFlashProgress(norm, min(total, (wireSent * total) / totalWire), total, "SENDING"))
+            }
+            val (dlTag, dlMsg) = readResponse(30_000)
+            if (dlTag != "OKAY") throw FastbootException("DOWNLOAD_FAILED", "Expected OKAY after upload, got $dlTag$dlMsg")
+            onProgress?.invoke(FastbootFlashProgress(norm, total, total, "FLASHING"))
+            sendCommand("flash:$norm", 120_000)
         }
-        val (dlTag, dlMsg) = readResponse(30_000)
-        if (dlTag != "OKAY") throw FastbootException("DOWNLOAD_FAILED", "Expected OKAY after upload, got $dlTag$dlMsg")
-        onProgress?.invoke(FastbootFlashProgress(norm, total, total, "FLASHING"))
-        sendCommand("flash:$norm", 120_000)
         onProgress?.invoke(FastbootFlashProgress(norm, total, total, "DONE"))
         return FastbootFlashReport(norm, total, actualSha, false)
     }
 
     suspend fun flashVbmetaDisabled(partition: String = "vbmeta", vbmetaBytes: ByteArray, dryRun: Boolean = false, onProgress: ((FastbootFlashProgress) -> Unit)? = null) =
-        flashSafePartition(partition, patchVbmetaDisableVerity(vbmetaBytes), null, dryRun, false, onProgress)
+        flashSafePartition(partition, patchVbmetaDisableVerity(vbmetaBytes), null, dryRun, false, onProgress = onProgress)
 
     suspend fun eraseUserdata(): String = sendCommand("erase:userdata", 60_000).second
     private suspend fun rebootCmd(cmd: String) { runCatching { sendCommand(cmd, 10_000) } }

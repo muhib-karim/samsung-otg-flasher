@@ -1,6 +1,6 @@
 {
   "name": "samsung-otg-flasher",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Universal Android Flasher — Open-source Phone-to-Phone USB OTG & Browser WebUSB Android OS Installer (Samsung Odin/LOKE + Multi-Partition Fastboot + ADB Sideload + 12 Live OS Ecosystems + Project Treble GSI)",
   "author": "Muhib Karim <https://github.com/muhib-karim>",

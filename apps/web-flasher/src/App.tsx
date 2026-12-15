@@ -8,15 +8,21 @@ import {
   type InspectedDeviceProfile, type RebootTarget,
 } from "@samsung-otg-flasher/mode-switcher";
 import {
-  evaluatePreFlightSafety, fetchLiveCatalog, fetchMindTheGappsLive, inferSamsungCodenameFromModel,
-  parseLineageOemsJson, resolveDeviceMeta, resolveDeviceQuery,
-  type DeviceHardwareSpec, type GlobalDeviceIndexEntry, type OsArtifact, type OsCatalogEntry, type VisualConfirmations,
+  EDGE_CATALOG_BASE_URL, evaluatePreFlightSafety, fetchEdgeCatalogIndex, fetchLiveCatalog, fetchMindTheGappsLive,
+  inferSamsungCodenameFromModel, parseLineageOemsJson, resolveDeviceMeta, resolveDeviceQuery,
+  type DeviceHardwareSpec, type EdgeCatalogIndex, type EdgeDeviceSummary, type GlobalDeviceIndexEntry,
+  type OsArtifact, type OsCatalogEntry, type VisualConfirmations,
 } from "@samsung-otg-flasher/os-catalog";
 import { connectSamsungWebUsbDevice, isWebUsbSupported, type ConnectedWebUsbSession } from "./usb/webusb.js";
 import { DEMO_S10_PLUS_BUILD, createDemoAdbTransport, createDemoFastbootTransport, createDemoLokeTransport } from "./usb/demo.js";
 import { getAdbPublicKeyBytes, signAdbToken } from "./usb/rsa.js";
+import {
+  clearOpfsCache, getCachedOpfsFile, hashFileSha256, isOpfsSupported, listOpfsCache, streamResponseToOpfs,
+  type OpfsCacheEntry,
+} from "./usb/opfs.js";
 
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "2.0.0";
+const SAME_ORIGIN_CATALOG = "./catalog";
 const REPO = "https://github.com/muhib-karim/samsung-otg-flasher";
 const URLS = {
   releases: `${REPO}/releases/latest`, repo: REPO,
@@ -74,7 +80,15 @@ export function App(): React.ReactElement {
   const [catalog, setCatalog] = useState<OsCatalogEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogMeta, setCatalogMeta] = useState<{ fromEdge: boolean; latencyMs?: number } | null>(null);
   const [manualQuery, setManualQuery] = useState("");
+  const [activeTab, setActiveTab] = useState<"flasher" | "explorer">("flasher");
+  const [edgeIndex, setEdgeIndex] = useState<EdgeCatalogIndex | null>(null);
+  const [expSearch, setExpSearch] = useState("");
+  const [expOem, setExpOem] = useState("ALL");
+  const [expEco, setExpEco] = useState("ALL");
+  const [opfsItems, setOpfsItems] = useState<OpfsCacheEntry[]>([]);
+  const step2Ref = useRef<HTMLElement | null>(null);
 
   const [includeGapps, setIncludeGapps] = useState(false);
   const [gappsArt, setGappsArt] = useState<OsArtifact | null>(null);
@@ -98,8 +112,9 @@ export function App(): React.ReactElement {
   const [fwBuild, setFwBuild] = useState("");
   const [tarReport, setTarReport] = useState<TarInspectionReport | null>(null);
   const [tarName, setTarName] = useState<string | null>(null);
-  const [logs, setLogs] = useState<string[]>([`[${nowStamp()}] Universal Android Flasher v${APP_VERSION} ready — 38+ OEMs · 12 OS ecosystems + Treble GSI.`]);
+  const [logs, setLogs] = useState<string[]>([`[${nowStamp()}] Universal Android Flasher v${APP_VERSION} ready — Sharded Edge Catalog (<15ms) · 15 OS ecosystems · Sparse Fastboot + OPFS Zero-RAM.`]);
   const [relStats, setRelStats] = useState<{ latestTag: string; totalDownloads: number } | null>(null);
+  const refreshOpfs = () => { if (isOpfsSupported()) listOpfsCache().then(setOpfsItems).catch(() => {}); };
 
   const log = (m: string) => setLogs((prev) => [...prev.slice(-140), `[${nowStamp()}] ${m}`]);
   const runBusy = async (tag: string, fn: () => Promise<void>, clearStep?: 1 | 2 | 3 | 4) => {
@@ -110,7 +125,18 @@ export function App(): React.ReactElement {
   };
 
   useEffect(() => {
-    fetch("https://download.lineageos.org/api/v2/oems").then(async (r) => (r.ok ? parseLineageOemsJson(await r.text()) : [])).then((l) => l.length && setGlobalDir(l)).catch(() => {});
+    refreshOpfs();
+    fetchEdgeCatalogIndex(SAME_ORIGIN_CATALOG)
+      .then((idx) => idx ?? fetchEdgeCatalogIndex(EDGE_CATALOG_BASE_URL))
+      .then((idx) => {
+        if (idx?.devices?.length) {
+          setEdgeIndex(idx);
+          setGlobalDir(idx.devices.map((d) => ({ vendor: d.v, name: d.n, codename: d.r || d.c })));
+          log(`Loaded Sharded Edge Catalog: ${idx.stats.devices} phones across ${idx.stats.oems} OEMs · ${idx.stats.builds} builds (${idx.stats.ecosystems} OS ecosystems).`);
+        } else {
+          fetch("https://download.lineageos.org/api/v2/oems").then(async (r) => (r.ok ? parseLineageOemsJson(await r.text()) : [])).then((l) => l.length && setGlobalDir(l)).catch(() => {});
+        }
+      }).catch(() => {});
     fetch("https://api.github.com/repos/muhib-karim/samsung-otg-flasher/releases?per_page=30")
       .then(async (r) => (r.ok ? ((await r.json()) as Array<{ tag_name?: string; assets?: Array<{ download_count?: number }> }>) : []))
       .then((rels) => {
@@ -137,8 +163,8 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (!selectedOs || selectedOs.gappsPolicy !== "OPTIONAL_MINDTHEGAPPS") { setGappsArt(null); setIncludeGapps(false); return; }
     let stop = false; setGappsLoading(true);
-    fetchMindTheGappsLive(selectedOs.androidVersion, profile?.cpuArch ?? "arm64")
-      .then((a) => { if (!stop) { setGappsArt(a); if (a) log(`Resolved MindTheGapps: ${a.filename} (${fmtBytes(a.sizeBytes)})`); } })
+    fetchMindTheGappsLive(selectedOs.androidVersion, profile?.cpuArch ?? "arm64", SAME_ORIGIN_CATALOG)
+      .then((a) => { if (!stop) { setGappsArt(a); if (a) log(`Resolved MindTheGapps: ${a.filename}${a.sizeBytes ? ` (${fmtBytes(a.sizeBytes)})` : ""}`); } })
       .catch((e) => { if (!stop) log(`MindTheGapps note: ${e instanceof Error ? e.message : String(e)}`); })
       .finally(() => { if (!stop) setGappsLoading(false); });
     return () => { stop = true; };
@@ -170,15 +196,46 @@ export function App(): React.ReactElement {
     return ({ adb: "Connected (Normal / ADB)", fastboot: "Connected (Fastboot)", download_mode: "Connected (Download Mode)", recovery_adb: "Connected (Recovery Sideload)", cdc_acm: "Connected (Samsung Modem)", unknown: "Connected" })[conn.session.mode.kind];
   };
 
-  const loadCatalog = async (codename: string, opts: { rawCodename?: string; trebleEnabled?: boolean; cpuArch?: "arm64" | "arm" } = {}) => {
+  const loadCatalog = async (codename: string, opts: { rawCodename?: string; trebleEnabled?: boolean; cpuArch?: "arm64" | "arm"; forceLive?: boolean } = {}) => {
     const clean = codename.trim().toLowerCase();
     if (!clean || clean === "unknown") return;
     setCatalogLoading(true);
-    log(`Searching 12 global OS catalogs + LineageWiki specs for '${opts.rawCodename || clean}'...`);
-    const { entries, hardwareSpec } = await fetchLiveCatalog(clean, log, opts);
-    setHwSpec(hardwareSpec); setCatalog(entries); setSelectedId(entries[0]?.id ?? null); setCatalogLoading(false);
-    if (hardwareSpec) log(`Wiki spec: ${hardwareSpec.vendor} ${hardwareSpec.name} (rec=${hardwareSpec.recoveryPartitionName}, stack=[${hardwareSpec.bootStackPartitions.join(",")}])`);
-    log(`Found ${entries.length} compatible OS option(s) for '${opts.rawCodename || clean}'.`);
+    log(opts.forceLive ? `Live-refreshing 15 upstream OS catalogs for '${opts.rawCodename || clean}'...` : `Looking up '${opts.rawCodename || clean}' in Sharded Edge Catalog...`);
+    const res = await fetchLiveCatalog(clean, log, { ...opts, edgeBaseUrl: SAME_ORIGIN_CATALOG });
+    setHwSpec(res.hardwareSpec); setCatalog(res.entries); setSelectedId(res.entries[0]?.id ?? null);
+    setCatalogMeta({ fromEdge: Boolean(res.fromEdge), latencyMs: res.latencyMs });
+    setCatalogLoading(false);
+    if (res.hardwareSpec) log(`Wiki spec: ${res.hardwareSpec.vendor} ${res.hardwareSpec.name} (rec=${res.hardwareSpec.recoveryPartitionName}, stack=[${res.hardwareSpec.bootStackPartitions.join(",")}])`);
+    log(`Found ${res.entries.length} compatible OS option(s) for '${opts.rawCodename || clean}'.`);
+  };
+
+  const explorerOems = useMemo(() => {
+    if (!edgeIndex) return [] as string[];
+    return [...new Set(edgeIndex.devices.map((d) => d.v))].sort((a, b) => a.localeCompare(b));
+  }, [edgeIndex]);
+
+  const explorerEcosystems = useMemo(() => {
+    if (!edgeIndex) return [] as string[];
+    return Object.keys(edgeIndex.stats.byProvider);
+  }, [edgeIndex]);
+
+  const explorerMatches = useMemo(() => {
+    if (!edgeIndex) return [] as EdgeDeviceSummary[];
+    const q = expSearch.trim().toLowerCase();
+    return edgeIndex.devices.filter((d) => {
+      if (expOem !== "ALL" && d.v !== expOem) return false;
+      if (expEco !== "ALL" && !d.o.includes(expEco)) return false;
+      if (!q) return true;
+      return `${d.v} ${d.n} ${d.c} ${d.r} ${(d.m ?? []).join(" ")}`.toLowerCase().includes(q);
+    });
+  }, [edgeIndex, expSearch, expOem, expEco]);
+
+  const handleLoadFromExplorer = async (dev: EdgeDeviceSummary) => {
+    const dm = resolveDeviceMeta(dev.c, dev.n, dev.v);
+    setProfile(blankProfile({ codename: dm.canonicalCodename, rawCodename: dev.r, model: dev.n, manufacturer: dev.v, trebleEnabled: dm.protocol === "FASTBOOT", deviceBanner: `explorer::${dev.r}` }));
+    setActiveTab("flasher");
+    await loadCatalog(dm.canonicalCodename, { rawCodename: dev.r, trebleEnabled: dm.protocol === "FASTBOOT" });
+    setTimeout(() => step2Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
   };
 
   const handleManualBrowse = async (query: string) => {
@@ -363,8 +420,39 @@ export function App(): React.ReactElement {
           size = local.size; readSlice = async (o, l) => new Uint8Array(await local.slice(o, o + l).arrayBuffer());
           log(`Streaming local file zero-RAM: ${local.name} (${fmtBytes(size)})`);
         } else {
-          const buf = await fetchVerified(art!.url, art!.sha256Hex, null, art!.filename, 4);
-          size = buf.byteLength; readSlice = async (o, l) => buf.subarray(o, o + l);
+          let opfsFile = isOpfsSupported() ? await getCachedOpfsFile(art!.filename) : null;
+          if (opfsFile && art!.sha256Hex) {
+            setProg({ step: 4, title: `Verifying cached ${art!.filename} (OPFS)...`, pct: null });
+            const cachedSha = await hashFileSha256(opfsFile);
+            if (cachedSha.toLowerCase() !== art!.sha256Hex.trim().toLowerCase()) opfsFile = null;
+            else log(`Instant OPFS cache hit verified for ${art!.filename} (${fmtBytes(opfsFile.size)})!`);
+          }
+          if (!opfsFile && isOpfsSupported()) {
+            let resp: Response;
+            try { resp = await fetch(art!.url); }
+            catch { throw new Error(`Browser CORS blocked direct download from ${new URL(art!.url).hostname}. Use the direct link in Step 2 to save ${art!.filename}, pick it as a Local File, and click Install again (or use the Android OTG App for zero-CORS downloads).`); }
+            if (!resp.ok) throw new Error(`Download failed (HTTP ${resp.status}) for ${art!.filename}`);
+            const total = Number(resp.headers.get("content-length") || "0"), dlTrack = makeTracker(total);
+            opfsFile = await streamResponseToOpfs(art!.filename, resp, (loaded, tot) => {
+              if (tot > 0) { const s = dlTrack(loaded); setProg({ step: 4, title: `Streaming ${art!.filename} to OPFS (Zero-RAM)`, pct: Math.min(96, s.pct), speed: s.speed, eta: s.eta }); }
+            });
+            if (opfsFile) {
+              if (art!.sha256Hex) {
+                setProg({ step: 4, title: `Verifying SHA-256 for ${art!.filename} (Zero-RAM)...`, pct: null });
+                const actual = await hashFileSha256(opfsFile);
+                if (actual.toLowerCase() !== art!.sha256Hex.trim().toLowerCase()) throw new Error(`SHA-256 mismatch for ${art!.filename}! Aborted safely.`);
+              }
+              refreshOpfs();
+            }
+          }
+          if (opfsFile) {
+            const f = opfsFile;
+            size = f.size; readSlice = async (o, l) => new Uint8Array(await f.slice(o, o + l).arrayBuffer());
+            log(`Streaming from OPFS zero-RAM: ${f.name} (${fmtBytes(size)})`);
+          } else {
+            const buf = await fetchVerified(art!.url, art!.sha256Hex, null, art!.filename, 4);
+            size = buf.byteLength; readSlice = async (o, l) => buf.subarray(o, o + l);
+          }
         }
         const track = makeTracker(size);
         const sub = forGapps ? "If target asks 'Signature verification failed — Install anyway?', tap YES!" : "Do NOT unplug USB — phone may pause 2–4 min at ~47% verifying";
@@ -502,8 +590,8 @@ export function App(): React.ReactElement {
           <img className="hero-banner-img" src="./assets/hero-banner.png" alt="Universal Android Flasher — Phone-to-Phone USB OTG and Browser WebUSB OS Installer" />
           <div className="hero-bar">
             <div className="hero-stats">
-              <span className="hero-pill">Odin · Multi-Part Fastboot · Sideload</span>
-              <span className="hero-pill hero-pill-ok">29 USB VIDs · Treble GSI</span>
+              <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.devices}+ Phones · ${edgeIndex.stats.oems} OEMs` : "636+ Phones · 56 OEMs"}</span>
+              <span className="hero-pill hero-pill-ok">{edgeIndex ? `${edgeIndex.stats.builds.toLocaleString()}+ Builds · ${edgeIndex.stats.ecosystems} OSes · <15ms` : "15 OS Ecosystems · Sparse Fastboot"}</span>
               {relStats && <span className="hero-pill hero-pill-gold">{relStats.latestTag} · {relStats.totalDownloads.toLocaleString()} Downloads</span>}
             </div>
             <div className="actions-row">
@@ -513,6 +601,60 @@ export function App(): React.ReactElement {
           </div>
         </section>
 
+        <div className="view-tabs" role="tablist" aria-label="Workspace mode">
+          <button type="button" role="tab" aria-selected={activeTab === "flasher"} className={`view-tab ${activeTab === "flasher" ? "active" : ""}`} onClick={() => setActiveTab("flasher")}>
+            ⚡ USB Flasher Wizard
+          </button>
+          <button type="button" role="tab" aria-selected={activeTab === "explorer"} className={`view-tab ${activeTab === "explorer" ? "active" : ""}`} onClick={() => setActiveTab("explorer")}>
+            🧭 Instant Device Explorer {edgeIndex ? `(${edgeIndex.stats.devices} Phones)` : "(600+ Phones)"}
+          </button>
+        </div>
+
+        {activeTab === "explorer" ? (
+          <section className="card" aria-label="Instant Universal Android Device Explorer">
+            <div className="row-between">
+              <div className="step-head"><span className="badge badge-ok">⚡ &lt;15ms Sharded Edge Index</span><h2>Universal Android Device Explorer</h2></div>
+              {edgeIndex && <span className="muted text-xs">{explorerMatches.length} of {edgeIndex.stats.devices} models · Updated {edgeIndex.generatedAt.slice(0, 10)}</span>}
+            </div>
+            <p className="muted">Instantly search <strong>{edgeIndex?.stats.devices ?? 636}+ Android models across {edgeIndex?.stats.oems ?? 56} OEMs</strong> and <strong>{edgeIndex?.stats.builds.toLocaleString() ?? "2,700"}+ official OS builds</strong> with zero rate limits. Click any phone to load its verified OS builds, boot-stack partitions, and regional safety rules straight into the Flasher.</p>
+            <div className="explorer-filters">
+              <input placeholder="Search brand, model, or codename (e.g. Pixel 8, Galaxy S10+, Nothing, Redmi, FP5, OnePlus...)" value={expSearch} onChange={(e) => setExpSearch(e.target.value)} spellCheck={false} />
+              <select aria-label="Filter by OEM" value={expOem} onChange={(e) => setExpOem(e.target.value)}>
+                <option value="ALL">All OEMs ({explorerOems.length})</option>
+                {explorerOems.map((o) => <option key={o} value={o}>{o}</option>)}
+              </select>
+            </div>
+            {explorerEcosystems.length > 0 && (
+              <div className="chip-row" role="group" aria-label="Filter by OS ecosystem">
+                <button type="button" className={`chip ${expEco === "ALL" ? "active" : ""}`} onClick={() => setExpEco("ALL")}>All OSes</button>
+                {explorerEcosystems.map((eco) => (
+                  <button type="button" key={eco} className={`chip ${expEco === eco ? "active" : ""}`} onClick={() => setExpEco(expEco === eco ? "ALL" : eco)}>
+                    {eco} ({edgeIndex?.stats.byProvider[eco] ?? 0})
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="explorer-grid">
+              {explorerMatches.slice(0, 48).map((d) => (
+                <div key={d.c} className="explorer-card">
+                  <div className="row-between">
+                    <strong>{d.v} {d.n}</strong>
+                    <span className={`badge ${d.p === "S" ? "badge-warn" : "badge-info"} text-xs`}>{d.p === "S" ? "Samsung Odin" : "Fastboot"}</span>
+                  </div>
+                  <div className="mono muted">{d.r}{d.m?.length ? ` · ${d.m.slice(0, 2).join(", ")}` : ""} · Android {d.a}</div>
+                  <div className="actions-row">
+                    {d.o.slice(0, 4).map((p) => <span key={p} className="badge badge-muted text-xs">{p}</span>)}
+                    {d.o.length > 4 && <span className="badge badge-ok text-xs">+{d.o.length - 4} more</span>}
+                  </div>
+                  <button type="button" className="primary small-btn mt-4" onClick={() => handleLoadFromExplorer(d)}>Load {d.o.length} OSes into Flasher →</button>
+                </div>
+              ))}
+            </div>
+            {explorerMatches.length > 48 && <p className="muted">Showing top 48 of {explorerMatches.length} matching phones — type more characters or pick an OEM/OS filter to narrow down instantly.</p>}
+            {explorerMatches.length === 0 && <div className="banner banner-warn">No pre-indexed devices matched &quot;{expSearch}&quot;. You can still switch to the Flasher tab and connect any unlockable Project Treble phone over USB!</div>}
+          </section>
+        ) : (
+          <>
         <nav className="stepper" aria-label="Install progress">
           {(["1. Connect", "2. Choose OS", "3. Recovery", "4. Sideload"] as const).map((lbl, i) => (
             <div key={lbl} className={`stepper-item ${curStep > i + 1 ? "done" : curStep === i + 1 ? "active" : ""}`} aria-current={curStep === i + 1 ? "step" : undefined}>
@@ -644,11 +786,26 @@ export function App(): React.ReactElement {
         </section>
 
         {/* STEP 2: CHOOSE OS */}
-        <section className="card">
-          <div className="step-head">
-            <span className={`step-pill ${curStep > 2 ? "step-done" : ""}`}>{curStep > 2 ? "✓ Step 2" : "Step 2"}</span>
-            <h2>Choose Operating System</h2>
-            {catalogLoading && <span className="muted">Loading official releases...</span>}
+        <section className="card" ref={step2Ref}>
+          <div className="row-between">
+            <div className="step-head">
+              <span className={`step-pill ${curStep > 2 ? "step-done" : ""}`}>{curStep > 2 ? "✓ Step 2" : "Step 2"}</span>
+              <h2>Choose Operating System</h2>
+              {catalogLoading && <span className="muted">Loading official releases...</span>}
+              {!catalogLoading && catalogMeta?.fromEdge && <span className="badge badge-ok text-xs">⚡ Edge Index · {catalogMeta.latencyMs ?? 2}ms</span>}
+            </div>
+            <div className="actions-row">
+              {profile && !catalogLoading && (
+                <button type="button" className="small-btn" onClick={() => loadCatalog(profile.codename, { rawCodename: profile.rawCodename, trebleEnabled: profile.trebleEnabled, cpuArch: profile.cpuArch, forceLive: true })}>
+                  ↻ Refresh Live
+                </button>
+              )}
+              {opfsItems.length > 0 && (
+                <button type="button" className="small-btn" onClick={async () => { await clearOpfsCache(); refreshOpfs(); setStatus("Cleared browser OPFS download cache."); }}>
+                  Clear Cache ({fmtBytes(opfsItems.reduce((s, x) => s + x.sizeBytes, 0))})
+                </button>
+              )}
+            </div>
           </div>
           {catalog.length === 0 ? (
             <div>
@@ -887,6 +1044,8 @@ export function App(): React.ReactElement {
             <div className="console" role="log" aria-live="polite">{logs.map((l, i) => <div className="console-line" key={i}>{l}</div>)}</div>
           </div>
         </details>
+          </>
+        )}
       </main>
 
       {showConfirm && selectedOs && (

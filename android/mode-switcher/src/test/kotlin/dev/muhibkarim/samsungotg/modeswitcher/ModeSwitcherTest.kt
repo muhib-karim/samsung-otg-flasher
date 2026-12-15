@@ -293,4 +293,39 @@ class ModeSwitcherTest {
             kotlinx.coroutines.runBlocking { fb.flashSafePartition("bootloader", image) }
         }
     }
+
+    @Test
+    fun `SparseImageCodec splits oversized raw image, compresses zeros, and round-trip decodes bit-for-bit`() = runTest {
+        val raw = ByteArray(160 * 1024 + 137)
+        for (i in 0 until 12 * 1024) raw[i] = ((i * 31 + 7) and 0xFF).toByte()
+        for (i in 132 * 1024 until raw.size) raw[i] = ((i * 17 + 3) and 0xFF).toByte()
+
+        val chunks = SparseImageCodec.splitToSparseChunks(raw, 32L * 1024L)
+        assertTrue(chunks.size >= 2)
+        for (c in chunks) {
+            assertTrue(SparseImageCodec.isSparseImage(c))
+            assertTrue(c.size <= 32 * 1024)
+        }
+        assertTrue(chunks.sumOf { it.size } < raw.size / 2)
+        val decoded = SparseImageCodec.decodeSparseChunks(chunks)
+        assertArrayEquals(raw, decoded.copyOfRange(0, raw.size))
+
+        var flashes = 0
+        val replies = ArrayDeque<ByteArray>()
+        val fb = FastbootClient(object : UsbBulkTransport {
+            override suspend fun bulkOut(data: ByteArray, timeoutMs: Int): Int {
+                val txt = if (data.size <= 64) String(data, Charsets.US_ASCII) else ""
+                when {
+                    txt.startsWith("download:") -> replies.addLast("DATA${txt.removePrefix("download:")}".toByteArray())
+                    txt.startsWith("flash:") -> { flashes++; replies.addLast("OKAY".toByteArray()) }
+                    else -> replies.addLast("OKAY".toByteArray())
+                }
+                return data.size
+            }
+            override suspend fun bulkIn(length: Int, timeoutMs: Int): ByteArray = replies.removeFirstOrNull() ?: "OKAY".toByteArray()
+        })
+        val rep = fb.flashSafePartition("vendor_boot", raw, maxDownloadSizeBytes = 32L * 1024L)
+        assertEquals(raw.size.toLong(), rep.bytesWritten)
+        assertEquals(chunks.size, flashes)
+    }
 }

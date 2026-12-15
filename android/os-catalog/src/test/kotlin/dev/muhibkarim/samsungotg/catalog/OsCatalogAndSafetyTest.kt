@@ -436,5 +436,22 @@ class OsCatalogAndSafetyTest {
         assertEquals(UnlockMethodType.CARRIER_OR_VENDOR_LOCKED, DeviceRegistry.resolve("els", "ELS-NX9", "HUAWEI").unlockMethod)
         assertEquals(UnlockMethodType.OEM_PORTAL_KEY, DeviceRegistry.resolve("RMX2061", "RMX2061", "realme").unlockMethod)
         assertEquals(UnlockMethodType.FASTBOOT_DIRECT, DeviceRegistry.resolve("X6833B", "Infinix X6833B", "Infinix").unlockMethod)
+
+        // v2.0 Sharded Edge Catalog + RisingOS Revived + YAAP parsers
+        val edgeDir = OsCatalogParsers.parseEdgeDeviceDirectory("""{"devices":[{"c":"shiba","r":"shiba","v":"Google","n":"Pixel 8","p":"F","o":["LineageOS"],"a":16,"k":"s"}]}""")
+        assertEquals(1, edgeDir.size)
+        assertEquals("Google", edgeDir[0].vendor)
+
+        val edgeGapps = OsCatalogParsers.parseEdgeMindTheGapps("""{"gapps":{"16-arm64":{"filename":"MindTheGapps-16.0.0-arm64.zip","url":"https://gh/mtg.zip","sizeBytes":1234,"sha256Hex":"${"a".repeat(64)}"}}}""", 16, "arm64")
+        assertNotNull(edgeGapps)
+        assertEquals("MindTheGapps-16.0.0-arm64.zip", edgeGapps!!.filename)
+
+        val edgeShard = OsCatalogParsers.parseEdgeShardDevice("""{"s":"s","d":{"shiba":{"spec":{"codename":"shiba","name":"Pixel 8","vendor":"Google","recoveryPartitionName":"vendor_boot","bootStackPartitions":["boot","dtbo"],"isAbDevice":true},"builds":[{"id":"calyx-shiba","provider":"CalyxOS","title":"CalyxOS 8.0","version":"8.0","androidVersion":17,"releaseDate":"2026-12-01","codename":"shiba","tier":"TIER_1_VERIFIED","summary":"Privacy OS","gappsPolicy":"BUILT_IN_MICROG"}]}}}""", "shiba")
+        assertNotNull(edgeShard)
+        assertEquals("CalyxOS", edgeShard!!.first[0].provider)
+        assertEquals("vendor_boot", edgeShard.second?.recoveryPartitionName)
+
+        assertEquals(1, OsCatalogParsers.parseRisingOs("Pong", 15, """{"response":[{"filename":"RisingOS_Revived-8.0-Pong.zip","download":"https://sf/r.zip","sha256":"${"b".repeat(64)}","version":"8.0"}]}""").size)
+        assertEquals(1, OsCatalogParsers.parseYaap("a71", """{"response":[{"filename":"YAAP-15-Voyager-a71-20250302.zip","datetime":1740922807}]}""").size)
     }
 }

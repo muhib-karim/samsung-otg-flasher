@@ -1,4 +1,5 @@
 import type { UsbBulkTransport } from "@samsung-otg-flasher/loke-protocol";
+import { isSparseImage, splitToSparseChunks } from "./sparse.js";
 
 export interface FastbootDeviceInfo {
   product: string; unlocked: boolean | null; currentSlot: string | null;
@@ -107,6 +108,7 @@ export class FastbootClient {
   async flashSafePartition(
     partition: string, imageBytes: Uint8Array, expectedSha256Hex?: string | null,
     dryRun = false, onProgress?: (p: FastbootFlashProgress) => void, allowUserspaceSystemGsi = false,
+    maxDownloadSizeBytes?: number,
   ): Promise<FastbootFlashReport> {
     const norm = partition.trim().toLowerCase();
     if (FASTBOOT_FORBIDDEN_PARTITIONS.has(norm)) throw new Error(`Refusing to flash critical partition '${norm}'.`);
@@ -122,20 +124,35 @@ export class FastbootClient {
       onProgress?.({ partition: norm, bytesSent: imageBytes.byteLength, totalBytes: imageBytes.byteLength, stage: "DRY_RUN_OK" });
       return { partition: norm, bytesWritten: imageBytes.byteLength, sha256Hex: sha, dryRun: true };
     }
-    const hex = imageBytes.byteLength.toString(16).padStart(8, "0");
-    const dl = await this.sendCommand(`download:${hex}`, 15_000);
-    if (dl.tag !== "DATA") throw new Error(`Expected DATA response for download:${hex}`);
-    const accepted = Number.parseInt(dl.payload.trim(), 16);
-    if (accepted !== imageBytes.byteLength) throw new Error(`Bootloader expected ${accepted} B for ${imageBytes.byteLength} B image`);
-    for (let off = 0; off < imageBytes.byteLength; off += 65536) {
-      const slice = imageBytes.subarray(off, Math.min(imageBytes.byteLength, off + 65536));
-      await this.transport.bulkOut(slice, 15_000);
-      onProgress?.({ partition: norm, bytesSent: off + slice.byteLength, totalBytes: imageBytes.byteLength, stage: "SENDING" });
+    let maxDl = maxDownloadSizeBytes;
+    if (!maxDl && imageBytes.byteLength > 64 * 1024 * 1024) {
+      const rawMax = await this.getVar("max-download-size");
+      const p = rawMax ? (rawMax.toLowerCase().startsWith("0x") ? Number.parseInt(rawMax.slice(2), 16) : Number.parseInt(rawMax, 10)) : NaN;
+      if (Number.isFinite(p) && p > 0) maxDl = p;
     }
-    const done = await this.readResponse(30_000);
-    if (done.tag !== "OKAY") throw new Error(`Expected OKAY after image upload, got ${done.tag}`);
-    onProgress?.({ partition: norm, bytesSent: imageBytes.byteLength, totalBytes: imageBytes.byteLength, stage: "FLASHING" });
-    await this.sendCommand(`flash:${norm}`, 120_000);
+    const payloads = maxDl && imageBytes.byteLength > maxDl && !isSparseImage(imageBytes)
+      ? splitToSparseChunks(imageBytes, maxDl)
+      : [imageBytes];
+    const totalWire = payloads.reduce((a, b) => a + b.byteLength, 0);
+    let wireSent = 0;
+    const BULK_CHUNK = 512 * 1024;
+    for (const payload of payloads) {
+      const hex = payload.byteLength.toString(16).padStart(8, "0");
+      const dl = await this.sendCommand(`download:${hex}`, 15_000);
+      if (dl.tag !== "DATA") throw new Error(`Expected DATA response for download:${hex}`);
+      const accepted = Number.parseInt(dl.payload.trim(), 16);
+      if (accepted !== payload.byteLength) throw new Error(`Bootloader expected ${accepted} B for ${payload.byteLength} B image`);
+      for (let off = 0; off < payload.byteLength; off += BULK_CHUNK) {
+        const slice = payload.subarray(off, Math.min(payload.byteLength, off + BULK_CHUNK));
+        await this.transport.bulkOut(slice, 15_000);
+        wireSent += slice.byteLength;
+        onProgress?.({ partition: norm, bytesSent: Math.min(imageBytes.byteLength, Math.round((wireSent * imageBytes.byteLength) / Math.max(1, totalWire))), totalBytes: imageBytes.byteLength, stage: "SENDING" });
+      }
+      const done = await this.readResponse(30_000);
+      if (done.tag !== "OKAY") throw new Error(`Expected OKAY after image upload, got ${done.tag}`);
+      onProgress?.({ partition: norm, bytesSent: imageBytes.byteLength, totalBytes: imageBytes.byteLength, stage: "FLASHING" });
+      await this.sendCommand(`flash:${norm}`, 120_000);
+    }
     onProgress?.({ partition: norm, bytesSent: imageBytes.byteLength, totalBytes: imageBytes.byteLength, stage: "DONE" });
     return { partition: norm, bytesWritten: imageBytes.byteLength, sha256Hex: sha, dryRun: false };
   }

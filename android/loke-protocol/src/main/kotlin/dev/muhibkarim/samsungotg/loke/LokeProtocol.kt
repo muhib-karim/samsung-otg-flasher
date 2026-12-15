@@ -384,6 +384,7 @@ class LokeControlledWriter(
         }
 
         var offset = 0
+        val chunkBuf = ByteArray(packetSize)
         for (sliceIdx in 0 until totalSlices) {
             val unalignedLen = min(LokePackets.MAX_SLICE_SIZE, imageBytes.size - offset)
             val alignedLen = LokePackets.alignSliceSize(unalignedLen)
@@ -394,9 +395,9 @@ class LokeControlledWriter(
                 var sliceSent = 0
                 var chunkIdx = 0
                 while (sliceSent < alignedLen) {
-                    val chunkBuf = ByteArray(packetSize)
                     val toCopy = min(packetSize, (unalignedLen - sliceSent).coerceAtLeast(0))
                     if (toCopy > 0) System.arraycopy(imageBytes, offset + sliceSent, chunkBuf, 0, toCopy)
+                    if (toCopy < packetSize) chunkBuf.fill(0, toCopy, packetSize)
                     transport.bulkOut(chunkBuf, sliceCommitTimeoutMs)
                     val ack = LokePackets.decodeResponse(readNonEmpty(512, sliceCommitTimeoutMs), LokePackets.STREAMING_CHUNK_ACK)
                     if (ack.value.toInt() != chunkIdx) throw LokeProtocolException("CHUNK_ACK_MISMATCH", "Expected chunk ACK #$chunkIdx, device acknowledged #${ack.value}")

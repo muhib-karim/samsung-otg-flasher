@@ -19,6 +19,7 @@ import {
   createDemoFastbootTransport,
   createDemoLokeTransport,
 } from "../src/usb/demo.js";
+import { StreamingSha256 } from "../src/usb/opfs.js";
 
 describe("Universal WebUSB adapter (Samsung Odin + Fastboot Android)", () => {
   it("exposes universal vendor IDs plus generic ADB & Fastboot interface filters", () => {
@@ -177,5 +178,21 @@ describe("Universal WebUSB adapter (Samsung Odin + Fastboot Android)", () => {
     expect(after.unlocked).toBe(true);
     const flashed = await fb.flashSafePartition("vendor_boot", new Uint8Array(512).fill(0xcd));
     expect(flashed.partition).toBe("vendor_boot");
+  });
+
+  it("matches WebCrypto SHA-256 identically in StreamingSha256 across empty, multi-block, and unaligned buffers", async () => {
+    const vectors = [
+      new Uint8Array(0),
+      new TextEncoder().encode("abc"),
+      new Uint8Array(150_000).map((_, i) => (i * 29 + 11) & 0xff),
+    ];
+    for (const vec of vectors) {
+      const hasher = new StreamingSha256();
+      for (let off = 0; off < vec.byteLength; off += 4099) {
+        hasher.update(vec.subarray(off, Math.min(vec.byteLength, off + 4099)));
+      }
+      const expected = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(vec))), (b) => b.toString(16).padStart(2, "0")).join("");
+      expect(hasher.digestHex()).toBe(expected);
+    }
   });
 });

@@ -1,0 +1,53 @@
+name: Sync Universal Edge Catalog (Daily)
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: sync-catalog
+  cancel-in-progress: false
+
+jobs:
+  sync-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rebuild sharded 15+ OS Universal Edge Catalog
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/build-catalog-index.py apps/web-flasher/public/catalog
+      - name: Commit & push updated catalog if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [[ -n "$(git status --porcelain apps/web-flasher/public/catalog)" ]]; then
+            git add apps/web-flasher/public/catalog
+            git commit -m "chore(catalog): refresh Universal Edge Catalog index [skip ci]"
+            git push origin HEAD:main
+          else
+            echo "Catalog already up to date."
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web-flasher/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4

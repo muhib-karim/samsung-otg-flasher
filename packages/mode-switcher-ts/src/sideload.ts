@@ -94,6 +94,29 @@ export class AdbSideloadClient extends AdbTransportSession {
     }
     let blocksServed = 0, bytesServed = 0, highestOffset = 0;
     const maxWrte = Math.max(4096, Math.min(peerMaxData, this.blockSize));
+    // Predictive sequential read-ahead cache: prefetches next blocks while minadbd verifies/writes
+    const prefetchCache = new Map<number, Promise<Uint8Array>>();
+    const totalBlocks = Math.ceil(fileSize / this.blockSize);
+    const PREFETCH_DEPTH = 16;
+    const queueBlock = (bIdx: number) => {
+      if (bIdx < 0 || bIdx >= totalBlocks || prefetchCache.has(bIdx)) return;
+      const off = bIdx * this.blockSize;
+      const p = readSlice(off, Math.min(this.blockSize, fileSize - off));
+      p.catch(() => {}); // Prevent unhandled rejection on early stream close
+      prefetchCache.set(bIdx, p);
+    };
+    const takeBlock = async (bIdx: number): Promise<Uint8Array> => {
+      const cached = prefetchCache.get(bIdx);
+      prefetchCache.delete(bIdx);
+      // Evict stale entries behind random seeks to bound RAM to ~1-2 MB
+      if (prefetchCache.size > PREFETCH_DEPTH * 2) {
+        for (const k of prefetchCache.keys()) if (k < bIdx || k > bIdx + PREFETCH_DEPTH) prefetchCache.delete(k);
+      }
+      for (let i = 1; i <= PREFETCH_DEPTH; i++) queueBlock(bIdx + i);
+      if (cached) return cached;
+      const off = bIdx * this.blockSize;
+      return readSlice(off, Math.min(this.blockSize, fileSize - off));
+    };
     while (true) {
       const f = await this.recv(this.commandTimeoutMs);
       if (f.command === ADB_CMD_CLSE) {
@@ -109,11 +132,18 @@ export class AdbSideloadClient extends AdbTransportSession {
         const idx = Number.parseInt(tok, 10);
         if (!Number.isFinite(idx)) throw new Error(`Invalid sideload block token '${tok}'`);
         const offset = idx * this.blockSize;
-        const chunk = await readSlice(offset, Math.min(this.blockSize, fileSize - offset));
-        for (let p = 0; p < chunk.byteLength; p += maxWrte) {
-          await this.send(ADB_CMD_WRTE, localId, remoteId, chunk.subarray(p, Math.min(chunk.byteLength, p + maxWrte)));
+        const chunk = await takeBlock(idx);
+        if (chunk.byteLength <= maxWrte) {
+          await this.send(ADB_CMD_WRTE, localId, remoteId, chunk);
           if ((await this.recv(this.commandTimeoutMs)).command === ADB_CMD_CLSE) {
             return { outcome: "AWAITING_VISUAL_STATUS_0", blocksServed, bytesServed, earlyCloseObserved: true, message: "Recovery closed stream during write. Visually confirm 'status 0'." };
+          }
+        } else {
+          for (let p = 0; p < chunk.byteLength; p += maxWrte) {
+            await this.send(ADB_CMD_WRTE, localId, remoteId, chunk.subarray(p, Math.min(chunk.byteLength, p + maxWrte)));
+            if ((await this.recv(this.commandTimeoutMs)).command === ADB_CMD_CLSE) {
+              return { outcome: "AWAITING_VISUAL_STATUS_0", blocksServed, bytesServed, earlyCloseObserved: true, message: "Recovery closed stream during write. Visually confirm 'status 0'." };
+            }
           }
         }
         blocksServed++; bytesServed += chunk.byteLength; highestOffset = Math.max(highestOffset, offset + chunk.byteLength);

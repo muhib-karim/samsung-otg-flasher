@@ -11,6 +11,9 @@ import dev.muhibkarim.samsungotg.catalog.OsCatalogEntry
 import dev.muhibkarim.samsungotg.catalog.OsTier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -25,6 +28,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 
 data class DownloadProgress(val filename: String, val bytesDownloaded: Long, val totalBytes: Long, val verifyingSha256: Boolean = false, val activeMirrorHost: String? = null)
 data class StoredArtifactRef(val file: File? = null, val contentUri: Uri? = null, val displayName: String, val sizeBytes: Long) {
@@ -165,11 +169,15 @@ object ArtifactDownloader {
                 override fun close() { runCatching { ch.close() }; runCatching { fis.close() }; runCatching { pfd.close() } }
             }
         }
-        val file = File(locationId); val raf = RandomAccessFile(file, "r"); val total = file.length()
+        val file = File(locationId); val raf = RandomAccessFile(file, "r"); val ch = raf.channel; val total = file.length()
         return object : RandomAccessSliceReader {
             override val sizeBytes = total
-            override fun readSlice(offset: Long, length: Int) = ByteArray(length).also { raf.seek(offset); raf.readFully(it) }
-            override fun close() { runCatching { raf.close() } }
+            override fun readSlice(offset: Long, length: Int): ByteArray {
+                val buf = ByteArray(length); val bb = ByteBuffer.wrap(buf); var pos = offset
+                while (bb.hasRemaining()) { val n = ch.read(bb, pos); if (n <= 0) break; pos += n }
+                return buf
+            }
+            override fun close() { runCatching { ch.close() }; runCatching { raf.close() } }
         }
     }
 
@@ -227,8 +235,66 @@ object ArtifactDownloader {
         error("Too many redirects for $startUrl")
     }
 
+    private suspend fun tryParallelRangeDownload(
+        urlStr: String,
+        part: File,
+        totalBytes: Long,
+        filename: String,
+        host: String?,
+        onProgress: (DownloadProgress) -> Unit,
+    ): Boolean = coroutineScope {
+        val streams = 4
+        val chunkSpan = (totalBytes + streams - 1L) / streams
+        val downloaded = AtomicLong(0L)
+        val lastEmit = AtomicLong(0L)
+        RandomAccessFile(part, "rw").use { raf ->
+            raf.setLength(totalBytes)
+            val channel = raf.channel
+            try {
+                (0 until streams).map { idx ->
+                    val rangeStart = idx * chunkSpan
+                    val rangeEnd = minOf(totalBytes - 1L, rangeStart + chunkSpan - 1L)
+                    async(Dispatchers.IO) {
+                        if (rangeStart > rangeEnd) return@async
+                        val c = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 8_000; readTimeout = 25_000; instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", UA)
+                            setRequestProperty("Range", "bytes=$rangeStart-$rangeEnd")
+                        }
+                        try {
+                            if (c.responseCode != 206) error("Mirror refused parallel Range HTTP ${c.responseCode}")
+                            val buf = ByteArray(131072)
+                            var writePos = rangeStart
+                            c.inputStream.use { inp ->
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val n = inp.read(buf); if (n <= 0) break
+                                    val bb = ByteBuffer.wrap(buf, 0, n)
+                                    while (bb.hasRemaining()) writePos += channel.write(bb, writePos)
+                                    val cur = downloaded.addAndGet(n.toLong())
+                                    val now = System.currentTimeMillis()
+                                    val prev = lastEmit.get()
+                                    if (now - prev >= 150L && lastEmit.compareAndSet(prev, now)) {
+                                        onProgress(DownloadProgress(filename, cur, totalBytes, activeMirrorHost = host))
+                                    }
+                                }
+                            }
+                        } finally { c.disconnect() }
+                    }
+                }.awaitAll()
+                channel.force(false)
+                onProgress(DownloadProgress(filename, totalBytes, totalBytes, activeMirrorHost = host))
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
     private suspend fun copyStream(input: InputStream, output: OutputStream, startBytes: Long, total: Long, filename: String, host: String?, md: MessageDigest?, onProgress: (DownloadProgress) -> Unit): Long {
-        val buf = ByteArray(65536); var done = startBytes; var lastEmit = 0L
+        val buf = ByteArray(131072); var done = startBytes; var lastEmit = 0L
         onProgress(DownloadProgress(filename, done, total, activeMirrorHost = host))
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -296,14 +362,47 @@ object ArtifactDownloader {
                         }
                         return@withContext VerifiedArtifactFile(null, docUri, targetName, bytes, sha, expectedSha != null)
                     } else {
-                        conn.inputStream.use { inp ->
-                            FileOutputStream(part, append).use { out ->
-                                copyStream(inp, out, startAt, total, artifact.filename, host, null, onProgress)
-                                out.fd.sync()
+                        val acceptRanges = conn.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
+                        val canParallel = !append && acceptRanges && total >= 16L * 1024L * 1024L && code == 200
+                        var inlineSha: String? = null
+                        if (canParallel) {
+                            conn.disconnect()
+                            onMirrorLog("Turbo 4-stream parallel Range download active for ${artifact.filename} (${host ?: finalUrl})...")
+                            if (!tryParallelRangeDownload(finalUrl, part, total, artifact.filename, host, onProgress)) {
+                                part.delete()
+                                val (retryConn, _) = openFollowingRedirects(finalUrl, 0L, failedHosts)
+                                try {
+                                    val md = MessageDigest.getInstance("SHA-256")
+                                    retryConn.inputStream.use { inp ->
+                                        FileOutputStream(part, false).use { out ->
+                                            copyStream(inp, out, 0L, total, artifact.filename, host, md, onProgress)
+                                            out.fd.sync()
+                                        }
+                                    }
+                                    inlineSha = md.digest().joinToString("") { "%02x".format(it) }
+                                } finally { retryConn.disconnect() }
                             }
+                        } else {
+                            // Single-pass inline SHA-256 on fresh downloads eliminates a full 1.2 GB post-download re-read!
+                            val md = if (!append) MessageDigest.getInstance("SHA-256") else null
+                            conn.inputStream.use { inp ->
+                                FileOutputStream(part, append).use { out ->
+                                    copyStream(inp, out, startAt, total, artifact.filename, host, md, onProgress)
+                                    out.fd.sync()
+                                }
+                            }
+                            if (md != null) inlineSha = md.digest().joinToString("") { "%02x".format(it) }
                         }
-                        onProgress(DownloadProgress(artifact.filename, part.length(), maxOf(part.length(), artifact.sizeBytes), verifyingSha256 = true))
-                        val verified = verifyFileSha256(part, artifact.sha256Hex) ?: run { part.delete(); error("SHA-256 verification FAILED for ${artifact.filename}! Corrupt download deleted.") }
+                        val expectedSha = artifact.sha256Hex
+                        val verified = if (inlineSha != null) {
+                            if (expectedSha != null && !inlineSha.equals(expectedSha.trim(), true)) {
+                                part.delete(); error("SHA-256 verification FAILED for ${artifact.filename}! Corrupt download deleted.")
+                            }
+                            VerifiedArtifactFile(part, null, part.name, part.length(), inlineSha, expectedSha != null)
+                        } else {
+                            onProgress(DownloadProgress(artifact.filename, part.length(), maxOf(part.length(), artifact.sizeBytes), verifyingSha256 = true))
+                            verifyFileSha256(part, expectedSha) ?: run { part.delete(); error("SHA-256 verification FAILED for ${artifact.filename}! Corrupt download deleted.") }
+                        }
                         if (target.exists()) target.delete()
                         check(part.renameTo(target)) { "Failed to finalize verified artifact ${target.name}" }
                         return@withContext verified.copy(file = target, displayName = target.name, sizeBytes = target.length())

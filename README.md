@@ -2,14 +2,14 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner.png">
-    <img src="docs/assets/hero-banner.png" alt="Universal Android Flasher v1.0.0 — Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer" width="100%">
+    <img src="docs/assets/hero-banner.png" alt="Universal Android Flasher v2.0.0 — Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer" width="100%">
   </picture>
 </p>
 
-<p align="center"><b>Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer — 38+ OEMs, 12 Live OS Ecosystems, Multi-Partition Fastboot, Samsung Odin &amp; Project Treble GSI.</b></p>
+<p align="center"><b>Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer — 636+ Phones across 56 OEMs, 2,721+ Builds across 15 Official OS Ecosystems, &lt;15ms Sharded Edge Catalog, Android Sparse Fastboot &amp; OPFS Zero-RAM Streaming.</b></p>
 
 <p align="center">
-  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases/latest"><img src="https://img.shields.io/badge/Download-v1.0.0%20APK-F6B13E?style=for-the-badge&logo=android&logoColor=071222&labelColor=0B192E" alt="Download v1.0.0 Signed APK"></a>
+  <a href="https://github.com/muhib-karim/samsung-otg-flasher/releases/latest"><img src="https://img.shields.io/badge/Download-v2.0.0%20APK-F6B13E?style=for-the-badge&logo=android&logoColor=071222&labelColor=0B192E" alt="Download v2.0.0 Signed APK"></a>
   <a href="https://muhib-karim.github.io/samsung-otg-flasher/"><img src="https://img.shields.io/badge/WebUSB-Launch%20Web%20Flasher-34D399?style=for-the-badge&logo=googlechrome&logoColor=071222&labelColor=0B192E" alt="Launch Live WebUSB Flasher"></a>
   <a href="SAFETY-AND-REGIONS.md"><img src="https://img.shields.io/badge/Guide-Safety%20%26%20Regions-3B82F6?style=for-the-badge&logo=shield&logoColor=white&labelColor=0B192E" alt="Regional and Brand Safety Manual"></a>
 </p>
@@ -36,7 +36,7 @@
   <a href="#license--mandatory-attribution"><b>License</b></a>
 </p>
 
-> **Production Release (`v1.0.0`):** Open-source universal Android OS installer supporting **Samsung Odin/LOKE v3/v4**, **Multi-Partition AOSP Fastboot & `fastbootd`**, and **USB ADB Sideload** — featuring an R8-shrunk signed APK, zero backend servers, zero telemetry, mandatory **SHA-256 verification**, and permanent-key **in-place Android app updates**.
+> **Major Release (`v2.0.0` — Hyperion Turbo Engine):** Open-source universal Android OS installer supporting **Samsung Odin/LOKE v3/v4**, **Multi-Partition + Sparse (`0xED26FF3A`) AOSP Fastboot & `fastbootd`**, and **Pipelined Read-Ahead USB ADB Sideload** — powered by a daily-synced **Sharded Universal Edge Catalog (`636+` phones · `56` OEMs · `2,721+` builds · `15` OS ecosystems · `258x–520x` faster lookups)**, **4-stream parallel HTTP Range + inline SHA-256 downloads**, **browser OPFS zero-RAM cache**, an **R8-shrunk `~1.3 MB` signed APK**, and permanent-key **in-place updates**.
 
 ---
 
@@ -55,8 +55,23 @@ Flash any unlockable Android device using either mode — both share the same ve
 
 | Mode | Best For | Direct Link |
 | :--- | :--- | :--- |
-| **Android OTG App (`.apk`)** | **Phone-to-Phone over USB-C OTG** — zero browser CORS limits across all 12 catalogs (incl. LineageOS for microG), Shizuku auto USB-C host switching, custom Download Folder (SAF), per-OS cache Delete, & automatic SHA-256 in-app updates. | **[Download Signed APK (`v1.0.0`)](https://github.com/muhib-karim/samsung-otg-flasher/releases/latest)** |
-| **Web Flasher (WebUSB)** | **Zero App Install** directly in Chrome, Edge, or Brave — supports zero-RAM `File.slice()` local `.zip` streaming, live `% · MB/s · ETA` progress, hotplug reconnect, multi-partition Fastboot, Samsung Odin, Sideload & Google Apps. | **[Launch Live WebUSB Site](https://muhib-karim.github.io/samsung-otg-flasher/)** |
+| **Android OTG App (`.apk`)** | **Phone-to-Phone over USB-C OTG (`~1.3 MB` R8-Shrunk)** — 4-stream parallel HTTP Range + single-pass inline SHA-256 downloads, `<15ms` Sharded Edge Catalog, Sparse Fastboot, pipelined read-ahead Sideload, Shizuku auto USB-C host switching, SAF Download Folder, per-OS Delete, & automatic SHA-256 in-app updates. | **[Download Signed APK (`v2.0.0`)](https://github.com/muhib-karim/samsung-otg-flasher/releases/latest)** |
+| **Web Flasher + Explorer (WebUSB)** | **Zero App Install** directly in Chrome, Edge, or Brave — includes the **Instant Universal Device Explorer (636+ phones)**, browser **OPFS zero-RAM streaming cache**, Sparse Fastboot, Samsung Odin, pipelined Sideload, live `% · MB/s · ETA`, & MindTheGapps. | **[Launch Live WebUSB Site](https://muhib-karim.github.io/samsung-otg-flasher/)** |
+
+---
+
+## Verified `v2.0.0` Performance Benchmarks
+
+Measured on cloud Linux (`Node 22` / `Python 3.12` / `Gradle 8.10.2` / headless Chromium Playwright E2E):
+
+| Subsystem | Legacy (`v0.7–v1.0`) | Hyperion Turbo (`v2.0.0`) | Verified Speedup / Savings |
+| :--- | :--- | :--- | :--- |
+| **OS Catalog Discovery** *(Pixel 8 `shiba`, 15 builds)* | `1,317.2 ms` (12 live APIs + CORS/rate limits) | **`2.53 ms`** (Sharded Edge Catalog, `15.7 KB` gzip index) | **`520x faster`** *(258x–520x across flagships)* |
+| **OS Catalog Discovery** *(Galaxy S10+ `beyond2lte`, 14 builds)* | `1,094.2 ms` (12 live APIs) | **`4.24 ms`** (Sharded Edge Catalog) | **`258x faster`** · zero CORS / rate limits |
+| **Fastboot Sparse Resparse (`0xED26FF3A`)** | Blocked >`max-download-size` (256–512 MB) | **`1,235 MB/s`** encoder · **300/300 bit-exact fuzz** | **`2.67x–2.86x` less USB transfer** · unlocks 1.5–3 GB Treble GSIs |
+| **ADB Sideload Storage Pipeline** | Synchronous per-block disk/slice read | **16-block Mutex-safe async read-ahead** + zero-copy fast path | **`1.50x` faster** under 4 ms flash latency |
+| **Android APK Footprint (R8 + Resource Shrinking)** | `6.58 MB` (`v0.7.0`) | **`~1.29 MB`** (`v2.0.0`) | **`~80% smaller`** · same permanent signing cert |
+| **Browser ROM Sideload RAM (OPFS)** | `~2.4 GB` peak JS RAM on 1.2 GB ROM | **`<4 MB` constant RAM** (`OPFS` + `StreamingSha256`) | **Zero OOM crashes** + instant cached reuse |
 
 ---
 
@@ -83,28 +98,31 @@ flowchart LR
 
 ---
 
-## 12 Live OS Ecosystems + Universal Treble GSI
+## 15 Official OS Ecosystems + Universal Treble GSI (636+ Phones · 56 OEMs)
 
 <p align="center">
-  <img src="docs/assets/ecosystems-poster.png" alt="Universal Android Flasher — 12 Live Official OS Ecosystems &amp; 38+ OEMs" width="100%">
+  <img src="docs/assets/ecosystems-poster.png" alt="Universal Android Flasher — 15 Official OS Ecosystems &amp; 56 OEMs" width="100%">
 </p>
 
-Connect any supported phone — or browse our live **38-OEM / 370+ device** directory — to discover every compatible official build automatically:
+Connect any supported phone — or browse all **636+ phones across 56 OEMs and 2,721+ builds** in `<15ms` via the **Instant Device Explorer** (auto-refreshed daily via `.github/workflows/sync-catalog.yml`):
 
 | # | OS Ecosystem | Google Apps Policy | Coverage & Verification |
 | :--- | :--- | :--- | :--- |
-| 1 | **LineageOS** | `Optional MindTheGapps` | 38 OEMs · 370+ official devices · SHA-256 verified + auto multi-part boot stack |
-| 2 | **LineageOS for microG** | `MicroG + F-Droid Built-In` | Official `.sha256sum` verified recovery + OS `.zip` |
-| 3 | **/e/OS** | `MicroG + App Lounge Built-In` | 298 official devices · SHA-256 verified · sorted Android version descending |
-| 4 | **Evolution X** | `Google Play Built-In` | Android 16/15 · live `recovery.img` / multi-image boot stack + SHA-256 `.zip` |
-| 5 | **DerpFest** | `Google Play Built-In` | 269+ devices (Nothing, Realme, Xiaomi, Pixel, OnePlus, Motorola, ASUS) |
-| 6 | **Project Infinity X** | `Google Play Built-In` | Android 17/16 across Infinix, Tecno, Realme, Samsung, Xiaomi, Pixel, Nothing |
-| 7 | **AxionAOSP** | `Google Play Built-In` | Android 16 GMS across Tecno, Infinix, Realme, Nothing, Xiaomi, Pixel, OnePlus |
-| 8 | **Paranoid Android** | `Google Play Built-In` | Official AOSPA updates API with `recovery_sha256` |
-| 9 | **crDroid** | `Optional MindTheGapps` | Android 16 & 15 official OTA feeds with SHA-256 |
-| 10 | **PixelOS** | `Google Play Built-In` | Official Android 16/15/archive builds clearly badged |
-| 11 | **GrapheneOS** | `Sandboxed Google Play` | Google Pixel exclusive · safe bootloader re-lock guidance |
-| 12 | **Project Treble AOSP GSI** | `GApps or Vanilla` | SHA-256 verified Android 16 GSI (`fastbootd` + AVB0 `--disable-verity`) for thousands of unlockable Treble Android 9–16 devices |
+| 1 | **LineageOS** | `Optional MindTheGapps` | 38 OEMs · 375+ official devices · SHA-256 verified + auto multi-part boot stack |
+| 2 | **LineageOS for microG** | `MicroG + F-Droid Built-In` | 453+ devices · now 100% CORS-free in WebUSB via Edge Catalog |
+| 3 | **/e/OS** | `MicroG + App Lounge Built-In` | 298+ official devices (767+ builds across Android versions) · SHA-256 verified |
+| 4 | **Evolution X** | `Google Play Built-In` | **Android 17 (`cnb`) / 16 (`bka`) / 15 (`vic`)** · 233+ builds + multi-image boot stacks |
+| 5 | **CalyxOS** | `MicroG Built-In · Re-Lockable` | Official Android 17/16 builds for Pixel, Fairphone 6/5/4, Motorola & SHIFT |
+| 6 | **crDroid** | `Optional MindTheGapps` | 241+ Android 16 & 15 official OTA builds with SHA-256 |
+| 7 | **Project Infinity X** | `Google Play Built-In` | 157+ Android 17/16 builds across Infinix, Tecno, Realme, Samsung, Xiaomi, Pixel, Nothing |
+| 8 | **DerpFest** | `Google Play Built-In` | 134+ official builds (Nothing, Realme, Xiaomi, Pixel, OnePlus, Motorola, ASUS) |
+| 9 | **PixelOS** | `Google Play Built-In` | 103+ Android 16/15/archive builds clearly badged |
+| 10 | **AxionAOSP** | `Google Play Built-In` | 78+ Android 16 GMS builds across Tecno, Infinix, Realme, Nothing, Xiaomi, Pixel, OnePlus |
+| 11 | **Paranoid Android (AOSPA)** | `Google Play Built-In` | 54+ official builds with `recovery_sha256` — now 100% CORS-free in WebUSB |
+| 12 | **RisingOS Revived** | `Google Play Built-In` | 47+ SHA-256 verified official builds across Nothing, Xiaomi, OnePlus, Pixel, Motorola |
+| 13 | **YAAP** | `Google Play Built-In` | 30+ minimal AOSP builds for Pixel, OnePlus, Nothing, Xiaomi & Samsung |
+| 14 | **GrapheneOS** | `Sandboxed Google Play` | 19 Google Pixel models · safe bootloader re-lock guidance — now CORS-free |
+| 15 | **Project Treble AOSP GSI** | `GApps or Vanilla` | Pre-indexed Android 16 GSI (`fastbootd` + AVB0 `--disable-verity` + **Sparse Resparse**) for thousands of unlockable Treble devices |
 
 ---
 

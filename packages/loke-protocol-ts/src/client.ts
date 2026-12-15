@@ -122,6 +122,7 @@ export class LokeControlledWriter extends LokeReadOnlyClient {
     }
 
     let offset = 0;
+    const chunkBuf = new Uint8Array(pktSize);
     for (let sIdx = 0; sIdx < totalSlices; sIdx++) {
       const len = Math.min(LOKE_MAX_SLICE_SIZE, opts.imageBytes.byteLength - offset);
       const aligned = alignSliceSize(len);
@@ -129,10 +130,14 @@ export class LokeControlledWriter extends LokeReadOnlyClient {
         await this.ctrl(encodeFileTransferStart(), CONTROL_TYPE_FILE_TRANSFER);
         await this.ctrl(encodeFileTransferSlice(len), CONTROL_TYPE_FILE_TRANSFER);
         for (let sent = 0, cIdx = 0; sent < aligned; sent += pktSize, cIdx++) {
-          const buf = new Uint8Array(pktSize);
           const copy = Math.min(pktSize, Math.max(0, len - sent));
-          if (copy > 0) buf.set(opts.imageBytes.subarray(offset + sent, offset + sent + copy), 0);
-          await this.transport.bulkOut(buf, SLICE_COMMIT_TIMEOUT_MS);
+          if (copy === pktSize) {
+            await this.transport.bulkOut(opts.imageBytes.subarray(offset + sent, offset + sent + pktSize), SLICE_COMMIT_TIMEOUT_MS);
+          } else {
+            chunkBuf.fill(0);
+            if (copy > 0) chunkBuf.set(opts.imageBytes.subarray(offset + sent, offset + sent + copy), 0);
+            await this.transport.bulkOut(chunkBuf, SLICE_COMMIT_TIMEOUT_MS);
+          }
           const ack = decodeResponse(await this.readNonEmpty(512, SLICE_COMMIT_TIMEOUT_MS), LOKE_STREAMING_CHUNK_ACK);
           if (ack.value !== cIdx) throw new LokeProtocolError("CHUNK_ACK_MISMATCH", `Expected chunk ACK #${cIdx}, got #${ack.value}`);
           opts.onProgress?.({ partitionName: entry.partitionName, bytesSent: Math.min(opts.imageBytes.byteLength, offset + sent + pktSize), totalBytes: opts.imageBytes.byteLength, sliceIndex: sIdx + 1, totalSlices, dryRun: false });
