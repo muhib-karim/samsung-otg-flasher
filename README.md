@@ -200,7 +200,7 @@ cargo clippy --all-targets -- -D warnings
 cargo run --release --example bench_flasher
 wasm-pack build --release --target nodejs --out-dir pkg-node -- --features wasm
 cd ../..
-FLASHER_FAST_BACKEND=js npm run test && FLASHER_FAST_BACKEND=wasm npm run test
+FLASHER_FAST_BACKEND=js` / `FLASHER_FORCE_JS=1 npm run test && FLASHER_FAST_BACKEND=wasm npm run test
 node scripts/bench-flasher-fast.mjs
 ```
 

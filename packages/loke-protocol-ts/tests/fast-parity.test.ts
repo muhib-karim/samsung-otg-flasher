@@ -167,4 +167,22 @@ describe("flasher-fast dual-mode (Rust/WASM + 100%-parity pure-JS fallback)", ()
     setFastBackendMode(null);
     expect(getActiveFastBackend()).toBe(prev);
   });
+
+  it("honors FLASHER_FORCE_JS=1 to force pure-JS parity fallback", () => {
+    const prevForce = process.env.FLASHER_FORCE_JS;
+    const prevBackend = process.env.FLASHER_FAST_BACKEND;
+    try {
+      setFastBackendMode(null);
+      process.env.FLASHER_FORCE_JS = "1";
+      process.env.FLASHER_FAST_BACKEND = "wasm";
+      expect(getActiveFastBackend()).toBe("js");
+      expect(fastCrc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
+    } finally {
+      if (prevForce === undefined) delete process.env.FLASHER_FORCE_JS;
+      else process.env.FLASHER_FORCE_JS = prevForce;
+      if (prevBackend === undefined) delete process.env.FLASHER_FAST_BACKEND;
+      else process.env.FLASHER_FAST_BACKEND = prevBackend;
+      setFastBackendMode(null);
+    }
+  });
 });

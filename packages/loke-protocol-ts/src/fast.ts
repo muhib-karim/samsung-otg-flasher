@@ -82,6 +82,8 @@ function readEnvMode(): FastBackendMode {
   const gMode = g.__FLASHER_FAST_MODE__;
   if (gMode === "wasm" || gMode === "js" || gMode === "auto") return gMode;
   const proc = g.process as { env?: Record<string, string | undefined> } | undefined;
+  const forceJs = proc?.env?.FLASHER_FORCE_JS?.trim().toLowerCase();
+  if (forceJs === "1" || forceJs === "true" || forceJs === "yes") return "js";
   const envVal = proc?.env?.FLASHER_FAST_BACKEND?.trim().toLowerCase();
   if (envVal === "wasm" || envVal === "js" || envVal === "auto") return envVal;
   return "auto";
