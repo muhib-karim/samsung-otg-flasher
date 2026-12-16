@@ -24,6 +24,8 @@
   <a href="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/pages.yml"><img src="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/pages.yml/badge.svg" alt="WebUSB Site"></a>
   <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/Hardware_Verified-Galaxy_S10%2B_(beyond2lte)-0E7A48?labelColor=0B192E" alt="Hardware Verified: Galaxy S10+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/muhib-karim/universal-android-flasher?labelColor=0B192E" alt="License: Apache-2.0"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/network/members"><img src="https://img.shields.io/github/forks/muhib-karim/universal-android-flasher?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks"></a>
+  <a href="https://buymeacoffee.com/muhib.karim"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee"></a>
 </p>
 
 <p align="center">
@@ -214,6 +216,17 @@ node scripts/bench-flasher-fast.mjs
 
 ---
 
+
+## Support
+
+<p align="center">
+  If <strong>Universal Android Flasher</strong> saves you time, consider supporting ongoing development:
+</p>
+<p align="center">
+  <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer">
+    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="48">
+  </a>
+</p>
 ## License & Mandatory Attribution
 
 **Copyright © 2026 Muhib Karim**
