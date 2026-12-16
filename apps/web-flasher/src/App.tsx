@@ -1046,6 +1046,16 @@ export function App(): React.ReactElement {
         </details>
           </>
         )}
+        {/* REPO_BADGES_BAR:START */}
+        <footer className="site-footer" style={{ marginTop: "24px", padding: "16px 0", borderTop: "1px solid rgba(128,128,128,0.22)", display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px", width: "100%" }}>
+          <a href="https://github.com/muhib-karim/universal-android-flasher/releases" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/downloads/muhib-karim/universal-android-flasher/total?style=for-the-badge&color=22C55E&label=Total%20Downloads" alt="Total Downloads" style={{ height: "26px" }} /></a>
+          <a href="https://github.com/muhib-karim/universal-android-flasher/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/v/release/muhib-karim/universal-android-flasher?style=for-the-badge&color=F6B13E&label=Release" alt="Latest Release" style={{ height: "26px" }} /></a>
+          <a href="https://github.com/muhib-karim/universal-android-flasher/stargazers" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/stars/muhib-karim/universal-android-flasher?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars" style={{ height: "26px" }} /></a>
+          <a href="https://github.com/muhib-karim/universal-android-flasher/network/members" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/forks/muhib-karim/universal-android-flasher?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks" style={{ height: "26px" }} /></a>
+          <a href="https://github.com/muhib-karim/universal-android-flasher/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/license/muhib-karim/universal-android-flasher?style=for-the-badge&color=A78BFA&label=License" alt="License" style={{ height: "26px" }} /></a>
+          <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee" style={{ height: "26px" }} /></a>
+        </footer>
+        {/* REPO_BADGES_BAR:END */}
       </main>
 
       {showConfirm && selectedOs && (
