@@ -1,9 +1,9 @@
 {
   "name": "Universal Android Flasher",
   "short_name": "Android Flasher",
-  "description": "Universal WebUSB & Phone-to-Phone USB OTG Android OS Installer supporting 38+ OEMs, 12 live OS ecosystems, Samsung Odin, Multi-Partition Fastboot, ADB Sideload & Project Treble GSI.",
+  "description": "Universal WebUSB & Phone-to-Phone USB OTG Android OS Installer supporting 56 OEMs, 15 live OS ecosystems, Samsung Odin, Multi-Partition Fastboot, ADB Sideload & Project Treble GSI.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#071222",
-  "theme_color": "#071222"
+  "background_color": "#0B0C0E",
+  "theme_color": "#0B0C0E"
 }

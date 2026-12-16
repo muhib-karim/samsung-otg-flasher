@@ -57,10 +57,10 @@ const blankProfile = (over: Partial<InspectedDeviceProfile> & Pick<InspectedDevi
   batteryPercent: null, detectedAccountsCount: 0, hasDeviceOwner: false, isCustomOs: false, inspectedViaAdb: false, ...over,
 });
 const GAPPS_BADGE: Record<string, [string, string]> = {
-  INCLUDED_GAPPS: ["Google Play Built-In", "badge-ok"],
-  BUILT_IN_MICROG: ["MicroG Built-In", "badge-info"],
-  SANDBOXED_GPLAY: ["Sandboxed GPlay", "badge-info"],
-  OPTIONAL_MINDTHEGAPPS: ["Optional Google Apps", "badge-warn"],
+  INCLUDED_GAPPS: ["Google Play Built-In", "badge-muted"],
+  BUILT_IN_MICROG: ["MicroG Built-In", "badge-muted"],
+  SANDBOXED_GPLAY: ["Sandboxed GPlay", "badge-muted"],
+  OPTIONAL_MINDTHEGAPPS: ["Optional Google Apps", "badge-muted"],
 };
 
 export function App(): React.ReactElement {
@@ -87,6 +87,7 @@ export function App(): React.ReactElement {
   const [expSearch, setExpSearch] = useState("");
   const [expOem, setExpOem] = useState("ALL");
   const [expEco, setExpEco] = useState("ALL");
+  const [showAllOs, setShowAllOs] = useState(false);
   const [opfsItems, setOpfsItems] = useState<OpfsCacheEntry[]>([]);
   const step2Ref = useRef<HTMLElement | null>(null);
 
@@ -203,6 +204,7 @@ export function App(): React.ReactElement {
     log(opts.forceLive ? `Live-refreshing 15 upstream OS catalogs for '${opts.rawCodename || clean}'...` : `Looking up '${opts.rawCodename || clean}' in Sharded Edge Catalog...`);
     const res = await fetchLiveCatalog(clean, log, { ...opts, edgeBaseUrl: SAME_ORIGIN_CATALOG });
     setHwSpec(res.hardwareSpec); setCatalog(res.entries); setSelectedId(res.entries[0]?.id ?? null);
+    setShowAllOs(false);
     setCatalogMeta({ fromEdge: Boolean(res.fromEdge), latencyMs: res.latencyMs });
     setCatalogLoading(false);
     if (res.hardwareSpec) log(`Wiki spec: ${res.hardwareSpec.vendor} ${res.hardwareSpec.name} (rec=${res.hardwareSpec.recoveryPartitionName}, stack=[${res.hardwareSpec.bootStackPartitions.join(",")}])`);
@@ -571,15 +573,18 @@ export function App(): React.ReactElement {
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
-            <div className="brand-mark">UAF</div>
+            <div className="brand-mark" aria-hidden="true">
+              UAF
+              <span className={`brand-led ${conn.kind !== "none" ? "led-live" : ""}`} />
+            </div>
             <div>
               <h1>Universal Android Flasher</h1>
-              <div className="brand-sub">Browser WebUSB &amp; Phone-to-Phone OTG OS Installer · v{APP_VERSION}</div>
+              <div className="brand-sub">Browser WebUSB &amp; Phone-to-Phone OTG · v{APP_VERSION}</div>
             </div>
           </div>
           <div className="actions-row">
             <span className={`badge ${conn.kind === "none" ? "badge-dark" : "badge-ok"}`}>{modeLabel()}</span>
-            <a className="btn-link" href={URLS.releases} target="_blank" rel="noreferrer">Download Android APK</a>
+            <a className="btn-link" href={URLS.releases} target="_blank" rel="noreferrer">Android APK</a>
             {conn.kind !== "none" && <button onClick={handleDisconnect} disabled={busy}>Disconnect</button>}
           </div>
         </div>
@@ -587,12 +592,43 @@ export function App(): React.ReactElement {
 
       <main className="wizard-shell">
         <section className="hero-showcase" aria-label="Universal Android Flasher overview">
-          <img className="hero-banner-img" src="./assets/hero-banner.png" alt="Universal Android Flasher — Phone-to-Phone USB OTG and Browser WebUSB OS Installer" />
+          <div className="hero-instrument">
+            <div>
+              <p className="hero-eyebrow">HARDWARE PROTOCOL WORKBENCH · WEBUSB + OPFS ZERO-RAM</p>
+              <h2 className="hero-title">Direct USB Android OS installation from the browser.</h2>
+              <p className="hero-lead">
+                Detects Samsung Odin/LOKE, multi-partition Sparse Fastboot, and Recovery ADB Sideload with SHA-256 pre-flight verification.
+              </p>
+            </div>
+            <div className="hero-diagram" aria-hidden="true">
+              <div className="diagram-head">
+                <span>SIGNAL PIPELINE</span>
+                <span className="diagram-dot">SHA-256 GUARD</span>
+              </div>
+              <svg className="diagram-svg" viewBox="0 0 320 68" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="1" y="10" width="68" height="44" rx="5" fill="#131519" stroke="#363C49" />
+                <text x="35" y="29" textAnchor="middle" fill="#F2F4F7" fontSize="10" fontFamily="monospace">USB-C</text>
+                <text x="35" y="43" textAnchor="middle" fill="#828B9C" fontSize="8.5" fontFamily="monospace">29 VIDs</text>
+                <line x1="69" y1="32" x2="86" y2="32" stroke="#363C49" />
+                <rect x="86" y="10" width="70" height="44" rx="5" fill="#131519" stroke="#363C49" />
+                <text x="121" y="29" textAnchor="middle" fill="#F2F4F7" fontSize="10" fontFamily="monospace">PROTO</text>
+                <text x="121" y="43" textAnchor="middle" fill="#828B9C" fontSize="8.5" fontFamily="monospace">ODIN · FB</text>
+                <line x1="156" y1="32" x2="173" y2="32" stroke="#363C49" />
+                <rect x="173" y="10" width="68" height="44" rx="5" fill="#131519" stroke="#363C49" />
+                <text x="207" y="29" textAnchor="middle" fill="#F2F4F7" fontSize="10" fontFamily="monospace">VERIFY</text>
+                <text x="207" y="43" textAnchor="middle" fill="#34D399" fontSize="8.5" fontFamily="monospace">SHA-256</text>
+                <line x1="241" y1="32" x2="258" y2="32" stroke="#363C49" />
+                <rect x="258" y="10" width="61" height="44" rx="5" fill="#131519" stroke="#363C49" />
+                <text x="288" y="29" textAnchor="middle" fill="#F2F4F7" fontSize="10" fontFamily="monospace">FLASH</text>
+                <text x="288" y="43" textAnchor="middle" fill="#828B9C" fontSize="8.5" fontFamily="monospace">STATUS 0</text>
+              </svg>
+            </div>
+          </div>
           <div className="hero-bar">
             <div className="hero-stats">
               <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.devices}+ Phones · ${edgeIndex.stats.oems} OEMs` : "636+ Phones · 56 OEMs"}</span>
-              <span className="hero-pill hero-pill-ok">{edgeIndex ? `${edgeIndex.stats.builds.toLocaleString()}+ Builds · ${edgeIndex.stats.ecosystems} OSes · <15ms` : "15 OS Ecosystems · Sparse Fastboot"}</span>
-              {relStats && <span className="hero-pill hero-pill-gold">{relStats.latestTag} · {relStats.totalDownloads.toLocaleString()} Downloads</span>}
+              <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.builds.toLocaleString()}+ Builds · ${edgeIndex.stats.ecosystems} OSes` : "15 OS Ecosystems · Sparse Fastboot"}</span>
+              {relStats && <span className="hero-pill">{relStats.latestTag} · {relStats.totalDownloads.toLocaleString()} Downloads</span>}
             </div>
             <div className="actions-row">
               <a className="small-link link-sky" href={URLS.safety} target="_blank" rel="noreferrer">Safety &amp; Regions Guide</a>
@@ -603,22 +639,22 @@ export function App(): React.ReactElement {
 
         <div className="view-tabs" role="tablist" aria-label="Workspace mode">
           <button type="button" role="tab" aria-selected={activeTab === "flasher"} className={`view-tab ${activeTab === "flasher" ? "active" : ""}`} onClick={() => setActiveTab("flasher")}>
-            ⚡ USB Flasher Wizard
+            USB Flasher Wizard
           </button>
           <button type="button" role="tab" aria-selected={activeTab === "explorer"} className={`view-tab ${activeTab === "explorer" ? "active" : ""}`} onClick={() => setActiveTab("explorer")}>
-            🧭 Instant Device Explorer {edgeIndex ? `(${edgeIndex.stats.devices} Phones)` : "(600+ Phones)"}
+            Instant Device Explorer {edgeIndex ? `(${edgeIndex.stats.devices} Phones)` : "(600+ Phones)"}
           </button>
         </div>
 
         {activeTab === "explorer" ? (
           <section className="card" aria-label="Instant Universal Android Device Explorer">
             <div className="row-between">
-              <div className="step-head"><span className="badge badge-ok">⚡ &lt;15ms Sharded Edge Index</span><h2>Universal Android Device Explorer</h2></div>
+              <div className="step-head"><span className="badge badge-muted">Sharded Edge Index</span><h2>Universal Android Device Explorer</h2></div>
               {edgeIndex && <span className="muted text-xs">{explorerMatches.length} of {edgeIndex.stats.devices} models · Updated {edgeIndex.generatedAt.slice(0, 10)}</span>}
             </div>
             <p className="muted">Instantly search <strong>{edgeIndex?.stats.devices ?? 636}+ Android models across {edgeIndex?.stats.oems ?? 56} OEMs</strong> and <strong>{edgeIndex?.stats.builds.toLocaleString() ?? "2,700"}+ official OS builds</strong> with zero rate limits. Click any phone to load its verified OS builds, boot-stack partitions, and regional safety rules straight into the Flasher.</p>
             <div className="explorer-filters">
-              <input placeholder="Search brand, model, or codename (e.g. Pixel 8, Galaxy S10+, Nothing, Redmi, FP5, OnePlus...)" value={expSearch} onChange={(e) => setExpSearch(e.target.value)} spellCheck={false} />
+              <input placeholder="Search brand, model, or codename (Pixel 8, S10+, Nothing)" value={expSearch} onChange={(e) => setExpSearch(e.target.value)} spellCheck={false} />
               <select aria-label="Filter by OEM" value={expOem} onChange={(e) => setExpOem(e.target.value)}>
                 <option value="ALL">All OEMs ({explorerOems.length})</option>
                 {explorerOems.map((o) => <option key={o} value={o}>{o}</option>)}
@@ -644,9 +680,9 @@ export function App(): React.ReactElement {
                   <div className="mono muted">{d.r}{d.m?.length ? ` · ${d.m.slice(0, 2).join(", ")}` : ""} · Android {d.a}</div>
                   <div className="actions-row">
                     {d.o.slice(0, 4).map((p) => <span key={p} className="badge badge-muted text-xs">{p}</span>)}
-                    {d.o.length > 4 && <span className="badge badge-ok text-xs">+{d.o.length - 4} more</span>}
+                    {d.o.length > 4 && <span className="badge badge-muted text-xs">+{d.o.length - 4} more</span>}
                   </div>
-                  <button type="button" className="primary small-btn mt-4" onClick={() => handleLoadFromExplorer(d)}>Load {d.o.length} OSes into Flasher →</button>
+                  <button type="button" className="small-btn mt-4" onClick={() => handleLoadFromExplorer(d)}>Load {d.o.length} {d.o.length === 1 ? "OS" : "OSes"} into Flasher</button>
                 </div>
               ))}
             </div>
@@ -735,7 +771,7 @@ export function App(): React.ReactElement {
 
           {meta && meta.regionalWarnings.length > 0 && (
             <details className="visual-checks warn-box" open={meta.isChinaHkSnapdragonSamsung || meta.unlockMethod !== "FASTBOOT_DIRECT" && meta.unlockMethod !== "SAMSUNG_ODIN_TOGGLE"}>
-              <summary className="visual-title warn-title">⚠ {meta.vendor} Regional &amp; Bootloader Safety Rules</summary>
+              <summary className="visual-title warn-title">{meta.vendor} Regional &amp; Bootloader Safety Rules</summary>
               <div className="stack-6 mt-6">
                 {meta.vendorUnlockNote && <div className="muted warn-text bold">{meta.vendorUnlockNote}</div>}
                 <ul className="clean-list warn-text">{meta.regionalWarnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
@@ -792,7 +828,7 @@ export function App(): React.ReactElement {
               <span className={`step-pill ${curStep > 2 ? "step-done" : ""}`}>{curStep > 2 ? "✓ Step 2" : "Step 2"}</span>
               <h2>Choose Operating System</h2>
               {catalogLoading && <span className="muted">Loading official releases...</span>}
-              {!catalogLoading && catalogMeta?.fromEdge && <span className="badge badge-ok text-xs">⚡ Edge Index · {catalogMeta.latencyMs ?? 2}ms</span>}
+              {!catalogLoading && catalogMeta?.fromEdge && <span className="badge badge-muted text-xs">Edge Index · {catalogMeta.latencyMs ?? 2}ms</span>}
             </div>
             <div className="actions-row">
               {profile && !catalogLoading && (
@@ -825,8 +861,13 @@ export function App(): React.ReactElement {
           ) : (
             <>
               <div className="os-grid">
-                {catalog.map((os) => {
+                {(showAllOs || catalog.length <= 6 ? catalog : catalog.filter((os, i) => i < 6 || os.id === selectedOs?.id)).map((os) => {
                   const [gLbl, gCls] = GAPPS_BADGE[os.gappsPolicy ?? ""] ?? ["Optional Google Apps", "badge-muted"];
+                  const metaLine = [
+                    `Android ${os.androidVersion}`,
+                    os.releaseDate,
+                    os.otaZipArtifact?.sizeBytes ? fmtBytes(os.otaZipArtifact.sizeBytes) : "",
+                  ].filter(Boolean).join(" · ");
                   return (
                     <button type="button" key={os.id} className={`os-card ${selectedOs?.id === os.id ? "os-card-selected" : ""}`} onClick={() => { setSelectedId(os.id); setGappsStage(false); }}>
                       <div className="os-card-top">
@@ -840,11 +881,18 @@ export function App(): React.ReactElement {
                             : !os.recoveryArtifact && os.provider !== "GrapheneOS" ? <span className="badge badge-muted text-xs">Needs Custom Recovery</span> : null}
                       </div>
                       <p className="muted">{os.summary}</p>
-                      <div className="os-card-meta">Android {os.androidVersion} · {os.releaseDate}{os.otaZipArtifact?.sizeBytes ? ` · ${fmtBytes(os.otaZipArtifact.sizeBytes)}` : ""}</div>
+                      <div className="os-card-meta">{metaLine}</div>
                     </button>
                   );
                 })}
               </div>
+              {catalog.length > 6 && (
+                <div>
+                  <button type="button" className="small-btn" onClick={() => setShowAllOs((v) => !v)}>
+                    {showAllOs ? "Show primary 6 OS options" : `Show all ${catalog.length} OS options`}
+                  </button>
+                </div>
+              )}
 
               {selectedOs && selectedOs.tier !== "STOCK_RECOVERY_ANCHOR" && (
                 <div className="section-divider stack-8">
@@ -1046,16 +1094,19 @@ export function App(): React.ReactElement {
         </details>
           </>
         )}
-        {/* REPO_BADGES_BAR:START */}
-        <footer className="site-footer" style={{ marginTop: "24px", padding: "16px 0", borderTop: "1px solid rgba(128,128,128,0.22)", display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px", width: "100%" }}>
-          <a href="https://github.com/muhib-karim/universal-android-flasher/releases" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/downloads/muhib-karim/universal-android-flasher/total?style=for-the-badge&color=22C55E&label=Total%20Downloads" alt="Total Downloads" style={{ height: "26px" }} /></a>
-          <a href="https://github.com/muhib-karim/universal-android-flasher/releases/latest" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/v/release/muhib-karim/universal-android-flasher?style=for-the-badge&color=F6B13E&label=Release" alt="Latest Release" style={{ height: "26px" }} /></a>
-          <a href="https://github.com/muhib-karim/universal-android-flasher/stargazers" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/stars/muhib-karim/universal-android-flasher?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars" style={{ height: "26px" }} /></a>
-          <a href="https://github.com/muhib-karim/universal-android-flasher/network/members" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/forks/muhib-karim/universal-android-flasher?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks" style={{ height: "26px" }} /></a>
-          <a href="https://github.com/muhib-karim/universal-android-flasher/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/license/muhib-karim/universal-android-flasher?style=for-the-badge&color=A78BFA&label=License" alt="License" style={{ height: "26px" }} /></a>
-          <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee" style={{ height: "26px" }} /></a>
+        <footer className="site-footer">
+          <span>
+            Universal Android Flasher v{APP_VERSION} · Apache-2.0 ·{" "}
+            <a href="https://muhibkarim.me/" target="_blank" rel="noopener noreferrer">Muhib Karim</a>
+          </span>
+          <nav className="footer-links" aria-label="Project and support links">
+            <a href="https://muhibkarim.me/" target="_blank" rel="noopener noreferrer">muhibkarim.me</a>
+            <a href={URLS.repo} target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href={URLS.releases} target="_blank" rel="noopener noreferrer">Releases</a>
+            <a href={URLS.safety} target="_blank" rel="noopener noreferrer">Safety Guide</a>
+            <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer">Buy Me a Coffee</a>
+          </nav>
         </footer>
-        {/* REPO_BADGES_BAR:END */}
       </main>
 
       {showConfirm && selectedOs && (
