@@ -51,7 +51,12 @@ jobs:
           APK="universal-android-flasher-${TAG}.apk"
           cp "$OUT/app-release.apk" "$OUT/$APK"
           ls -lh "$OUT/$APK"
-          keytool -printcert -jarfile "$OUT/$APK" | head -n 15
+          APKSIGNER=$(ls -1 "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$OUT/$APK"
+          else
+            keytool -printcert -jarfile "$OUT/$APK" | head -n 15
+          fi
           (cd "$OUT" && sha256sum "$APK" > "${APK}.sha256" && cat "${APK}.sha256")
       - name: Publish GitHub Release
         env:

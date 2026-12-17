@@ -106,9 +106,9 @@ function deriveCrossSurfaceParityFindings(reports) {
           category: CATEGORY.CROSS_SURFACE_PARITY,
           severity: SEVERITY.MEDIUM,
           confidence: CONFIDENCE.HIGH,
-          title: "Cross-surface parity gap: Web ships the 636-phone filterable Instant Device Explorer, while Android lacks OEM/OS browse filters",
+          title: "Cross-surface parity gap: Web ships the 638-phone filterable Instant Device Explorer, while Android lacks OEM/OS browse filters",
           userImpact:
-            "Web users can browse and filter all 636 phones by OEM and OS ecosystem in <15ms; Android users only get an inline text field capped at 6 autocomplete suggestions.",
+            "Web users can browse and filter all 638 phones by OEM and OS ecosystem in <15ms; Android users only get an inline text field capped at 6 autocomplete suggestions.",
           evidence: {
             web: { hasExplorerTab: webSig.hasExplorerTab, explorerDeviceCount: webSig.explorerDeviceCount },
             android: { hasExplorerTab: andSig.hasExplorerTab },

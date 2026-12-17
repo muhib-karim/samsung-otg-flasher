@@ -658,8 +658,8 @@ async function main() {
     if (persona.journeys.includes("demo_pixel8_full_flow")) {
       await runJourney("demo_pixel8_full_flow", "Demo Google Pixel 8 (Fastboot) end-to-end journey", async ({ snap: jSnap }) => {
         await gotoFresh();
-        await page.getByRole("button", { name: /Demo:\s*Google Pixel 8/i }).click();
-        logAction("Started Demo: Google Pixel 8", `await page.getByRole("button", { name: /Demo:\\s*Google Pixel 8/i }).click();`);
+        await page.locator('button[data-demo="pixel"]').click();
+        logAction("Started Demo: Google Pixel 8", `await page.locator('button[data-demo="pixel"]').click();`);
 
         await page.waitForSelector(".device-hero", { timeout: 10000 });
         await page.waitForSelector(".os-card", { timeout: 10000 });
@@ -695,7 +695,7 @@ async function main() {
         await jSnap("pixel8-confirm-modal");
 
         // Confirm install -> demo Fastboot flash -> transitions to Step 4 Recovery
-        await dialog.getByRole("button", { name: /I Understand — Erase & Install/i }).click();
+        await dialog.locator("button.btn-install").click();
         logAction("Confirmed Demo Pixel 8 install");
 
         await page.waitForSelector("section.card-active", { timeout: 10000 });
@@ -715,8 +715,8 @@ async function main() {
         }
 
         // Clean disconnect
-        await page.getByRole("button", { name: /^Disconnect$/i }).click();
-        await page.waitForSelector("button:has-text('Demo: Google Pixel 8')", { timeout: 5000 });
+        await page.getByRole("button", { name: /^(Disconnect|Desconectar|قطع الاتصال|切断)$/i }).click();
+        await page.waitForSelector('button[data-demo="pixel"]', { timeout: 5000 });
         return { summary: "Demo Pixel 8 Fastboot -> Recovery transition completed cleanly" };
       });
     }
@@ -727,7 +727,7 @@ async function main() {
     if (persona.journeys.includes("demo_samsung_full_flow")) {
       await runJourney("demo_samsung_full_flow", "Demo Samsung Galaxy S10+ (Odin/LOKE) safety gates & PIT dump", async ({ snap: jSnap }) => {
         await gotoFresh();
-        await page.getByRole("button", { name: /Demo:\s*Samsung Galaxy/i }).click();
+        await page.locator('button[data-demo="samsung"]').click();
         logAction("Started Demo: Samsung Galaxy S10+");
         await page.waitForSelector(".device-hero", { timeout: 10000 });
         await page.waitForSelector(".os-card", { timeout: 10000 });
@@ -758,12 +758,12 @@ async function main() {
         await installBtn.click();
         const dialog = page.getByRole("dialog");
         await dialog.waitFor({ state: "visible", timeout: 5000 });
-        await dialog.getByRole("button", { name: /I Understand — Erase & Install/i }).click();
+        await dialog.locator("button.btn-install").click();
         await page.waitForSelector("text=Demo complete", { timeout: 10000 });
         await jSnap("samsung-demo-complete");
 
         // Open Advanced Diagnostics -> PIT Dump + Anti-Rollback check
-        const advSummary = page.locator("summary", { hasText: /Advanced Tools, PIT Inspector/i });
+        const advSummary = page.locator("summary", { hasText: /Advanced Tools, PIT Inspector|Herramientas Avanzadas|الأدوات المتقدمة|高度なツール/i });
         await advSummary.click();
         await page.getByRole("button", { name: /Samsung PIT Dump/i }).click();
         await page.waitForSelector("table tbody tr", { timeout: 8000 });
@@ -796,7 +796,7 @@ async function main() {
           });
         }
 
-        await page.getByRole("button", { name: /^Disconnect$/i }).click();
+        await page.getByRole("button", { name: /^(Disconnect|Desconectar|قطع الاتصال|切断)$/i }).click();
         return { summary: `Samsung Demo S10+ complete (${pitRows} PIT rows verified, anti-rollback downgrade blocked)` };
       });
     }
