@@ -2,14 +2,14 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner.png">
-    <img src="docs/assets/hero-banner.png" alt="Universal Android Flasher v2.1.0 — Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer" width="100%">
+    <img src="docs/assets/hero-banner.png" alt="Universal Android Flasher v2.2.0 — Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer" width="100%">
   </picture>
 </p>
 
-<p align="center"><b>Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer — 636+ Phones across 56 OEMs, 2,721+ Builds across 15 Official OS Ecosystems, &lt;15ms Sharded Edge Catalog, Android Sparse Fastboot &amp; OPFS Zero-RAM Streaming.</b></p>
+<p align="center"><b>Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer — 638+ Phones across 56 OEMs, 2,722+ Builds across 15 Official OS Ecosystems, &lt;15ms Sharded Edge Catalog, Android Sparse Fastboot &amp; OPFS Zero-RAM Streaming.</b></p>
 
 <p align="center">
-  <a href="https://github.com/muhib-karim/universal-android-flasher/releases/latest"><img src="https://img.shields.io/badge/Download-v2.1.0%20APK-F6B13E?style=for-the-badge&logo=android&logoColor=071222&labelColor=0B192E" alt="Download v2.1.0 Signed APK"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/releases/latest"><img src="https://img.shields.io/badge/Download-v2.2.0%20APK-F6B13E?style=for-the-badge&logo=android&logoColor=071222&labelColor=0B192E" alt="Download v2.2.0 Signed APK"></a>
   <a href="https://muhib-karim.github.io/universal-android-flasher/"><img src="https://img.shields.io/badge/WebUSB-Launch%20Web%20Flasher-34D399?style=for-the-badge&logo=googlechrome&logoColor=071222&labelColor=0B192E" alt="Launch Live WebUSB Flasher"></a>
   <a href="SAFETY-AND-REGIONS.md"><img src="https://img.shields.io/badge/Guide-Safety%20%26%20Regions-3B82F6?style=for-the-badge&logo=shield&logoColor=white&labelColor=0B192E" alt="Regional and Brand Safety Manual"></a>
 </p>
@@ -31,14 +31,14 @@
 <p align="center">
   <a href="#install--choose-your-mode"><b>Install</b></a> ·
   <a href="#4-step-zero-brick-flashing-workflow"><b>Workflow</b></a> ·
-  <a href="#12-live-os-ecosystems--universal-treble-gsi"><b>OS Ecosystems</b></a> ·
+  <a href="#15-official-os-ecosystems--universal-treble-gsi-638-phones--56-oems"><b>OS Ecosystems</b></a> ·
   <a href="#verified-real-world-hardware-test"><b>Hardware Test</b></a> ·
   <a href="#regional-brand--anti-brick-safety-engine"><b>Safety Engine</b></a> ·
   <a href="#architecture"><b>Architecture</b></a> ·
   <a href="#license--mandatory-attribution"><b>License</b></a>
 </p>
 
-> **Production Release (`v2.1.0` — Universal Brand Alignment + Hyperion Turbo Engine):** Open-source universal Android OS installer supporting **Samsung Odin/LOKE v3/v4**, **Multi-Partition + Sparse (`0xED26FF3A`) AOSP Fastboot & `fastbootd`**, and **Pipelined Read-Ahead USB ADB Sideload** — powered by a daily-synced **Sharded Universal Edge Catalog (`636+` phones · `56` OEMs · `2,721+` builds · `15` OS ecosystems · `258x–520x` faster lookups)**, **4-stream parallel HTTP Range + inline SHA-256 downloads**, **browser OPFS zero-RAM cache**, an **R8-shrunk `~1.3 MB` signed APK**, and permanent-key **in-place updates**.
+> **Production Release (`v2.2.0` — Obsidian Dark Mode, Native Device Explorer, Rust/WASM Core & Cross-Surface Parity):** Open-source universal Android OS installer supporting **Samsung Odin/LOKE v3/v4**, **Multi-Partition + Sparse (`0xED26FF3A`) AOSP Fastboot & `fastbootd`**, and **Pipelined Read-Ahead USB ADB Sideload** — featuring full **System Dark Mode**, a native **638-phone Device Explorer** in the Android OTG app, **`en`/`ar` (RTL)/`es`/`ja` localization**, a **fat-LTO Rust/WASM accelerator** with 100%-parity pure-JS fallback, **15/15 cloud QA persona parity**, a daily-synced **Sharded Edge Catalog (`638+` phones · `56` OEMs · `2,722+` builds · `15` OS ecosystems · `258x–520x` faster lookups)**, **4-stream parallel HTTP Range + inline SHA-256 downloads**, **browser OPFS zero-RAM cache**, an **R8-shrunk `~1.3 MB` signed APK**, and permanent-key **in-place updates**.
 
 ---
 
@@ -53,12 +53,12 @@
 
 ## Install & Choose Your Mode
 
-Flash any unlockable Android device using either mode — both share the same verified wire protocol engines, live 12-OS catalog, and safety guards:
+Flash any unlockable Android device using either mode — both share the same verified wire protocol engines, live 15-OS catalog, and safety guards:
 
 | Mode | Best For | Direct Link |
 | :--- | :--- | :--- |
-| **Android OTG App (`.apk`)** | **Phone-to-Phone over USB-C OTG (`~1.3 MB` R8-Shrunk)** — 4-stream parallel HTTP Range + single-pass inline SHA-256 downloads, `<15ms` Sharded Edge Catalog, Sparse Fastboot, pipelined read-ahead Sideload, Shizuku auto USB-C host switching, SAF Download Folder, per-OS Delete, & automatic SHA-256 in-app updates. | **[Download Signed APK (`v2.1.0`)](https://github.com/muhib-karim/universal-android-flasher/releases/latest)** |
-| **Web Flasher + Explorer (WebUSB)** | **Zero App Install** directly in Chrome, Edge, or Brave — includes the **Instant Universal Device Explorer (636+ phones)**, browser **OPFS zero-RAM streaming cache**, Sparse Fastboot, Samsung Odin, pipelined Sideload, live `% · MB/s · ETA`, & MindTheGapps. | **[Launch Live WebUSB Site](https://muhib-karim.github.io/universal-android-flasher/)** |
+| **Android OTG App (`.apk`)** | **Phone-to-Phone over USB-C OTG (`~1.3 MB` R8-Shrunk)** — System Dark Mode, native Device Explorer (`638+` phones), 4-stream parallel HTTP Range + single-pass inline SHA-256 downloads, `<15ms` Sharded Edge Catalog, Sparse Fastboot, pipelined read-ahead Sideload, Shizuku auto USB-C host switching, SAF Download Folder, 4-language i18n, & automatic SHA-256 in-app updates. | **[Download Signed APK (`v2.2.0`)](https://github.com/muhib-karim/universal-android-flasher/releases/latest)** |
+| **Web Flasher + Explorer (WebUSB)** | **Zero App Install** directly in Chrome, Edge, or Brave — includes the **Instant Universal Device Explorer (638+ phones)**, browser **OPFS zero-RAM streaming cache**, Sparse Fastboot, Samsung Odin, pipelined Sideload, live `% · MB/s · ETA`, & MindTheGapps. | **[Launch Live WebUSB Site](https://muhib-karim.github.io/universal-android-flasher/)** |
 
 ---
 
@@ -99,7 +99,7 @@ An optional zero-dependency-fallback fat-LTO Rust accelerator (`opt-level = 3`, 
 
 ```mermaid
 flowchart LR
-    S1["1. Connect USB\n29 OEM/Chipset VIDs\nAuto ADB / Fastboot / Odin"] --> S2["2. Choose OS + GApps\n12 Live Catalogs + Treble GSI\nLive LineageWiki Spec"]
+    S1["1. Connect USB\n29 OEM/Chipset VIDs\nAuto ADB / Fastboot / Odin"] --> S2["2. Choose OS + GApps\n15 Live Catalogs + Treble GSI\nLive LineageWiki Spec"]
     S2 --> S3["3. Flash Recovery\nSHA-256 Verified\nOdin v3/v4 or Multi-Part Fastboot"]
     S3 --> S4["4. Install OS + GApps\nUSB OTG / WebUSB Sideload\nLive MB/s & ETA"]
     S4 --> OK["Status 0 Complete\nNever Re-Lock Guard"]
@@ -108,19 +108,19 @@ flowchart LR
 | Step | What Universal Android Flasher Automates |
 | :--- | :--- |
 | **Step 1 · Connect** | Detects model, exact case codename, CPU ABI (`arm64`/`arm`), A/B slots, Project Treble status, bootloader lock state, and live `LineageWiki` hardware spec (`boot` + `dtbo` + `vendor_kernel_boot` + `vendor_boot`, stock firmware baseline, and button combos). Includes built-in **Motorola `oem get_unlock_data` / Sony `oem unlock 0xKEY`** tools and **Shizuku** auto USB-C host switching. |
-| **Step 2 · Choose OS** | Searches **12 live official OS catalogs + Project Treble GSI** in parallel (plus live **38-OEM / 370+ device** search). Color-coded **Google Apps / MicroG** badges prevent double-flashing or missing Play Store before first boot, with **1-tap "Add Google Apps Only"** for already-flashed LineageOS phones. |
+| **Step 2 · Choose OS** | Searches **15 live official OS catalogs + Project Treble GSI** in parallel (plus live **56-OEM / 638+ device** search). Color-coded **Google Apps / MicroG** badges prevent double-flashing or missing Play Store before first boot, with **1-tap "Add Google Apps Only"** for already-flashed LineageOS phones. |
 | **Step 3 · Recovery** | Downloads and verifies **SHA-256** checksums with multi-mirror failover, flashes all required Fastboot boot-stack partitions in order (or Samsung `RECOVERY` using `samloader-rs`/`odin4`-compliant `(0x67, 0x00)` close framing), then collapses cleanly into `✓ Step 3 Complete` so only one green action button is visible at a time. |
 | **Step 4 · Install** | Guides Format Data → `Apply from ADB` (with plain-English reassurance for normal `47%` pauses and `[liblp]` dynamic partition creation), streams OS `.zip` + optional **MindTheGapps** (Stage 4B with A/B slot reboot prompt & signature prompt guidance), and shows live `% · MB/s · ETA` inline inside the active step. |
 
 ---
 
-## 15 Official OS Ecosystems + Universal Treble GSI (636+ Phones · 56 OEMs)
+## 15 Official OS Ecosystems + Universal Treble GSI (638+ Phones · 56 OEMs)
 
 <p align="center">
   <img src="docs/assets/ecosystems-poster.png" alt="Universal Android Flasher — 15 Official OS Ecosystems &amp; 56 OEMs" width="100%">
 </p>
 
-Connect any supported phone — or browse all **636+ phones across 56 OEMs and 2,721+ builds** in `<15ms` via the **Instant Device Explorer** (auto-refreshed daily via `.github/workflows/sync-catalog.yml`):
+Connect any supported phone — or browse all **638+ phones across 56 OEMs and 2,722+ builds** in `<15ms` via the **Instant Device Explorer** (auto-refreshed daily via `.github/workflows/sync-catalog.yml`):
 
 | # | OS Ecosystem | Google Apps Policy | Coverage & Verification |
 | :--- | :--- | :--- | :--- |
@@ -175,7 +175,7 @@ Every major regional lock and brick vector is enforced in code and documented in
 | :--- | :--- |
 | `packages/loke-protocol-ts` & `android/loke-protocol` | Samsung Odin/LOKE v3/v4 wire protocol (`0x64`–`0x67`), UFS (`4096 B`)/MMC (`512 B`) PIT codec, SW REV anti-rollback validator, and controlled allowlisted partition writer. |
 | `packages/mode-switcher-ts` & `android/mode-switcher` | 29-VID universal USB classifier, persisted AOSP 524-byte ADB RSA auth, ADB Device Inspector (CPU ABI, A/B, Treble, VNDK, dynamic partitions), multi-partition Fastboot + `fastbootd` + AVB0 `vbmeta` + OEM unlock key client, Samsung `AT+SUDDLMOD`, and `sideload-host` streaming engine. |
-| `packages/os-catalog-ts` & `android/os-catalog` | 25+ OEM `DeviceRegistry`, live `LineageWiki` YAML hardware spec parser, 38-OEM/370+ device directory, 12 live OS parsers + Project Treble GSI + MindTheGapps resolver, and Pre-Flight Safety Engine. |
+| `packages/os-catalog-ts` & `android/os-catalog` | 25+ OEM `DeviceRegistry`, live `LineageWiki` YAML hardware spec parser, 56-OEM/638+ device Sharded Edge Catalog, 15 live OS parsers + Project Treble GSI + MindTheGapps resolver, and Pre-Flight Safety Engine. |
 | `android/app` | Native Kotlin + Jetpack Compose Phone-to-Phone USB OTG APK with Shizuku auto USB-C host switching, SAF Download Folder manager, automatic SHA-256 in-app updater, and About/Feedback/License UI. |
 | `apps/web-flasher` | React + Vite WebUSB Installer deployed to GitHub Pages with strict CSP, zero-copy WebUSB/OPFS streaming, and live release download stats. |
 | `rust/flasher-fast` | Optional fat-LTO Rust/WASM (`wasm-bindgen`) & C-ABI (`ffi.rs`) accelerator for CRC-32, MD5, SHA-256, XXH32, Odin PIT, USTAR TAR, Android Sparse, LZ4 block/frame, ADB checksum, and Fastboot packet classification (with 100%-parity pure-JS fallback). |

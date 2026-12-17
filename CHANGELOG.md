@@ -2,7 +2,21 @@
 
 All notable changes to **Universal Android Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [v2.2.0] - 2026-12-18
+### Native Android OTG App (`versionCode = 29`, `versionName = "2.2.0"` — Dark Mode, Device Explorer, Demo Parity, Offline Recovery & 4 Languages)
+- **Full System Dark Mode & Obsidian Hardware Aesthetic:** Added `isSystemInDarkTheme()` + `DarkPalette` matching the Web `#0B0C0E` / `#131519` palette, dark system status/navigation bars, and `res/values-night/themes.xml`.
+- **Native Filterable Device Explorer Tab:** Added instant search, horizontal OEM and OS ecosystem `FilterChip` filters, `Load N OSes into Flasher` handoff, explicit loading states, and offline error + Retry handling backed by `GlobalDeviceIndexEntry` & `EdgeIndexStats` in `OsCatalog.kt`.
+- **Cross-Surface Step 1/2 Demo, Focus & Offline Parity:** Added Step 1 **Demo: Google Pixel 8** (Fastboot) and **Demo: Samsung Galaxy** (Odin) buttons + **Exit Demo**, Step 2 auto-focus on catalog load with a primary 6-OS cap (`Show All`), **Change Phone** escape hatch, IME Search / Enter submit, `ConnectivityManager` offline detection with Retry in Step 2 & Device Explorer, dynamic `638+` / `56` / `15` catalog counts, and a 2×2 About link grid for `1.75x` font scale.
+- **4-Language Localization & Seamless In-Place Upgrade:** Added `en`, `ar` (RTL), `es`, and `ja` string resources (`res/values{,-ar,-es,-ja}/strings.xml` + `res/xml/locales_config.xml`) while preserving `applicationId` (`dev.muhibkarim.samsungotg.app`) and the permanent release signing certificate for 1-tap in-place upgrades from `v0.2.x–v2.1.0`.
+
+### WebUSB PWA Redesign, Accessibility & Cross-Surface Parity (`apps/web-flasher`)
+- **Matte Hardware Obsidian Redesign & PWA Polish:** Overhauled the WebUSB PWA with a matte Hardware Obsidian instrument palette, live GitHub release download counters & badges, and `manifest.webmanifest`.
+- **Flow Ergonomics, Focus Trap & Browser History Sync:** Added Step 2 device bar with **Change Phone** & Explorer shortcut, `<form>` Enter submission for manual search and Motorola/Sony OEM unlock keys, Step 3 inline disconnected guidance (`Go to Step 1` / `Try Demo Mode`), accessible `Erase & Install` modal (`Escape`/backdrop dismiss, initial Cancel focus, `Tab`/`Shift+Tab` focus trap, focus restoration), and `#flasher`/`#explorer` browser Back history sync.
+- **Resilience, RTL, Touch Targets & Localization:** Added explicit loading (`edgeLoading`) and offline Retry (`edgeError`, `catalogError`) states, CSS logical RTL properties, `>=36px` mobile touch targets, dynamic `638+` / `56` / `15` catalog counts, and zero-dependency i18n (`en`, `ar` auto-RTL, `es`, `ja`).
+
+### Autonomous Cloud-Only End-User Agent QA Layer (`.github/workflows/e2e-user-agents.yml`, `tests/e2e-agents/`)
+- **Multi-Surface Cloud QA Gate (`15/15` personas · `39/39` journeys · `0` blocking/medium findings):** Added Playwright (`Chromium`/`Firefox`/`WebKit`) + `@axe-core/playwright` web persona agents, cloud KVM Android Emulator (`callstack/agent-device` + `mobile-dev-inc/maestro` + OS ANR suppression), Edge Catalog API contract audit, and Cross-Surface Triage & Parity Gate (`passedGate=true`).
+
 ### Fat-LTO Rust/WASM & C-ABI Protocol Accelerator (`rust/flasher-fast`) & Deep USB/Protocol Hardening
 - **New `rust/flasher-fast` Crate (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`):**
   - Implements SIMD-friendly **CRC-32 IEEE**, **ADB payload checksum**, **MD5**, **SHA-256** (one-shot & streaming), **XXH32**, **Odin/LOKE PIT binary parser**, **USTAR TAR + POSIX checksum + MD5 trailer scanner**, **Android Sparse (`0xED26FF3A`) validator**, **LZ4 frame validator + doubling `extend_from_within` block decompressor**, and **Fastboot packet classifier** with both **C-ABI (`ffi.rs`)** for native/JNI parity and **WebAssembly (`wasm.rs`, `81.8 KB` `.wasm`)** for Node/WebUSB.

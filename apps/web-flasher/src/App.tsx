@@ -22,7 +22,7 @@ import {
 } from "./usb/opfs.js";
 import { detectLocale, getStrings } from "./i18n.js";
 
-const APP_VERSION = "2.1.0";
+const APP_VERSION = "2.2.0";
 const SAME_ORIGIN_CATALOG = "./catalog";
 const REPO = "https://github.com/muhib-karim/universal-android-flasher";
 const URLS = {

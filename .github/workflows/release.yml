@@ -39,20 +39,45 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle :loke-protocol:test :mode-switcher:test :os-catalog:test :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify APK signature & compute SHA-256 checksum
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            VER=$(grep -oP 'versionName\s*=\s*"\K[^"]+' android/app/build.gradle.kts)
+            TAG="v${VER}"
+          fi
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+          OUT="android/app/build/outputs/apk/release"
+          APK="universal-android-flasher-${TAG}.apk"
+          cp "$OUT/app-release.apk" "$OUT/$APK"
+          ls -lh "$OUT/$APK"
+          keytool -printcert -jarfile "$OUT/$APK" | head -n 15
+          (cd "$OUT" && sha256sum "$APK" > "${APK}.sha256" && cat "${APK}.sha256")
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v2.1.0"; fi
+          TAG="${RELEASE_TAG}"
           OUT="android/app/build/outputs/apk/release"
-          cp "$OUT/app-release.apk" "$OUT/universal-android-flasher-${TAG}.apk"
-          (cd "$OUT" && sha256sum "universal-android-flasher-${TAG}.apk" > "universal-android-flasher-${TAG}.apk.sha256")
+          python3 - "$TAG" <<'PY' > /tmp/release-notes.md
+          import re, sys
+          tag = sys.argv[1]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          header = (
+              f"> **Signed Production Release ({tag}, permanent-key 1-tap in-place update):** "
+              "Preserves `dev.muhibkarim.samsungotg.app` and the permanent release signing certificate "
+              "for seamless in-place upgrades from all prior versions (`v0.2.x`–`v2.1.0`).\n\n"
+          )
+          body = m.group(1).strip() if m else f"Signed release {tag} of Universal Android Flasher."
+          print(header + body)
+          PY
+          cat /tmp/release-notes.md
           gh release create "$TAG" \
             "$OUT/universal-android-flasher-${TAG}.apk" \
             "$OUT/universal-android-flasher-${TAG}.apk.sha256" \
-            --title "Universal Android Flasher ${TAG} — Unified Repository, Brand & Package Alignment" \
-            --notes "Production alignment release (${TAG}, permanent-key in-place update): officially aligns the GitHub repository (muhib-karim/universal-android-flasher), live GitHub Pages site (https://muhib-karim.github.io/universal-android-flasher/), Sharded Edge Catalog CDN, release APK filenames (universal-android-flasher-${TAG}.apk), @universal-android-flasher/* TypeScript workspace scopes, Gradle root project name, Android theme, and all in-app & documentation links while preserving the Android applicationId and permanent release certificate for seamless 1-tap in-place upgrades from all prior versions." \
+            --title "Universal Android Flasher ${TAG} — Obsidian Dark Mode, Native Device Explorer, Rust/WASM Core & Cross-Surface Parity" \
+            --notes-file /tmp/release-notes.md \
             || gh release upload "$TAG" \
               "$OUT/universal-android-flasher-${TAG}.apk" \
               "$OUT/universal-android-flasher-${TAG}.apk.sha256" --clobber

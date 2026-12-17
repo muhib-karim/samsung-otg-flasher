@@ -29,7 +29,7 @@ object InAppUpdater {
 
         val conn = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "UniversalAndroidFlasher-Updater/2.1")
+            setRequestProperty("User-Agent", "UniversalAndroidFlasher-Updater/2.2")
         }
         try {
             if (conn.responseCode !in 200..299) error("Update download failed (HTTP ${conn.responseCode})")

@@ -54,7 +54,7 @@ object AppUpdateChecker {
         require(url.startsWith("https://")) { "URL must use HTTPS" }
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8_000; readTimeout = 8_000; instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "UniversalAndroidFlasher-Updater/2.1")
+            setRequestProperty("User-Agent", "UniversalAndroidFlasher-Updater/2.2")
             if (accept != null) setRequestProperty("Accept", accept)
         }
         try {
