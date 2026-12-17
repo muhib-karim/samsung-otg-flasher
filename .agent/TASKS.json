@@ -1,31 +1,39 @@
 {
   "schemaVersion": 1,
+  "milestoneStatus": "COMPLETE",
   "repo": "muhib-karim/universal-android-flasher",
   "branch": "main",
-  "updatedAt": "2026-12-18T06:32:00+11:00",
-  "latestVerifiedCommit": "aa553f3",
+  "updatedAt": "2026-12-18T07:35:30+11:00",
+  "latestVerifiedCommit": "c6bcc9a",
   "cloudRunsVerified": {
-    "ci": { "runId": 50134137549, "conclusion": "success" },
-    "pages": { "runId": 50134137735, "conclusion": "success" },
-    "e2eUserAgents": {
-      "runId": 50134137461,
-      "attempt": 2,
+    "ci": {
+      "runId": 50147159041,
+      "conclusion": "success",
+      "apksignerVerified": true,
+      "signingCertSha256": "59e9f6f966cb024564f2ac25341afafc5bd7139c954d1f8d0e3b16335c3f2e77"
+    },
+    "pages": { "runId": 50147159101, "conclusion": "success" },
+    "e2eScheduledMatrix": {
+      "runId": 50147156351,
+      "matrixTier": "scheduled",
       "conclusion": "success",
       "passedGate": true,
-      "personas": "15/15 passed",
-      "journeys": "39/39 passed",
+      "personas": "24/24 passed",
+      "journeys": "57/57 passed",
+      "apiLevels": [33, 34],
+      "webLocalesTested": ["en-US", "ar-SA", "es-ES", "ja-JP"],
       "blockingBugs": 0,
       "mediumLowFindings": 0
     },
     "release": {
-      "runId": 50138188432,
-      "tag": "v2.2.0",
-      "versionCode": 29,
+      "runId": 50150837618,
+      "tag": "v2.2.1",
+      "versionCode": 30,
       "conclusion": "success",
-      "apkName": "universal-android-flasher-v2.2.0.apk",
-      "apkSizeBytes": 1412747,
-      "apkSha256": "5bf002bcff69b565062af4a492006c507f585b3429d324d93655f101499be9e4",
-      "signingCertSha256": "59:E9:F6:F9:66:CB:02:45:64:F2:AC:25:34:1A:FA:FC:5B:D7:13:9C:95:4D:1F:8D:0E:3B:16:33:5C:3F:2E:77"
+      "apkName": "universal-android-flasher-v2.2.1.apk",
+      "apkSizeBytes": 1412743,
+      "apkSha256": "83f1e2522c3420422d18c2f3ce4fc6dfa1c94745d20bc6458752f00c9bb348e2",
+      "signingCertSha256": "59e9f6f966cb024564f2ac25341afafc5bd7139c954d1f8d0e3b16335c3f2e77"
     }
   },
   "done": [
@@ -83,14 +91,16 @@
       "tag": "v2.2.0",
       "verifiedInRun": 50138188432,
       "status": "done"
+    },
+    {
+      "id": "full-scheduled-matrix-and-apksigner-verification",
+      "title": "Fix API 33 landscape offline Step 2 auto-focus + post-IME scroll re-anchor, add apksigner v2/v3 verification, verify 24/24 scheduled matrix (57/57 journeys, es-ES, ja-JP, Android API 33+34) green, and ship signed v2.2.1 (versionCode 30)",
+      "commits": ["f0ea053", "8790f96", "c6bcc9a"],
+      "tag": "v2.2.1",
+      "verifiedInRun": 50147156351,
+      "releaseRun": 50150837618,
+      "status": "done"
     }
   ],
-  "open": [
-    {
-      "id": "optional-full-matrix",
-      "priority": "P2",
-      "title": "Optional: Run workflow_dispatch matrix_tier=scheduled on e2e-user-agents.yml (es-ES, ja-JP, Android API 33+34)",
-      "status": "open"
-    }
-  ]
+  "open": []
 }
