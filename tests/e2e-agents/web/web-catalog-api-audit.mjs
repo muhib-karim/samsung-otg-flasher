@@ -103,9 +103,9 @@ async function auditCatalogBase(label, loader, findings, journeys) {
 
     for (const dev of index.devices || []) {
       const shard = shards.get(dev.k);
-      const bucket = shard?.devices || shard || {};
+      const bucket = shard?.d || shard?.devices || shard || {};
       const entry = bucket[dev.c] || bucket[dev.r];
-      const osList = entry?.entries || entry?.e || (Array.isArray(entry) ? entry : null);
+      const osList = entry?.builds || entry?.entries || entry?.e || (Array.isArray(entry) ? entry : null);
       if (!entry || !Array.isArray(osList) || osList.length === 0) {
         stats.brokenShardRefs++;
         if (brokenSamples.length < 10) brokenSamples.push({ codename: dev.c, shard: dev.k, name: `${dev.v} ${dev.n}` });

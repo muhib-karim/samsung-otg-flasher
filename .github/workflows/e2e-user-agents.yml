@@ -219,10 +219,7 @@ jobs:
           disk-size: 4096M
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            ANDROID_API_LEVEL="${{ matrix.api_level }}" node tests/e2e-agents/android/run-android-persona.mjs \
-              --apk /tmp/e2e-apk/app-release.apk \
-              --out "tests/e2e-agents/artifacts/android-api-${{ matrix.api_level }}"
+          script: ANDROID_API_LEVEL="${{ matrix.api_level }}" node tests/e2e-agents/android/run-android-persona.mjs --apk /tmp/e2e-apk/app-release.apk --out "tests/e2e-agents/artifacts/android-api-${{ matrix.api_level }}"
       - name: Upload Android emulator evidence (screenshots, video, agent-device snapshots, .ad replays, logcat)
         if: always()
         uses: actions/upload-artifact@v4

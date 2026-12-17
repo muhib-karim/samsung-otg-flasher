@@ -464,7 +464,7 @@ async function main() {
         // 1) Can the user tell WHICH phone they loaded in Step 2 or switch to another phone?
         const step2Html = await page.locator("section.card").nth(1).innerText();
         const hasSearchOrChangeInStep2 =
-          (await page.locator("section.card").nth(1).locator("input").count()) > 0 ||
+          (await page.locator("section.card").nth(1).locator("input:not([type='file']):visible").count()) > 0 ||
           (await page.locator("section.card").nth(1).getByRole("button", { name: /change|switch|clear|another|search/i }).count()) > 0;
         paritySignals.canChangeManualDeviceWithoutReload = hasSearchOrChangeInStep2;
 
@@ -732,9 +732,9 @@ async function main() {
           });
         }
 
-        // Test Anti-Rollback downgrade block (bit 2 -> bit 1)
-        await page.locator("#dev-build").fill("G975FXXSGHWC2");
-        await page.locator("#fw-build").fill("G975FXXSGHWC1");
+        // Test Anti-Rollback downgrade block (bootloader binary bit G=16 -> bit F=15)
+        await page.locator("#dev-build").fill("G975FXXSGHWC1");
+        await page.locator("#fw-build").fill("G975FXXSFHWC1");
         await page.waitForTimeout(150);
         const rollbackBlocked = await page.locator(".banner-danger", { hasText: /Blocked/i }).count();
         if (rollbackBlocked === 0) {
@@ -1072,12 +1072,12 @@ async function main() {
           if (persona.hasTouch && metrics.tinyControls.length > 0) {
             const s = await jSnap(`tiny-targets-${label}`, false);
             addFinding({
-              id: `web-small-touch-targets-${persona.id}-${label}`,
+              id: `web-small-touch-targets-${label}`,
               journey: "layout_and_touch_targets",
               category: CATEGORY.ACCESSIBILITY,
               severity: SEVERITY.MEDIUM,
-              title: `${metrics.tinyControls.length} control(s) below 30px height on touch viewport (${label})`,
-              userImpact: "Small tap targets are hard to tap accurately on phones.",
+              title: `${metrics.tinyControls.length} mobile touch control(s) below 30px height on ${label} (${metrics.tinyControls.map((c) => `'${c.text}' ${c.width}x${c.height}px`).join(", ")})`,
+              userImpact: "Primary navigation links/buttons under 30px tall are hard to tap reliably on mobile touchscreens.",
               evidence: metrics,
               screenshot: s.rel,
             });
