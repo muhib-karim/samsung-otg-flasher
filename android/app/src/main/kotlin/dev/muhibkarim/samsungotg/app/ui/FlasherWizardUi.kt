@@ -33,6 +33,7 @@ import dev.muhibkarim.samsungotg.app.BuildConfig
 import dev.muhibkarim.samsungotg.app.R
 import dev.muhibkarim.samsungotg.app.usb.ShizukuState
 import dev.muhibkarim.samsungotg.catalog.*
+import kotlinx.coroutines.delay
 
 private data class ToneColors(val bg: Color, val border: Color, val title: Color, val text: Color)
 private enum class Tone { RED, AMBER, BLUE, GREEN, SLATE }
@@ -159,10 +160,12 @@ private fun UniversalFlasherContent(state: UiState, actions: FlasherActions) {
         }
     }
 
-    LaunchedEffect(state.inspectedDevice?.codename, installable.isNotEmpty(), state.catalogError, state.activeTab) {
-        val showStep2Result = installable.isNotEmpty() || state.catalogError != null
+    LaunchedEffect(state.inspectedDevice?.codename, installable.isNotEmpty(), state.catalogError, state.catalogLoading, state.activeTab) {
+        val showStep2Result = !state.catalogLoading && (installable.isNotEmpty() || state.catalogError != null)
         if (state.activeTab == ActiveTab.FLASHER && showStep2Result && !step4Active && !state.demoMode) {
-            runCatching { listState.animateScrollToItem(step2ItemIndex) }
+            runCatching { listState.scrollToItem(step2ItemIndex, 0) }
+            delay(300L)
+            runCatching { listState.animateScrollToItem(step2ItemIndex, 0) }
         }
     }
 

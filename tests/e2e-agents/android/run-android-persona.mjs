@@ -731,7 +731,7 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
         await sleep(2000);
         let afterEnterNodes = driver.snapshot();
         let afterEnterText = afterEnterNodes.map((n) => n.label).join("\n");
-        const enterTriggered = /Found \d+ compatible OS|Searching .* OS catalogs|LineageOS|GrapheneOS/i.test(afterEnterText);
+        const enterTriggered = /Found \d+ compatible OS|Searching .* OS catalogs|LineageOS|GrapheneOS|CalyxOS|\/e\/OS|Show all \d+ OS options|Change Phone/i.test(afterEnterText);
         paritySignals.step2ManualEnterSubmits = enterTriggered;
         if (!enterTriggered) {
           const s = snap("ime-enter-noop");
@@ -764,7 +764,7 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
           await sleep(1500);
           loadedNodes = driver.snapshot();
           const txt = loadedNodes.map((n) => n.label).join("\n");
-          if (/Found \d+ compatible OS|LineageOS|GrapheneOS|Evolution X/i.test(txt)) {
+          if (/Found \d+ compatible OS|LineageOS|GrapheneOS|Evolution X|CalyxOS|\/e\/OS|Show all \d+ OS options|Change Phone/i.test(txt)) {
             loaded = true;
             break;
           }
