@@ -175,6 +175,9 @@ function createAndroidDriver(serial, sessionId, personaDir, logAction) {
   };
 
   const openApp = async (saveScriptPath) => {
+    adb(serial, ["shell", "settings", "put", "global", "hide_error_dialogs", "1"]);
+    adb(serial, ["shell", "settings", "put", "secure", "anr_show_background", "0"]);
+    adb(serial, ["shell", "am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS"]);
     const args = ["open", PKG, "--platform", "android", "--serial", serial, "--session", sessionId, "--relaunch"];
     if (saveScriptPath) args.push("--save-script", saveScriptPath);
     const r = ad(args, 60000);
@@ -184,6 +187,28 @@ function createAndroidDriver(serial, sessionId, personaDir, logAction) {
       adb(serial, ["shell", "am", "start", "-W", "-n", MAIN_ACTIVITY]);
     }
     await sleep(2200);
+    // Guard against unrelated emulator OS ANR dialogs (e.g. "Pixel Launcher isn't responding") obscuring our app
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const nodes = snapshot();
+      const joined = nodes.map((n) => n.label).join("\n");
+      const hasAnr = /isn't responding|keeps stopping|has stopped/i.test(joined);
+      const hasApp = /Universal Android Flasher|Step 1|توصيل الهاتف/i.test(joined);
+      if (hasApp && !hasAnr) break;
+      if (hasAnr) {
+        logAction(`Detected emulator OS dialog (${joined.match(/[^\n]*(?:isn't responding|keeps stopping|has stopped)[^\n]*/i)?.[0] || "ANR"}) — dismissing`);
+        const closeBtn = findNode(nodes, /^Close app$/i) || findNode(nodes, /^Wait$/i) || findNode(nodes, /^OK$/i);
+        if (closeBtn) {
+          await pressNode(closeBtn, "Dismiss OS ANR dialog").catch(() => {});
+        } else {
+          adb(serial, ["shell", "am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS"]);
+          adb(serial, ["shell", "input", "keyevent", "4"]);
+        }
+        await sleep(800);
+      }
+      logAction(`Re-foregrounding ${MAIN_ACTIVITY} (attempt ${attempt + 1})`);
+      adb(serial, ["shell", "am", "start", "-W", "-n", MAIN_ACTIVITY]);
+      await sleep(2000);
+    }
     return r;
   };
 
@@ -413,7 +438,7 @@ function applyAndroidPersonaConditions(serial, persona, logAction) {
   adb(serial, ["shell", "cmd", "uimode", "night", persona.darkMode ? "yes" : "no"]);
   adb(serial, ["shell", "settings", "put", "system", "font_scale", String(persona.fontScale || 1.0)]);
   adb(serial, ["shell", "settings", "put", "global", "debug.force_rtl", persona.forceRtl ? "1" : "0"]);
-  adb(serial, ["shell", "cmd", "locale", "set-app-locales", PKG, "--locales", persona.forceRtl ? "ar" : ""]);
+  adb(serial, ["shell", "cmd", "locale", "set-app-locales", PKG, "--locales", persona.forceRtl ? "ar" : "en"]);
   adb(serial, ["shell", "settings", "put", "system", "accelerometer_rotation", "0"]);
   adb(serial, ["shell", "settings", "put", "system", "user_rotation", persona.orientation === "landscape" ? "1" : "0"]);
 
@@ -438,7 +463,7 @@ function resetAndroidConditions(serial) {
   adb(serial, ["shell", "cmd", "uimode", "night", "no"]);
   adb(serial, ["shell", "settings", "put", "system", "font_scale", "1.0"]);
   adb(serial, ["shell", "settings", "put", "global", "debug.force_rtl", "0"]);
-  adb(serial, ["shell", "cmd", "locale", "set-app-locales", PKG, "--locales", ""]);
+  adb(serial, ["shell", "cmd", "locale", "set-app-locales", PKG, "--locales", "en"]);
   adb(serial, ["shell", "settings", "put", "system", "user_rotation", "0"]);
   adb(serial, ["shell", "cmd", "connectivity", "airplane-mode", "disable"]);
   adb(serial, ["shell", "svc", "wifi", "enable"]);
@@ -1208,7 +1233,11 @@ async function main() {
 
   // Wait for package manager & boot completion
   adb(serial, ["wait-for-device"], 60000);
-  // Disable animations for deterministic snapshot settling
+  // Suppress unrelated emulator OS ANR/crash dialogs (e.g. Pixel Launcher ANR) & animations
+  adb(serial, ["shell", "settings", "put", "global", "hide_error_dialogs", "1"]);
+  adb(serial, ["shell", "settings", "put", "secure", "anr_show_background", "0"]);
+  adb(serial, ["shell", "wm", "dismiss-keyguard"]);
+  adb(serial, ["shell", "am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS"]);
   adb(serial, ["shell", "settings", "put", "global", "window_animation_scale", "0"]);
   adb(serial, ["shell", "settings", "put", "global", "transition_animation_scale", "0"]);
   adb(serial, ["shell", "settings", "put", "global", "animator_duration_scale", "0"]);

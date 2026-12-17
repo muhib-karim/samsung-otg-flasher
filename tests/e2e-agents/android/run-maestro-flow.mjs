@@ -35,6 +35,10 @@ const bin = fs.existsSync(maestroBin) ? maestroBin : "maestro";
 const junitPath = path.join(personaDir, "maestro-junit.xml");
 
 const t0 = Date.now();
+// Clear any unrelated emulator OS ANR dialogs before starting Maestro
+spawnSync("adb", ["shell", "settings", "put", "global", "hide_error_dialogs", "1"], { encoding: "utf8", timeout: 10000 });
+spawnSync("adb", ["shell", "settings", "put", "secure", "anr_show_background", "0"], { encoding: "utf8", timeout: 10000 });
+spawnSync("adb", ["shell", "am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS"], { encoding: "utf8", timeout: 10000 });
 const ver = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 15000 });
 const maestroVersion = (ver.stdout || ver.stderr || "unknown").trim();
 
