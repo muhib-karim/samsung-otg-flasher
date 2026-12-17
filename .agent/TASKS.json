@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "repo": "muhib-karim/universal-android-flasher",
+  "branch": "main",
+  "updatedAt": "2026-12-18T05:30:00+11:00",
+  "handoffBaseCommit": "9c1245f",
+  "cloudRunsVerified": {
+    "ci": { "runId": 50123896220, "conclusion": "success" },
+    "pages": { "runId": 50123896040, "conclusion": "success" },
+    "e2eUserAgents": {
+      "runId": 50123896263,
+      "conclusion": "failure",
+      "webPassed": "7/7 personas (27/27 journeys, 0 findings)",
+      "catalogApiPassed": "2/2 journeys (0 findings)",
+      "androidPassed": "3/7 personas (dark-mode, large-text-a11y, rtl-arabic); 4/7 blocked by emulator OS Pixel Launcher ANR dialog"
+    }
+  },
+  "done": [
+    {
+      "id": "v2.1.0-rebrand-and-release",
+      "title": "Rename repo to universal-android-flasher, align packages/URLs/APKs, and ship signed v2.1.0 release",
+      "commit": "190f3e6",
+      "status": "done"
+    },
+    {
+      "id": "cloud-e2e-agent-layer",
+      "title": "Build additive cloud-only End-User Agent QA layer (Playwright + axe-core + callstack/agent-device + Maestro + Edge Catalog audit + Cross-Surface Triage Gate)",
+      "commits": ["d8300e9", "40d00b5", "4be9543", "4aa34bc"],
+      "status": "done"
+    },
+    {
+      "id": "fix-all-web-ux-and-a11y",
+      "title": "Fix all WebUSB PWA blocking & medium QA findings (Step 2 Change Phone & Enter submit, Step 3 guidance, modal Escape & focus trap, Explorer slow-3G loading & offline Retry, browser Back history sync, RTL logical CSS, >=36px mobile touch targets, 638/56/15 dynamic copy, en/ar/es/ja i18n)",
+      "commits": ["ee24b16", "9c1245f"],
+      "verifiedInRun": 50123896263,
+      "status": "done"
+    },
+    {
+      "id": "fix-all-android-ux-dark-parity",
+      "title": "Implement all Android OTG App blocking & medium fixes (System Dark Mode obsidian palette + values-night, native Device Explorer tab, Step 1 Pixel 8 + Samsung Demo + Exit Demo, Step 2 Change Phone & IME Search/Enter, ConnectivityManager offline error + Retry, 638/56/15 dynamic copy, 2x2 About link grid, values-ar/es/ja + locales_config.xml)",
+      "commits": ["ee24b16", "9c1245f"],
+      "verifiedInRun": 50123896263,
+      "notes": "Kotlin unit tests & R8 Release APK passed (50123896220); Dark Mode (lum=0.194), 1.75x Large Font (0 issues), and Arabic RTL passed in emulator QA (50123896263).",
+      "status": "done"
+    }
+  ],
+  "open": [
+    {
+      "id": "android-emulator-dismiss-system-anr",
+      "priority": "P0",
+      "title": "Dismiss Android Emulator OS ANR dialogs ('Pixel Launcher isn't responding') before agent-device & Maestro personas",
+      "details": "On cloud run 50123896263, Pixel Launcher ANR covered the emulator foreground during android-first-timer-light, android-offline-landscape, android-permissions-denied, and android-maestro-journey (0 crashes in our APK). Suppress anr_show_background, broadcast CLOSE_SYSTEM_DIALOGS, and add a foreground-verification + ANR-dismiss helper in tests/e2e-agents/android/run-android-persona.mjs and run-maestro-flow.mjs / run-all-android-cloud.sh.",
+      "files": [
+        "tests/e2e-agents/android/run-android-persona.mjs",
+        "tests/e2e-agents/android/run-maestro-flow.mjs",
+        "tests/e2e-agents/android/run-all-android-cloud.sh"
+      ],
+      "status": "open"
+    },
+    {
+      "id": "verify-full-green-cloud-qa-gate",
+      "priority": "P0",
+      "title": "Re-run Cloud End-User Agent QA after ANR dismissal and verify 15/15 personas pass with 0 blocking bugs (passedGate=true)",
+      "details": "Confirm android-first-timer-light (Step 1 Demo Pixel 8 + Samsung, Device Explorer tab, About 15 ecosystems, Step 2 IME Enter + Change Phone, Demo S10+), android-offline-landscape (explicit offline error + Retry), android-permissions-denied, and android-maestro-journey all pass cleanly in GitHub Actions. Fix any real Android UI regression revealed once Pixel Launcher ANR is gone.",
+      "status": "open"
+    },
+    {
+      "id": "optional-full-matrix-and-v2.2.0",
+      "priority": "P2",
+      "title": "Optional: Run workflow_dispatch full_matrix=true (es-ES, ja-JP, Android API 33+34) and cut v2.2.0 signed APK release if requested",
+      "status": "open"
+    }
+  ]
+}
