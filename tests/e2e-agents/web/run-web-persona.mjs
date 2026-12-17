@@ -1001,10 +1001,20 @@ async function main() {
     if (persona.journeys.includes("slow_and_offline_recovery")) {
       await runJourney("slow_and_offline_recovery", "Slow 3G loading & offline error/retry recovery", async ({ snap: jSnap }) => {
         // Phase A: Slow catalog response (1.5s delay)
-        await page.route("**/catalog/**", async (route) => {
+        let phaseACancelled = false;
+        const slowCatalogHandler = async (route) => {
           await new Promise((r) => setTimeout(r, 1500));
-          await route.continue();
-        });
+          try {
+            if (phaseACancelled) {
+              await route.abort("aborted");
+            } else {
+              await route.continue();
+            }
+          } catch {
+            // Route was already handled or disposed during navigation/unroute teardown
+          }
+        };
+        await page.route("**/catalog/**", slowCatalogHandler);
         await gotoFresh();
         await page.getByRole("tab", { name: /Instant Device Explorer/i }).click();
         await page.waitForTimeout(250);
@@ -1029,12 +1039,15 @@ async function main() {
             screenshot: slowShot.rel,
           });
         }
-        await page.unroute("**/catalog/**");
+        phaseACancelled = true;
+        await page.unroute("**/catalog/**", slowCatalogHandler);
+        await page.unrouteAll({ behavior: "ignoreErrors" });
 
         // Phase B: Complete catalog offline failure
-        await page.route("**/catalog/**", (route) => route.abort("internetdisconnected"));
-        await page.route("https://download.lineageos.org/**", (route) => route.abort("internetdisconnected"));
-        await page.route("https://muhib-karim.github.io/**", (route) => route.abort("internetdisconnected"));
+        const abortOffline = (route) => route.abort("internetdisconnected").catch(() => {});
+        await page.route("**/catalog/**", abortOffline);
+        await page.route("https://download.lineageos.org/**", abortOffline);
+        await page.route("https://muhib-karim.github.io/**", abortOffline);
         await gotoFresh();
         await page.getByRole("tab", { name: /Instant Device Explorer/i }).click();
         await page.waitForTimeout(600);
