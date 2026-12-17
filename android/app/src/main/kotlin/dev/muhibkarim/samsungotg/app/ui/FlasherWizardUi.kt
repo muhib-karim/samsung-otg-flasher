@@ -130,6 +130,7 @@ private fun UniversalFlasherContent(state: UiState, actions: FlasherActions) {
     var showConfirm by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showAboutExpanded by remember { mutableStateOf(false) }
+    var showAllOs by remember(state.inspectedDevice?.codename) { mutableStateOf(false) }
     var showRegional by remember(state.inspectedDevice?.codename, state.inspectedDevice?.model) {
         mutableStateOf(deviceMeta != null && (deviceMeta.isChinaHkSnapdragonSamsung || deviceMeta.unlockMethod in setOf(UnlockMethodType.XIAOMI_WAIT_PERIOD, UnlockMethodType.OEM_PORTAL_KEY, UnlockMethodType.CARRIER_OR_VENDOR_LOCKED)))
     }
@@ -150,9 +151,17 @@ private fun UniversalFlasherContent(state: UiState, actions: FlasherActions) {
     val catalogOemCount = state.edgeStats?.oems?.takeIf { it > 0 } ?: state.globalDeviceIndex.map { it.vendor }.distinct().size.takeIf { it > 0 } ?: 56
     val catalogEcoCount = state.edgeStats?.ecosystems?.takeIf { it > 0 } ?: 15
 
+    val step2ItemIndex = 3 + (if (state.availableUpdate != null) 1 else 0) + (if (state.inspectedDevice?.flashLocked == true && deviceMeta?.isLockedCarrierVariant != true) 1 else 0)
+
     LaunchedEffect(state.pipelineStage, state.modeLabel, state.installCompletedOsTitle) {
         if (step4Active && state.activeTab == ActiveTab.FLASHER && listState.layoutInfo.totalItemsCount >= 3) {
             runCatching { listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 3).coerceAtLeast(0)) }
+        }
+    }
+
+    LaunchedEffect(state.inspectedDevice?.codename, installable.isNotEmpty(), state.activeTab) {
+        if (state.activeTab == ActiveTab.FLASHER && installable.isNotEmpty() && !step4Active && !state.demoMode) {
+            runCatching { listState.animateScrollToItem(step2ItemIndex) }
         }
     }
 
@@ -621,7 +630,8 @@ private fun UniversalFlasherContent(state: UiState, actions: FlasherActions) {
                                         Text(stringResource(R.string.btn_change_phone), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
-                                installable.forEach { entry ->
+                                val visibleOs = if (showAllOs || installable.size <= 6) installable else installable.filterIndexed { i, e -> i < 6 || e.id == state.selectedOsId }
+                                visibleOs.forEach { entry ->
                                     val selected = entry.id == state.selectedOsId
                                     val cached = state.cachedBytesByOsId[entry.id] ?: 0L
                                     val (gLabel, gTone) = when (entry.gappsPolicy) {
@@ -662,6 +672,16 @@ private fun UniversalFlasherContent(state: UiState, actions: FlasherActions) {
                                                     }
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                                if (installable.size > 6) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = { showAllOs = !showAllOs }, modifier = Modifier.weight(1f)) {
+                                            Text(if (showAllOs) "Show primary 6 OS options" else "Show all ${installable.size} OS options", fontSize = 12.sp, maxLines = 1)
+                                        }
+                                        OutlinedButton(onClick = actions.onClearManualDevice, enabled = !state.busy) {
+                                            Text(stringResource(R.string.btn_change_phone), fontSize = 12.sp, maxLines = 1)
                                         }
                                     }
                                 }
