@@ -1,5 +1,7 @@
 # universal-android-flasher V1 Implementation Plan
 
+> **Status: COMPLETE (Historical V1 Plan)** — All V1 tasks below are finished, and the product has since evolved through **`v2.2.2`** (`versionCode = 31`) with controlled Samsung Odin Recovery flashing, Multi-Partition + Sparse Fastboot, 15 live OS ecosystems, Sharded Edge Catalog (`638+` phones / `56` OEMs / `2,722+` builds), Rust/WASM acceleration, System Dark Mode, 4-language i18n, and 24-persona Cloud End-User Agent QA. See `.agent/HANDOFF.md` and `.agent/TASKS.json` for current milestone state.
+
 > **For agentic workers:** Implementing sequentially with TDD (red-green-refactor) across TypeScript workspaces (tested locally via Vitest) and Kotlin Android modules (verified via GitHub Actions Gradle CI).
 
 **Goal:** Build and publish the public open-source `muhib-karim/universal-android-flasher` monorepo shipping V1 of both a cross-platform WebUSB PWA and a native Kotlin Android USB OTG APK with automated ADB/AT mode switching, read-only Samsung Odin/Loke v3 handshake & PIT inspection, and firmware anti-rollback safety verification.
@@ -25,8 +27,8 @@
 ---
 
 ## Tasks
-- [ ] **Task 1**: Monorepo root, MIT license, shared golden fixtures (`spec/fixtures/loke-golden.json`), and `packages/loke-protocol-ts` (TDD: packets, handshake/session/PIT dump client, PIT parser, tar/anti-rollback safety validator)
-- [ ] **Task 2**: `packages/mode-switcher-ts` (TDD: Samsung USB classifier, ADB-over-USB packet codec & `reboot:<mode>` client, CDC-ACM AT fallback parser)
-- [ ] **Task 3**: `apps/web-flasher` WebUSB PWA (Vite + React + industrial-diagnostic UI, `WebUsbBulkTransport`, Demo Mode with realistic Galaxy S10+ `beyond2lte` PIT & build fixtures, unit + component tests, production build)
-- [ ] **Task 4**: `android/` multi-module Kotlin project (`:loke-protocol`, `:mode-switcher`, `:app` Jetpack Compose UI, `AndroidUsbBulkTransport`, `OtgSessionService` Foreground Service + WakeLock, Gradle wrapper + JUnit 5 tests mirroring shared fixtures)
-- [ ] **Task 5**: GitHub Actions CI/Pages/Release workflows (`.github/workflows/ci.yml`, `pages.yml`, `release.yml`), polished `README.md`, create public repo `muhib-karim/universal-android-flasher`, push, and verify green CI + downloadable APK + live GitHub Pages URL
+- [x] **Task 1**: Monorepo root, MIT license, shared golden fixtures (`spec/fixtures/loke-golden.json`), and `packages/loke-protocol-ts` (TDD: packets, handshake/session/PIT dump client, PIT parser, tar/anti-rollback safety validator)
+- [x] **Task 2**: `packages/mode-switcher-ts` (TDD: Samsung USB classifier, ADB-over-USB packet codec & `reboot:<mode>` client, CDC-ACM AT fallback parser)
+- [x] **Task 3**: `apps/web-flasher` WebUSB PWA (Vite + React + industrial-diagnostic UI, `WebUsbBulkTransport`, Demo Mode with realistic Galaxy S10+ `beyond2lte` PIT & build fixtures, unit + component tests, production build)
+- [x] **Task 4**: `android/` multi-module Kotlin project (`:loke-protocol`, `:mode-switcher`, `:app` Jetpack Compose UI, `AndroidUsbBulkTransport`, `OtgSessionService` Foreground Service + WakeLock, Gradle wrapper + JUnit 5 tests mirroring shared fixtures)
+- [x] **Task 5**: GitHub Actions CI/Pages/Release workflows (`.github/workflows/ci.yml`, `pages.yml`, `release.yml`), polished `README.md`, create public repo `muhib-karim/universal-android-flasher`, push, and verify green CI + downloadable APK + live GitHub Pages URL

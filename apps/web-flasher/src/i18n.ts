@@ -49,6 +49,19 @@ export interface WebStrings {
   step3TryDemo: string;
   selectOsInStep2: string;
   aboutSummary: string;
+  aboutIntro: string;
+  aboutHardwareTitle: string;
+  aboutHardwareBody: (oems: number, devices: number, ecosystems: number) => string;
+  aboutDisclaimerTitle: string;
+  aboutDisclaimerBody: string;
+  aboutLicenseTitle: string;
+  aboutLicenseBody: string;
+  linkReportBug: string;
+  linkDeviceTestReport: string;
+  linkSafetyGuide: string;
+  linkTestedDevices: string;
+  linkLicense: string;
+  linkGithubRepo: string;
   advancedSummary: string;
   cancel: string;
   eraseAndInstallBtn: string;
@@ -110,6 +123,23 @@ const EN: WebStrings = {
   step3TryDemo: "Try Demo Mode",
   selectOsInStep2: "Select an OS in Step 2",
   aboutSummary: "About, Disclaimer, License (Attribution Required) & Feedback",
+  aboutIntro:
+    "Open-source Phone-to-Phone USB OTG & Browser WebUSB Android OS Installer created by Muhib Karim. Hardened with strict CSP, zero-copy WebUSB/OPFS transfers, and an optional fat-LTO Rust/WASM protocol & digest accelerator (rust/flasher-fast) with 100%-parity pure-JS fallback.",
+  aboutHardwareTitle: "Hardware Verification & Coverage:",
+  aboutHardwareBody: (oems, devices, ecosystems) =>
+    `Verified end-to-end on real hardware with Samsung Galaxy S10+ (SM-G975F / beyond2lte) (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Covers 29 USB VIDs, ${oems} OEMs / ${devices}+ pre-indexed models, ${ecosystems} live OS ecosystems, multi-partition Fastboot boot-stacks, and Project Treble AOSP GSI.`,
+  aboutDisclaimerTitle: "Disclaimer:",
+  aboutDisclaimerBody:
+    "Unlocking bootloaders and flashing custom OSes permanently erases data, permanently trips Samsung Knox (0x1), and carries risk if interrupted or misused. Provided AS-IS with NO warranty; Muhib Karim and contributors accept NO responsibility for damage or data loss.",
+  aboutLicenseTitle: "License (Apache-2.0 · Attribution Required):",
+  aboutLicenseBody:
+    "Copyright © 2026 Muhib Karim. Anyone using, modifying, forking, or redistributing this project MUST credit Muhib Karim and preserve LICENSE and NOTICE.",
+  linkReportBug: "Report Bug",
+  linkDeviceTestReport: "Device Test Report",
+  linkSafetyGuide: "Regional Safety Guide",
+  linkTestedDevices: "Tested Devices",
+  linkLicense: "License",
+  linkGithubRepo: "GitHub Repo",
   advancedSummary: "Advanced Tools, PIT Inspector & Protocol Logs",
   cancel: "Cancel",
   eraseAndInstallBtn: "I Understand — Erase & Install",
@@ -171,6 +201,23 @@ const AR: WebStrings = {
   step3TryDemo: "تشغيل وضع التجربة",
   selectOsInStep2: "اختر نظام تشغيل في الخطوة 2",
   aboutSummary: "حول التطبيق، إخلاء المسؤولية، الترخيص (Apache-2.0) والملاحظات",
+  aboutIntro:
+    "مثبّت أنظمة أندرويد مفتوح المصدر عبر USB OTG من هاتف لهاتف والمتصفح WebUSB من تطوير Muhib Karim. محصّن بسياسة CSP صارمة ونقل WebUSB/OPFS بدون استهلاك ذاكرة ومسرّع Rust/WASM اختياري (rust/flasher-fast) مع بديل JS مطابق 100%.",
+  aboutHardwareTitle: "التحقق على العتاد الحقيقي والتغطية:",
+  aboutHardwareBody: (oems, devices, ecosystems) =>
+    `تم التحقق الكامل على عتاد حقيقي باستخدام Samsung Galaxy S10+ (SM-G975F / beyond2lte) عبر Galaxy S23 Ultra OTG. يغطي 29 معرّف USB VID و${oems} شركة مصنّعة / ${devices}+ هاتفاً مفهرساً و${ecosystems} منظومة أنظمة تشغيل مباشرة وFastboot متعدد الأقسام وProject Treble AOSP GSI.`,
+  aboutDisclaimerTitle: "إخلاء المسؤولية:",
+  aboutDisclaimerBody:
+    "إلغاء قفل البوتلودر وتثبيت الأنظمة المخصصة يمسح البيانات نهائياً ويُفعّل Samsung Knox (0x1) بشكل دائم ويحمل مخاطر عند المقاطعة أو سوء الاستخدام. يُقدّم كما هو (AS-IS) دون أي ضمان؛ لا يتحمل Muhib Karim أو المساهمون أي مسؤولية عن الأضرار أو فقدان البيانات.",
+  aboutLicenseTitle: "الترخيص (Apache-2.0 · ذكر المصدر إلزامي):",
+  aboutLicenseBody:
+    "حقوق النشر © 2026 Muhib Karim. يجب على أي شخص يستخدم هذا المشروع أو يعدّله أو ينسخه أو يعيد توزيعه ذكر Muhib Karim والاحتفاظ بملفي LICENSE وNOTICE.",
+  linkReportBug: "الإبلاغ عن خطأ",
+  linkDeviceTestReport: "تقرير اختبار جهاز",
+  linkSafetyGuide: "دليل الأمان الإقليمي",
+  linkTestedDevices: "الأجهزة المختبرة",
+  linkLicense: "الترخيص",
+  linkGithubRepo: "مستودع GitHub",
   advancedSummary: "الأدوات المتقدمة، فاحص PIT وسجلات البروتوكول",
   cancel: "إلغاء",
   eraseAndInstallBtn: "أفهم ذلك — مسح وتثبيت",
@@ -232,6 +279,23 @@ const ES: WebStrings = {
   step3TryDemo: "Probar Modo Demo",
   selectOsInStep2: "Selecciona un sistema en el Paso 2",
   aboutSummary: "Acerca de, Aviso Legal, Licencia (Apache-2.0) y Comentarios",
+  aboutIntro:
+    "Instalador de sistemas Android de código abierto por USB OTG de teléfono a teléfono y WebUSB en el navegador, creado por Muhib Karim. Reforzado con CSP estricto, transferencias WebUSB/OPFS sin copia y acelerador opcional Rust/WASM (rust/flasher-fast) con respaldo JS 100% equivalente.",
+  aboutHardwareTitle: "Verificación en hardware y cobertura:",
+  aboutHardwareBody: (oems, devices, ecosystems) =>
+    `Verificado de extremo a extremo en hardware real con Samsung Galaxy S10+ (SM-G975F / beyond2lte) vía Galaxy S23 Ultra OTG. Cubre 29 VIDs USB, ${oems} fabricantes / ${devices}+ modelos preindexados, ${ecosystems} ecosistemas de OS en vivo, Fastboot multipartición y Project Treble AOSP GSI.`,
+  aboutDisclaimerTitle: "Aviso legal:",
+  aboutDisclaimerBody:
+    "Desbloquear el bootloader e instalar sistemas personalizados borra todos los datos permanentemente, activa Samsung Knox (0x1) de forma irreversible y conlleva riesgos si se interrumpe. Se ofrece TAL CUAL (AS-IS) sin garantía; Muhib Karim y los colaboradores no asumen ninguna responsabilidad por daños o pérdida de datos.",
+  aboutLicenseTitle: "Licencia (Apache-2.0 · Atribución obligatoria):",
+  aboutLicenseBody:
+    "Copyright © 2026 Muhib Karim. Quien use, modifique, bifurque o redistribuya este proyecto DEBE dar crédito a Muhib Karim y conservar LICENSE y NOTICE.",
+  linkReportBug: "Reportar error",
+  linkDeviceTestReport: "Informe de dispositivo",
+  linkSafetyGuide: "Guía de seguridad regional",
+  linkTestedDevices: "Dispositivos probados",
+  linkLicense: "Licencia",
+  linkGithubRepo: "Repositorio GitHub",
   advancedSummary: "Herramientas Avanzadas, Inspector PIT y Registros",
   cancel: "Cancelar",
   eraseAndInstallBtn: "Entiendo — Borrar e Instalar",
@@ -293,6 +357,23 @@ const JA: WebStrings = {
   step3TryDemo: "デモモードを試す",
   selectOsInStep2: "ステップ2でOSを選択してください",
   aboutSummary: "アプリについて・免責事項・ライセンス (Apache-2.0)・フィードバック",
+  aboutIntro:
+    "Muhib Karim が開発したオープンソースのスマホ間 USB OTG およびブラウザ WebUSB 対応 Android OS インストーラー。厳格な CSP、ゼロコピー WebUSB/OPFS 転送、100% 互換の純粋 JS フォールバック付き Rust/WASM 高速化エンジン (rust/flasher-fast) を備えています。",
+  aboutHardwareTitle: "実機検証と対応範囲:",
+  aboutHardwareBody: (oems, devices, ecosystems) =>
+    `実機 Samsung Galaxy S10+ (SM-G975F / beyond2lte) で Galaxy S23 Ultra OTG 経由のエンドツーエンド検証済み。29 種の USB VID、${oems} メーカー / ${devices}+ 事前インデックス端末、${ecosystems} 個のライブ OS エコシステム、マルチパーティション Fastboot、Project Treble AOSP GSI に対応しています。`,
+  aboutDisclaimerTitle: "免責事項:",
+  aboutDisclaimerBody:
+    "ブートローダーのアンロックとカスタムOSの書き込みはデータを完全に消去し、Samsung Knox (0x1) を永久にトリップさせ、中断や誤操作によるリスクを伴います。無保証 (AS-IS) で提供され、Muhib Karim および貢献者は損害やデータ損失について一切の責任を負いません。",
+  aboutLicenseTitle: "ライセンス (Apache-2.0 · クレジット表記必須):",
+  aboutLicenseBody:
+    "Copyright © 2026 Muhib Karim. 本プロジェクトを使用・改変・フォーク・再配布する場合は、必ず Muhib Karim を明記し、LICENSE と NOTICE を保持する必要があります。",
+  linkReportBug: "バグを報告",
+  linkDeviceTestReport: "端末テスト報告",
+  linkSafetyGuide: "地域別安全ガイド",
+  linkTestedDevices: "検証済み端末",
+  linkLicense: "ライセンス",
+  linkGithubRepo: "GitHub リポジトリ",
   advancedSummary: "高度なツール・PITインスペクター・プロトコルログ",
   cancel: "キャンセル",
   eraseAndInstallBtn: "理解しました — 消去してインストール",

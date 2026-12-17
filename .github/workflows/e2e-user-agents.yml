@@ -27,7 +27,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: e2e-user-agents-${{ github.ref }}
+  group: e2e-user-agents-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

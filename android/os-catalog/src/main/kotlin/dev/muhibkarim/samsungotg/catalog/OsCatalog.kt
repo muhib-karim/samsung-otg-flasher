@@ -618,7 +618,7 @@ class OsCatalogClient(
     private val httpGet: suspend (url: String, userAgent: String) -> String = ::defaultHttpGet,
     private val edgeBaseUrl: String = EDGE_CATALOG_BASE_URL,
 ) {
-    private val ua = "universal-android-flasher/2.0"
+    private val ua = "universal-android-flasher/${AppUpdateChecker.CLIENT_VERSION}"
     @Volatile private var edgeIndexCache: Pair<Long, String>? = null
     private val edgeShardCache = ConcurrentHashMap<String, Pair<Long, String>>()
     private val edgeTtlMs = 60L * 60L * 1000L

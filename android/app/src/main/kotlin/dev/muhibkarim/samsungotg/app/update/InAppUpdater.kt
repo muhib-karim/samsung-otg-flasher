@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import dev.muhibkarim.samsungotg.app.BuildConfig
 import dev.muhibkarim.samsungotg.catalog.AppReleaseInfo
 import dev.muhibkarim.samsungotg.catalog.AppUpdateChecker
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +30,7 @@ object InAppUpdater {
 
         val conn = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000; readTimeout = 30_000; instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "UniversalAndroidFlasher-Updater/2.2")
+            setRequestProperty("User-Agent", "UniversalAndroidFlasher-Updater/${BuildConfig.VERSION_NAME}")
         }
         try {
             if (conn.responseCode !in 200..299) error("Update download failed (HTTP ${conn.responseCode})")

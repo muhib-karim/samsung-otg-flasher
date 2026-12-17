@@ -277,6 +277,8 @@ a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; t
   padding: 10px 14px;
   border-radius: 7px;
   font-weight: 500;
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: transparent;
   border: 1px solid transparent;
   color: var(--ink-2);
@@ -310,6 +312,8 @@ a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; t
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: var(--bg);
   border: 1px solid var(--border);
   color: var(--ink-2);
@@ -352,6 +356,8 @@ a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; t
   font-size: 12.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--ink-2);
 }
 
@@ -461,7 +467,7 @@ button, .file-label, .btn-link {
   color: var(--ink);
   font: 500 13px/1.2 var(--sans);
   padding: 8px 14px;
-  min-height: 36px;
+  min-height: 40px;
   border-radius: 8px;
   cursor: pointer;
   display: inline-flex;
@@ -491,7 +497,7 @@ button.btn-install {
 }
 
 button.btn-lg { font-size: 13.5px; padding: 10px 18px; min-height: 40px; }
-.small-btn { font-size: 12px; padding: 5px 10px; min-height: 30px; }
+.small-btn { font-size: 12px; padding: 6px 12px; min-height: 34px; }
 .small-link { font-size: 12px; font-weight: 500; color: var(--ink); text-decoration: underline; text-decoration-color: var(--ink-2); text-underline-offset: 3px; }
 
 @media (hover: hover) and (pointer: fine) {
@@ -704,7 +710,8 @@ tr:last-child td { border-bottom: 0; }
   .topbar-inner { padding-block: 8px; gap: 8px; }
   .brand-sub { display: none; }
   .topbar .actions-row { gap: 6px; }
-  .topbar button, .topbar .btn-link { padding: 7px 11px; min-height: 36px; font-size: 12.5px; }
+  .topbar button, .topbar .btn-link { padding: 7px 11px; min-height: 38px; font-size: 12.5px; }
+  .hero-pill { white-space: normal; overflow-wrap: anywhere; }
   .view-tabs { grid-template-columns: 1fr; }
   .stepper { grid-template-columns: repeat(2, 1fr); }
   .card { padding: 14px 15px; }

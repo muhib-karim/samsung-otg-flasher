@@ -22,7 +22,7 @@ import {
 } from "./usb/opfs.js";
 import { detectLocale, getStrings } from "./i18n.js";
 
-const APP_VERSION = "2.2.1";
+const APP_VERSION = "2.2.2";
 const SAME_ORIGIN_CATALOG = "./catalog";
 const REPO = "https://github.com/muhib-karim/universal-android-flasher";
 const URLS = {
@@ -743,7 +743,7 @@ export function App(): React.ReactElement {
           <div className="hero-bar">
             <div className="hero-stats">
               <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.devices}+ Phones · ${edgeIndex.stats.oems} OEMs` : "638+ Phones · 56 OEMs"}</span>
-              <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.builds.toLocaleString()}+ Builds · ${edgeIndex.stats.ecosystems} OSes` : "2,720+ Builds · 15 OSes"}</span>
+              <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.builds.toLocaleString()}+ Builds · ${edgeIndex.stats.ecosystems} OSes` : "2,722+ Builds · 15 OSes"}</span>
               {relStats && <span className="hero-pill">{relStats.latestTag} · {relStats.totalDownloads.toLocaleString()} Downloads</span>}
             </div>
             <div className="actions-row">
@@ -768,7 +768,7 @@ export function App(): React.ReactElement {
               <div className="step-head"><span className="badge badge-muted">Sharded Edge Index</span><h2>{t.explorerTitle}</h2></div>
               {edgeIndex && <span className="muted text-xs">{explorerMatches.length} of {edgeIndex.stats.devices} models · Updated {edgeIndex.generatedAt.slice(0, 10)}</span>}
             </div>
-            <p className="muted">Instantly search <strong>{edgeIndex?.stats.devices ?? 638}+ Android models across {edgeIndex?.stats.oems ?? 56} OEMs</strong> and <strong>{edgeIndex?.stats.builds.toLocaleString() ?? "2,720"}+ official OS builds</strong> across <strong>{edgeIndex?.stats.ecosystems ?? 15} live OS ecosystems</strong> with zero rate limits. Click any phone to load its verified OS builds, boot-stack partitions, and regional safety rules straight into the Flasher.</p>
+            <p className="muted">Instantly search <strong>{edgeIndex?.stats.devices ?? 638}+ Android models across {edgeIndex?.stats.oems ?? 56} OEMs</strong> and <strong>{edgeIndex?.stats.builds.toLocaleString() ?? "2,722"}+ official OS builds</strong> across <strong>{edgeIndex?.stats.ecosystems ?? 15} live OS ecosystems</strong> with zero rate limits. Click any phone to load its verified OS builds, boot-stack partitions, and regional safety rules straight into the Flasher.</p>
             <div className="explorer-filters">
               <input placeholder={t.explorerSearchPlaceholder} value={expSearch} onChange={(e) => setExpSearch(e.target.value)} spellCheck={false} />
               <select aria-label={t.explorerFilterOem} value={expOem} onChange={(e) => setExpOem(e.target.value)}>
@@ -1215,13 +1215,13 @@ export function App(): React.ReactElement {
         <details className="card">
           <summary className="advanced-summary">{t.aboutSummary}</summary>
           <div className="advanced-body">
-            <p className="muted"><strong>Universal Android Flasher v{APP_VERSION}</strong> — Open-source Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer created by <strong>Muhib Karim</strong>. Hardened with strict CSP, zero-copy WebUSB/OPFS transfers, and an optional fat-LTO Rust/WASM protocol &amp; digest accelerator (<code>rust/flasher-fast</code>) with 100%-parity pure-JS fallback.</p>
-            <div className="banner banner-ok"><strong>Hardware Verification &amp; Coverage:</strong> Verified end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Covers <strong>29 USB VIDs</strong>, <strong>{edgeIndex?.stats.oems ?? 56} OEMs / {edgeIndex?.stats.devices ?? 638}+ pre-indexed models</strong>, <strong>{edgeIndex?.stats.ecosystems ?? 15} live OS ecosystems</strong>, multi-partition Fastboot boot-stacks, and <strong>Project Treble AOSP GSI</strong>.</div>
-            <div className="banner banner-danger"><strong>Disclaimer:</strong> Unlocking bootloaders and flashing custom OSes permanently erases data, permanently trips Samsung Knox (0x1), and carries risk if interrupted or misused. Provided AS-IS with NO warranty; Muhib Karim and contributors accept NO responsibility for damage or data loss.</div>
-            <div className="banner banner-info"><strong>License (Apache-2.0 · Attribution Required):</strong> Copyright &copy; 2026 Muhib Karim. Anyone using, modifying, forking, or redistributing this project MUST credit <strong>Muhib Karim</strong> and preserve <code>LICENSE</code> and <code>NOTICE</code>.</div>
+            <p className="muted"><strong>Universal Android Flasher v{APP_VERSION}</strong> — {t.aboutIntro}</p>
+            <div className="banner banner-ok"><strong>{t.aboutHardwareTitle}</strong> {t.aboutHardwareBody(edgeIndex?.stats.oems ?? 56, edgeIndex?.stats.devices ?? 638, edgeIndex?.stats.ecosystems ?? 15)}</div>
+            <div className="banner banner-danger"><strong>{t.aboutDisclaimerTitle}</strong> {t.aboutDisclaimerBody}</div>
+            <div className="banner banner-info"><strong>{t.aboutLicenseTitle}</strong> {t.aboutLicenseBody}</div>
             <div className="actions-row">
-              {[["Report Bug", URLS.bug], ["Device Test Report", URLS.feedback], ["Regional Safety Guide", URLS.safety], ["Tested Devices", URLS.compat], ["License", URLS.license], ["GitHub Repo", URLS.repo]].map(([l, u]) => (
-                <a key={l} className="btn-link" href={u} target="_blank" rel="noreferrer">{l}</a>
+              {([[t.linkReportBug, URLS.bug], [t.linkDeviceTestReport, URLS.feedback], [t.linkSafetyGuide, URLS.safety], [t.linkTestedDevices, URLS.compat], [t.linkLicense, URLS.license], [t.linkGithubRepo, URLS.repo]] as const).map(([l, u]) => (
+                <a key={u} className="btn-link" href={u} target="_blank" rel="noreferrer">{l}</a>
               ))}
             </div>
           </div>

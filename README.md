@@ -2,14 +2,14 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-banner.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-banner.png">
-    <img src="docs/assets/hero-banner.png" alt="Universal Android Flasher v2.2.1 — Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer" width="100%">
+    <img src="docs/assets/hero-banner.png" alt="Universal Android Flasher v2.2.2 — Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer" width="100%">
   </picture>
 </p>
 
 <p align="center"><b>Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer — 638+ Phones across 56 OEMs, 2,722+ Builds across 15 Official OS Ecosystems, &lt;15ms Sharded Edge Catalog, Android Sparse Fastboot &amp; OPFS Zero-RAM Streaming.</b></p>
 
 <p align="center">
-  <a href="https://github.com/muhib-karim/universal-android-flasher/releases/latest"><img src="https://img.shields.io/badge/Download-v2.2.1%20APK-F6B13E?style=for-the-badge&logo=android&logoColor=071222&labelColor=0B192E" alt="Download v2.2.1 Signed APK"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/releases/latest"><img src="https://img.shields.io/badge/Download-v2.2.2%20APK-F6B13E?style=for-the-badge&logo=android&logoColor=071222&labelColor=0B192E" alt="Download v2.2.2 Signed APK"></a>
   <a href="https://muhib-karim.github.io/universal-android-flasher/"><img src="https://img.shields.io/badge/WebUSB-Launch%20Web%20Flasher-34D399?style=for-the-badge&logo=googlechrome&logoColor=071222&labelColor=0B192E" alt="Launch Live WebUSB Flasher"></a>
   <a href="SAFETY-AND-REGIONS.md"><img src="https://img.shields.io/badge/Guide-Safety%20%26%20Regions-3B82F6?style=for-the-badge&logo=shield&logoColor=white&labelColor=0B192E" alt="Regional and Brand Safety Manual"></a>
 </p>
@@ -22,6 +22,7 @@
   <a href="https://github.com/muhib-karim/universal-android-flasher/stargazers"><img src="https://img.shields.io/github/stars/muhib-karim/universal-android-flasher?color=F6B13E&labelColor=0B192E" alt="GitHub Stars"></a>
   <a href="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/ci.yml"><img src="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/pages.yml"><img src="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/pages.yml/badge.svg" alt="WebUSB Site"></a>
+  <a href="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/e2e-user-agents.yml"><img src="https://github.com/muhib-karim/universal-android-flasher/actions/workflows/e2e-user-agents.yml/badge.svg" alt="Cloud End-User Agent QA"></a>
   <a href="COMPATIBILITY.md"><img src="https://img.shields.io/badge/Hardware_Verified-Galaxy_S10%2B_(beyond2lte)-0E7A48?labelColor=0B192E" alt="Hardware Verified: Galaxy S10+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/muhib-karim/universal-android-flasher?labelColor=0B192E" alt="License: Apache-2.0"></a>
   <a href="https://github.com/muhib-karim/universal-android-flasher/network/members"><img src="https://img.shields.io/github/forks/muhib-karim/universal-android-flasher?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks"></a>
@@ -38,7 +39,7 @@
   <a href="#license--mandatory-attribution"><b>License</b></a>
 </p>
 
-> **Production Release (`v2.2.1` — Obsidian Dark Mode, Native Device Explorer, Rust/WASM Core & 24-Persona Cross-Surface Parity):** Open-source universal Android OS installer supporting **Samsung Odin/LOKE v3/v4**, **Multi-Partition + Sparse (`0xED26FF3A`) AOSP Fastboot & `fastbootd`**, and **Pipelined Read-Ahead USB ADB Sideload** — featuring full **System Dark Mode**, a native **638-phone Device Explorer** in the Android OTG app, **`en`/`ar` (RTL)/`es`/`ja` localization**, a **fat-LTO Rust/WASM accelerator** with 100%-parity pure-JS fallback, **24/24 cloud QA persona parity**, a daily-synced **Sharded Edge Catalog (`638+` phones · `56` OEMs · `2,722+` builds · `15` OS ecosystems · `258x–520x` faster lookups)**, **4-stream parallel HTTP Range + inline SHA-256 downloads**, **browser OPFS zero-RAM cache**, an **R8-shrunk `~1.3 MB` signed APK**, and permanent-key **in-place updates**.
+> **Production Release (`v2.2.2` — Obsidian Dark Mode, Native Device Explorer, Rust/WASM Core & 24-Persona Cross-Surface Parity):** Open-source universal Android OS installer supporting **Samsung Odin/LOKE v3/v4**, **Multi-Partition + Sparse (`0xED26FF3A`) AOSP Fastboot & `fastbootd`**, and **Pipelined Read-Ahead USB ADB Sideload** — featuring full **System Dark Mode**, a native **638-phone Device Explorer** in the Android OTG app, **`en`/`ar` (RTL)/`es`/`ja` localization**, a **fat-LTO Rust/WASM accelerator** with 100%-parity pure-JS fallback, **24/24 cloud QA persona parity**, a daily-synced **Sharded Edge Catalog (`638+` phones · `56` OEMs · `2,722+` builds · `15` OS ecosystems · `258x–520x` faster lookups)**, **4-stream parallel HTTP Range + inline SHA-256 downloads**, **browser OPFS zero-RAM cache**, an **R8-shrunk `~1.35 MB` signed APK**, and permanent-key **in-place updates**.
 
 ---
 
@@ -57,7 +58,7 @@ Flash any unlockable Android device using either mode — both share the same ve
 
 | Mode | Best For | Direct Link |
 | :--- | :--- | :--- |
-| **Android OTG App (`.apk`)** | **Phone-to-Phone over USB-C OTG (`~1.3 MB` R8-Shrunk)** — System Dark Mode, native Device Explorer (`638+` phones), 4-stream parallel HTTP Range + single-pass inline SHA-256 downloads, `<15ms` Sharded Edge Catalog, Sparse Fastboot, pipelined read-ahead Sideload, Shizuku auto USB-C host switching, SAF Download Folder, 4-language i18n, & automatic SHA-256 in-app updates. | **[Download Signed APK (`v2.2.1`)](https://github.com/muhib-karim/universal-android-flasher/releases/latest)** |
+| **Android OTG App (`.apk`)** | **Phone-to-Phone over USB-C OTG (`~1.35 MB` R8-Shrunk)** — System Dark Mode, native Device Explorer (`638+` phones), 4-stream parallel HTTP Range + single-pass inline SHA-256 downloads, `<15ms` Sharded Edge Catalog, Sparse Fastboot, pipelined read-ahead Sideload, Shizuku auto USB-C host switching, SAF Download Folder, 4-language i18n, & automatic SHA-256 in-app updates. | **[Download Signed APK (`v2.2.2`)](https://github.com/muhib-karim/universal-android-flasher/releases/latest)** |
 | **Web Flasher + Explorer (WebUSB)** | **Zero App Install** directly in Chrome, Edge, or Brave — includes the **Instant Universal Device Explorer (638+ phones)**, browser **OPFS zero-RAM streaming cache**, Sparse Fastboot, Samsung Odin, pipelined Sideload, live `% · MB/s · ETA`, & MindTheGapps. | **[Launch Live WebUSB Site](https://muhib-karim.github.io/universal-android-flasher/)** |
 
 ---
@@ -72,7 +73,7 @@ Measured on cloud Linux (`Node 22` / `Python 3.12` / `Gradle 8.10.2` / headless 
 | **OS Catalog Discovery** *(Galaxy S10+ `beyond2lte`, 14 builds)* | `1,094.2 ms` (12 live APIs) | **`4.24 ms`** (Sharded Edge Catalog) | **`258x faster`** · zero CORS / rate limits |
 | **Fastboot Sparse Resparse (`0xED26FF3A`)** | Blocked >`max-download-size` (256–512 MB) | **`1,235 MB/s`** encoder · **300/300 bit-exact fuzz** | **`2.67x–2.86x` less USB transfer** · unlocks 1.5–3 GB Treble GSIs |
 | **ADB Sideload Storage Pipeline** | Synchronous per-block disk/slice read | **16-block Mutex-safe async read-ahead** + zero-copy fast path | **`1.50x` faster** under 4 ms flash latency |
-| **Android APK Footprint (R8 + Resource Shrinking)** | `6.58 MB` (`v0.7.0`) | **`~1.29 MB`** (`v2.0.0`) | **`~80% smaller`** · same permanent signing cert |
+| **Android APK Footprint (R8 + Resource Shrinking)** | `6.58 MB` (`v0.7.0`) | **`~1.35 MB`** (`v2.2.2`, dark mode + Explorer + 4 locales) | **`~79% smaller`** · same permanent signing cert |
 | **Browser ROM Sideload RAM (OPFS)** | `~2.4 GB` peak JS RAM on 1.2 GB ROM | **`<4 MB` constant RAM** (`OPFS` + `StreamingSha256`) | **Zero OOM crashes** + instant cached reuse |
 
 ### Fat-LTO Rust/WASM & C-ABI Accelerator (`rust/flasher-fast`)

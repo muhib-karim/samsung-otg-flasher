@@ -2,6 +2,13 @@
 
 All notable changes to **Universal Android Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
 
+## [v2.2.2] - 2026-12-18
+### Full Web About Localization, Touch-Target & Wrapping Polish, Dynamic UAs & Repo Alignment
+- **WebUSB About & License Localization (`apps/web-flasher/src/{i18n.ts,App.tsx}`):** Localized the entire About, Hardware Verification, Disclaimer, Attribution/License body, and action links across `en`, `ar` (RTL), `es`, and `ja`, and updated fallback catalog build counts to `2,722+`.
+- **Touch Targets & Compact 360px Wrapping (`apps/web-flasher/src/styles.css`):** Raised default interactive control height to `min-height: 40px` (`34px` for `.small-btn`, `38px` in compact `.topbar`), added `min-width: 0; overflow-wrap: anywhere` on `.view-tab`, `.chip`, and `.stepper-item`, and wrapped `.hero-pill` under `<=640px` viewports.
+- **Dynamic User-Agent & Version Alignment (`versionCode = 31`):** Unified HTTP `User-Agent` headers to use `BuildConfig.VERSION_NAME` (`ArtifactDownloader.kt`, `InAppUpdater.kt`), `AppUpdateChecker.CLIENT_VERSION` (`2.2.2`, shared with `OsCatalog.kt`), and `2.2.2` across `scripts/build-catalog-index.py` and workspace `package.json` manifests.
+- **CI, Release Notes & Repo Metadata (`.github/workflows/{e2e-user-agents,release}.yml`, `README.md`, `tasks/plan.md`):** Scoped `e2e-user-agents.yml` concurrency per `github.event_name` so `push` and `workflow_dispatch` runs never cancel each other, generalized `release.yml` upgrade notes (`v0.2.x`+), added the Cloud End-User Agent QA badge and accurate `~1.35 MB` APK size to `README.md`, updated GitHub repo description to `638+ phones, 56 OEMs, 15 OS ecosystems`, and closed out historical `tasks/plan.md`.
+
 ## [v2.2.1] - 2026-12-18
 ### Landscape Offline Focus Fix, APK v2/v3 Signature Verification & Full 24-Persona QA Verification
 - **Android Landscape Offline Step 2 Auto-Focus (`versionCode = 30`):** Extended `FlasherWizardUi.kt`'s Step 2 auto-scroll `LaunchedEffect` to also focus Step 2 when `state.catalogError != null`, preventing Step 1's expanded device/warning cards from pushing Step 2's offline error and `Retry` button off-screen on compact landscape viewports (verified on Android API 33 & API 34).

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Universal Android Flasher v2.0 — Ultra-Fast Sharded Edge Catalog Compiler.
+Universal Android Flasher v2.2.2 — Ultra-Fast Sharded Edge Catalog Compiler.
 
 Uses parallel shallow git clones (zero GitHub API rate-limit consumption!) plus
 48-worker async HTTP fetching across 15 official Android OS ecosystems, LineageWiki
@@ -28,7 +28,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-UA = "universal-android-flasher-indexer/2.0 (+https://github.com/muhib-karim/universal-android-flasher)"
+UA = "universal-android-flasher-indexer/2.2.2 (+https://github.com/muhib-karim/universal-android-flasher)"
 GH_TOKEN = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
 MAX_WORKERS = int(os.environ.get("CATALOG_WORKERS", "48"))
 

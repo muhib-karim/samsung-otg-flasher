@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.StatFs
 import android.provider.DocumentsContract
+import dev.muhibkarim.samsungotg.app.BuildConfig
 import dev.muhibkarim.samsungotg.catalog.MirrorFailover
 import dev.muhibkarim.samsungotg.catalog.OsArtifact
 import dev.muhibkarim.samsungotg.catalog.OsCatalogEntry
@@ -46,7 +47,7 @@ interface RandomAccessSliceReader : Closeable {
 object ArtifactDownloader {
     private const val PREFS_NAME = "otg_storage_prefs"
     private const val KEY_TREE_URI = "download_tree_uri"
-    private const val UA = "universal-android-flasher/1.0"
+    private val UA = "universal-android-flasher/${BuildConfig.VERSION_NAME}"
 
     fun cacheDir(context: Context): File = File(context.getExternalFilesDir(null) ?: context.filesDir, "os_cache").apply { mkdirs() }
     private val UNSAFE_FILENAME_REGEX = Regex("[^a-zA-Z0-9._-]")
