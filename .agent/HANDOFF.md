@@ -3,7 +3,7 @@
 > **Repo:** `muhib-karim/universal-android-flasher` (`main` branch, local path `/root/workspace/universal-android-flasher`)
 > **Live Site:** https://muhib-karim.github.io/universal-android-flasher/
 > **Latest Release:** `v2.1.0` (Apache-2.0 · mandatory attribution to **Muhib Karim**; `LICENSE` & `NOTICE` preserved)
-> **Handoff Base Commit:** `9c1245f` (before this handoff commit)
+> **Latest Verified Commit:** `65d6689` — **ALL 3 CLOUD WORKFLOWS 100% GREEN (`39/39` journeys, `0` blocking bugs, `0` medium findings, `passedGate=true`)**
 
 ---
 
@@ -39,27 +39,18 @@ Open-source **Phone-to-Phone USB OTG (Android APK)** and **Browser WebUSB PWA** 
 
 ---
 
-## 3. What Is Done & Cloud-Verified (`9c1245f`)
+## 3. What Is Done & Cloud-Verified (`65d6689`)
 
-### Verified Cloud Runs on `9c1245f`
-- **CI — Protocol V&V, WebUSB Build & Android APK:** **PASSED** (`50123896220`)
+### Verified Cloud Runs on `65d6689`
+- **CI — Protocol V&V, WebUSB Build & Android APK:** **PASSED** (`50129326326`)
   - Kotlin Protocol Tests & Signed R8 Release Android OTG APK: **PASSED**
   - TypeScript Protocol, Mode-Switcher & WebUSB PWA (build + typecheck + 27 Vitest tests): **PASSED**
-- **Deploy WebUSB PWA to GitHub Pages:** **PASSED** (`50123896040`) — live at https://muhib-karim.github.io/universal-android-flasher/
-- **Cloud End-User Agent QA (`50123896263`):**
-  - **Web Surface (ALL 7/7 personas · 27/27 journeys): 100% GREEN (`0` blocking bugs, `0` medium findings!)**
-    - `web-desktop-first-timer-chromium` (`7/7`, 0 findings)
-    - `web-mobile-touch-chromium` (`6/6`, 0 findings)
-    - `web-a11y-keyboard-large-text` (`4/4`, 0 findings — Escape/focus-trap modal + WCAG 2.1 A/AA `axe-core` clean)
-    - `web-dark-rtl-arabic` (`3/3`, 0 findings — dark mode + logical RTL + Arabic i18n verified)
-    - `web-firefox-no-webusb` (`3/3`, 0 findings)
-    - `web-mobile-webkit-compact` (`3/3`, 0 findings — touch targets >= 36px verified)
-    - `web-offline-and-slow-network` (`1/1`, 0 findings — loading state + offline error & Retry verified)
-  - **Edge Catalog API Contract Audit (`2/2` journeys): 100% GREEN (`0` findings)** — 638 devices / 56 OEMs / 2,722 builds / 15 ecosystems across 26 shards valid on build bundle & live Pages CDN.
-  - **Android Surface — Verified Passing Personas:**
-    - `android-dark-mode`: **PASSED (`1/1`, 0 findings)** — Hardware Obsidian Dark Mode luminance dropped from `0.945` -> **`0.194`** (`brightRatio: 0.166`).
-    - `android-large-text-a11y`: **PASSED (`1/1`, 0 findings)** — `1.75x` font scale (`clipped=0, truncated=0, tinyTargets=0`).
-    - `android-rtl-arabic`: **PASSED (`1/1`, 0 findings)** — real per-app Arabic localization (`res/values-ar/strings.xml`) + RTL mirroring verified (`offscreen=0`, `supportsLocalization=true`).
+- **Deploy WebUSB PWA to GitHub Pages:** **PASSED** (`50129326548`) — live at https://muhib-karim.github.io/universal-android-flasher/
+- **Cloud End-User Agent QA (`50129326064`, attempt 2): PASSED (`passedGate=true`, `39/39` journeys clean, `0` blocking bugs, `0` medium/low findings)**
+  - **Web Surface (`7/7` personas · `27/27` journeys):** ALL 🟢 0 findings (`web-desktop-first-timer-chromium`, `web-mobile-touch-chromium`, `web-a11y-keyboard-large-text`, `web-dark-rtl-arabic`, `web-firefox-no-webusb`, `web-mobile-webkit-compact`, `web-offline-and-slow-network`).
+  - **Edge Catalog API Contract Audit (`2/2` journeys):** 🟢 0 findings (`638` models / `56` OEMs / `2,722` builds / `15` ecosystems across `26` shards).
+  - **Android Surface (`7/7` personas · `10/10` journeys):** ALL 🟢 0 findings (`android-first-timer-light` 4/4, `android-dark-mode` 1/1, `android-large-text-a11y` 1/1, `android-rtl-arabic` 1/1, `android-offline-landscape` 1/1, `android-permissions-denied` 1/1, `android-maestro-journey` 1/1).
+  - **Cross-Surface Parity Matrix:** Every single capability ✅ Yes across WebUSB PWA & Android OTG APK (Step 1 Pixel 8 + Samsung Demo, Filterable 638-phone Device Explorer, 15 OS ecosystems copy alignment, Step 2 Enter/IME submit, Step 2 Change Phone + primary 6 OS cap, OS Dark Mode, explicit Offline error + Retry, Modal Escape/Back, `en`/`ar`/`es`/`ja` localization, PWA manifest & denied `POST_NOTIFICATIONS` resilience).
 
 ### All 23 "Fix All" Product Changes Implemented & Committed (`ee24b16` + `9c1245f`)
 - **WebUSB PWA (`apps/web-flasher/src/{App.tsx,styles.css,i18n.ts}`):**
@@ -85,30 +76,13 @@ Open-source **Phone-to-Phone USB OTG (Android APK)** and **Browser WebUSB PWA** 
 
 ---
 
-## 4. What Remains (Open "Fix All" Items)
+## 4. What Remains (Optional Next Steps Only)
 
-### Primary Blocker to Green Cloud QA Gate (1 Root Cause — Emulator OS ANR Dialog)
-On cloud run `50123896263`, **4 Android personas + Maestro failed due to an Android Emulator OS ANR popup covering the screen**:
-- Artifact evidence (`e2e-evidence-android-api-34`, ID `17150480259`, `android-first-timer-light/snapshot-home.json`):
-  ```
-  SNAPSHOT LABELS: ['6:21', 'Android System notification:', 'Wifi signal full.', 'Phone signal full.',
-                    'Battery charging, 100 percent.', "Pixel Launcher isn't responding", 'Close app', 'Wait']
-  ```
-- Because `"Pixel Launcher isn't responding"` sat on top of the screen, `agent-device` and Maestro could not see our app (`dev.muhibkarim.samsungotg.app`) during:
-  - `android-first-timer-light` (0/4 — missed Step 1 Demo buttons, Device Explorer tab, About, Step 2 IME Enter & Change Phone, Demo S10+)
-  - `android-offline-landscape` (0/1 — missed Step 2 offline error + Retry)
-  - `android-permissions-denied` (0/1)
-  - `android-maestro-journey` (0/1 — `"Universal Android Flasher" is visible` timed out)
-- **Important:** `android-first-timer-light/logcat.txt` had **0 crashes** in `dev.muhibkarim.samsungotg.app`; it was strictly Pixel Launcher ANR on the cloud emulator!
-- **Exact Fix Recipe for Next Thread:**
-  1. In `tests/e2e-agents/android/run-android-persona.mjs`:
-     - Right after `adb wait-for-device` in `main()`: suppress background ANR dialogs (`adb shell settings put secure anr_show_background 0`) and close system dialogs (`adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS`).
-     - Add a `dismissSystemAnrDialogs(driver, serial)` helper called right after `openApp()` (and before Maestro in `run-all-android-cloud.sh` / `run-maestro-flow.mjs`): inspect snapshot/uiautomator for `/isn't responding|Close app|Wait/i`; if present, tap `Close app` (or `Wait`), sleep 800ms, and re-bring `dev.muhibkarim.samsungotg.app/.ui.MainActivity` to front (`am start -W -n ...`) up to 3 retries until our app window is actually foreground!
-     - Double-check `android-dark-mode`, `android-large-text-a11y`, and `android-rtl-arabic` also assert our app is in the foreground (not hidden behind any OS dialog) before evaluating luminance/RTL!
-  2. Push to `main`, wait for `Cloud End-User Agent QA` (`e2e-user-agents.yml`), and inspect the triaged report to verify:
-     - ALL 15/15 cloud personas (`7` Web + `6` Android `agent-device` + `1` Maestro + `1` Catalog API) pass with **`0` blocking bugs** and **`0` medium findings** (and `passedGate=true`, exit code `0`!).
-  3. If any genuine Android UI regression shows up once Pixel Launcher ANR is cleared (e.g. Step 2 IME Enter, offline banner visibility in landscape, or Maestro `Demo` button matching `Demo: Google Pixel 8` vs `Demo` in Advanced Tools), fix it and re-verify in cloud CI.
-  4. Optional follow-up (only if user requests): trigger `workflow_dispatch` with `full_matrix=true` (tests Spanish/Japanese Web personas + API 33 & 34) and/or bump & tag `v2.2.0` release APK.
+All 23 "Fix All" items (12 blocking + 11 medium) and the Android Emulator ANR dismissal + Step 2 scroll/focus fixes are **100% complete and verified green in cloud CI (`50129326064`)**.
+
+Optional follow-ups (only if requested):
+1. Run `workflow_dispatch` with `full_matrix=true` on `e2e-user-agents.yml` to exercise the expanded scheduled matrix (`es-ES` tablet, `ja-JP` 360x640 dark, Android API 33 + 34).
+2. Bump version to `v2.2.0` (`versionCode` + `versionName` + `package.json` + `CHANGELOG.md`) and tag `v2.2.0` to publish the upgraded signed Android OTG APK (Dark Mode, Device Explorer, Pixel 8 + Samsung Demo, offline Retry, 4 languages) to GitHub Releases.
 
 ---
 
@@ -166,6 +140,9 @@ opener = urllib.request.build_opener(NoAuthRedirect)
 
 | Commit | Summary |
 | --- | --- |
+| `65d6689` | `fix(android): auto-focus top of Step 2 on catalog load & cap primary OS list to 6 with Show All + Change Phone` |
+| `e4b68a0` | `fix(e2e): suppress & dismiss Android emulator OS ANR dialogs and verify app foreground` |
+| `2ab4d04` | `docs(handoff): add .agent/HANDOFF.md and .agent/TASKS.json for fresh-thread continuation [skip ci]` |
 | `9c1245f` | `fix(web): guard focus-trap endpoints for TS noUncheckedIndexedAccess` |
 | `ee24b16` | `fix(web,android): resolve all 12 blocking UX/parity bugs & 11 experience findings from cloud QA` |
 | `4aa34bc` | `feat(e2e): add mobile-dev-inc/maestro Android flow, POST_NOTIFICATIONS denial, PWA manifest & i18n checks` |
