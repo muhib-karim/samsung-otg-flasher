@@ -1,0 +1,259 @@
+{
+  "schemaVersion": 1,
+  "web": [
+    {
+      "id": "web-desktop-first-timer-chromium",
+      "name": "First-Time Non-Technical User (Desktop Chromium)",
+      "tier": "pr",
+      "browser": "chromium",
+      "viewport": { "width": 1440, "height": 900 },
+      "hasTouch": false,
+      "locale": "en-US",
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "textScale": 1.0,
+      "simulateWebUsb": true,
+      "network": "online",
+      "journeys": [
+        "onboarding_and_trust",
+        "explorer_search_filter_load",
+        "manual_search_enter_and_clear",
+        "demo_pixel8_full_flow",
+        "demo_samsung_full_flow",
+        "advanced_tools_and_about",
+        "axe_accessibility"
+      ]
+    },
+    {
+      "id": "web-mobile-touch-chromium",
+      "name": "Mobile Touch User (Pixel-Sized Chromium)",
+      "tier": "pr",
+      "browser": "chromium",
+      "viewport": { "width": 390, "height": 844 },
+      "hasTouch": true,
+      "isMobile": true,
+      "locale": "en-US",
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "textScale": 1.0,
+      "simulateWebUsb": true,
+      "network": "online",
+      "journeys": [
+        "onboarding_and_trust",
+        "explorer_search_filter_load",
+        "browser_back_forward_nav",
+        "demo_pixel8_full_flow",
+        "layout_and_touch_targets",
+        "axe_accessibility"
+      ]
+    },
+    {
+      "id": "web-firefox-no-webusb",
+      "name": "Non-WebUSB Desktop User (Firefox)",
+      "tier": "pr",
+      "browser": "firefox",
+      "viewport": { "width": 1280, "height": 800 },
+      "hasTouch": false,
+      "locale": "en-US",
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "textScale": 1.0,
+      "simulateWebUsb": false,
+      "network": "online",
+      "journeys": [
+        "unsupported_webusb_fallback",
+        "explorer_search_filter_load",
+        "demo_samsung_full_flow"
+      ]
+    },
+    {
+      "id": "web-mobile-webkit-compact",
+      "name": "Compact Phone Safari/WebKit User (375x667)",
+      "tier": "pr",
+      "browser": "webkit",
+      "viewport": { "width": 375, "height": 667 },
+      "hasTouch": true,
+      "isMobile": true,
+      "locale": "en-US",
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "textScale": 1.0,
+      "simulateWebUsb": false,
+      "network": "online",
+      "journeys": [
+        "unsupported_webusb_fallback",
+        "explorer_search_filter_load",
+        "layout_and_touch_targets"
+      ]
+    },
+    {
+      "id": "web-a11y-keyboard-large-text",
+      "name": "Low-Vision Keyboard-Only User (200% Text + Reduced Motion)",
+      "tier": "pr",
+      "browser": "chromium",
+      "viewport": { "width": 1280, "height": 800 },
+      "hasTouch": false,
+      "locale": "en-US",
+      "colorScheme": "light",
+      "reducedMotion": "reduce",
+      "textScale": 2.0,
+      "simulateWebUsb": true,
+      "network": "online",
+      "journeys": [
+        "keyboard_and_modal_a11y",
+        "manual_search_enter_and_clear",
+        "layout_and_touch_targets",
+        "axe_accessibility"
+      ]
+    },
+    {
+      "id": "web-dark-rtl-arabic",
+      "name": "Dark Mode & RTL Locale User (ar-SA Mobile Chromium)",
+      "tier": "pr",
+      "browser": "chromium",
+      "viewport": { "width": 390, "height": 844 },
+      "hasTouch": true,
+      "isMobile": true,
+      "locale": "ar-SA",
+      "colorScheme": "dark",
+      "forceRtl": true,
+      "reducedMotion": "no-preference",
+      "textScale": 1.0,
+      "simulateWebUsb": true,
+      "network": "online",
+      "journeys": [
+        "dark_mode_and_rtl_experience",
+        "explorer_search_filter_load",
+        "layout_and_touch_targets"
+      ]
+    },
+    {
+      "id": "web-offline-and-slow-network",
+      "name": "Slow 3G & Offline Interrupted Network User",
+      "tier": "pr",
+      "browser": "chromium",
+      "viewport": { "width": 1280, "height": 800 },
+      "hasTouch": false,
+      "locale": "en-US",
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "textScale": 1.0,
+      "simulateWebUsb": true,
+      "network": "degraded",
+      "journeys": [
+        "slow_and_offline_recovery"
+      ]
+    },
+    {
+      "id": "web-tablet-spanish-scheduled",
+      "name": "Tablet Spanish User (768x1024 Scheduled Matrix)",
+      "tier": "scheduled",
+      "browser": "chromium",
+      "viewport": { "width": 768, "height": 1024 },
+      "hasTouch": true,
+      "locale": "es-ES",
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "textScale": 1.25,
+      "simulateWebUsb": true,
+      "network": "online",
+      "journeys": [
+        "onboarding_and_trust",
+        "explorer_search_filter_load",
+        "demo_pixel8_full_flow",
+        "layout_and_touch_targets",
+        "axe_accessibility"
+      ]
+    },
+    {
+      "id": "web-small-android-japanese-scheduled",
+      "name": "Compact 360x640 Japanese Dark Mode User (Scheduled Matrix)",
+      "tier": "scheduled",
+      "browser": "chromium",
+      "viewport": { "width": 360, "height": 640 },
+      "hasTouch": true,
+      "isMobile": true,
+      "locale": "ja-JP",
+      "colorScheme": "dark",
+      "reducedMotion": "no-preference",
+      "textScale": 1.0,
+      "simulateWebUsb": true,
+      "network": "online",
+      "journeys": [
+        "dark_mode_and_rtl_experience",
+        "explorer_search_filter_load",
+        "layout_and_touch_targets"
+      ]
+    }
+  ],
+  "android": [
+    {
+      "id": "android-first-timer-light",
+      "name": "First-Time Non-Technical Android OTG User (Portrait Light)",
+      "tier": "pr",
+      "darkMode": false,
+      "fontScale": 1.0,
+      "forceRtl": false,
+      "offline": false,
+      "orientation": "portrait",
+      "journeys": [
+        "cold_launch_and_onboarding",
+        "about_dialog_and_back_nav",
+        "manual_device_search_and_dead_end",
+        "demo_samsung_full_flow"
+      ]
+    },
+    {
+      "id": "android-dark-mode",
+      "name": "Android System Dark Mode User",
+      "tier": "pr",
+      "darkMode": true,
+      "fontScale": 1.0,
+      "forceRtl": false,
+      "offline": false,
+      "orientation": "portrait",
+      "journeys": [
+        "dark_mode_compliance"
+      ]
+    },
+    {
+      "id": "android-large-text-a11y",
+      "name": "Low-Vision Large Font Android User (1.75x Font Scale)",
+      "tier": "pr",
+      "darkMode": false,
+      "fontScale": 1.75,
+      "forceRtl": false,
+      "offline": false,
+      "orientation": "portrait",
+      "journeys": [
+        "large_text_layout_and_a11y"
+      ]
+    },
+    {
+      "id": "android-rtl-arabic",
+      "name": "RTL Layout Android User (Force RTL)",
+      "tier": "pr",
+      "darkMode": false,
+      "fontScale": 1.0,
+      "forceRtl": true,
+      "offline": false,
+      "orientation": "portrait",
+      "journeys": [
+        "rtl_layout_and_navigation"
+      ]
+    },
+    {
+      "id": "android-offline-landscape",
+      "name": "Offline Airplane-Mode & Landscape Rotation User",
+      "tier": "pr",
+      "darkMode": false,
+      "fontScale": 1.0,
+      "forceRtl": false,
+      "offline": true,
+      "orientation": "landscape",
+      "journeys": [
+        "offline_error_and_rotation"
+      ]
+    }
+  ]
+}

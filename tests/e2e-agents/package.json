@@ -1,0 +1,21 @@
+{
+  "name": "universal-android-flasher-e2e-agents",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloud-only autonomous end-user persona testing layer for Universal Android Flasher (WebUSB PWA, Android OTG App via callstack/agent-device on KVM Emulator, and Sharded Edge Catalog API).",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "web:persona": "node web/run-web-persona.mjs",
+    "catalog:audit": "node web/web-catalog-api-audit.mjs",
+    "android:persona": "node android/run-android-persona.mjs",
+    "triage": "node lib/triage-and-parity.mjs"
+  },
+  "dependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.0",
+    "agent-device": "^0.22.5"
+  }
+}

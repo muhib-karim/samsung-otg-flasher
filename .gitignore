@@ -19,3 +19,6 @@ rust/**/pkg-*/
 *.dll
 *.apk
 *.aab
+tests/e2e-agents/artifacts/
+collected-evidence/
+triaged-output/

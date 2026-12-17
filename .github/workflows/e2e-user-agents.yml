@@ -1,0 +1,302 @@
+name: Cloud End-User Agent QA (Web + Android Emulator + Catalog)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Daily 05:30 UTC (after 04:00 UTC catalog sync) with expanded device/locale/API matrix
+    - cron: "30 5 * * *"
+  workflow_dispatch:
+    inputs:
+      matrix_tier:
+        description: "Persona matrix tier (pr = fast multi-surface matrix, scheduled = full extended matrix)"
+        type: choice
+        default: pr
+        options:
+          - pr
+          - scheduled
+      target_web_url:
+        description: "Optional live Web URL override (leave empty for PR/commit ephemeral preview)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: e2e-user-agents-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-web-preview:
+    name: Prepare Web Preview & Persona Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      web_matrix: ${{ steps.matrix.outputs.web_matrix }}
+      android_api_matrix: ${{ steps.matrix.outputs.android_api_matrix }}
+      web_target_url: ${{ steps.matrix.outputs.web_target_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Build ephemeral WebUSB PWA preview
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Compute cloud persona matrix
+        id: matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TIER: ${{ inputs.matrix_tier }}
+          INPUT_URL: ${{ inputs.target_web_url }}
+        run: |
+          node - <<'JS'
+          const fs = require("node:fs");
+          const cfg = JSON.parse(fs.readFileSync("tests/e2e-agents/personas.json", "utf8"));
+          const isScheduled = process.env.EVENT_NAME === "schedule" || process.env.INPUT_TIER === "scheduled";
+          const webList = cfg.web
+            .filter((p) => isScheduled || p.tier === "pr")
+            .map((p) => ({ persona: p.id, browser: p.browser }));
+          const apiLevels = isScheduled ? [33, 34] : [34];
+          const targetUrl = process.env.INPUT_URL || (process.env.EVENT_NAME === "schedule" ? "https://muhib-karim.github.io/universal-android-flasher/" : "");
+          const out = process.env.GITHUB_OUTPUT;
+          fs.appendFileSync(out, `web_matrix=${JSON.stringify(webList)}\n`);
+          fs.appendFileSync(out, `android_api_matrix=${JSON.stringify(apiLevels)}\n`);
+          fs.appendFileSync(out, `web_target_url=${targetUrl}\n`);
+          console.log("Computed matrix:", { isScheduled, webCount: webList.length, apiLevels, targetUrl });
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-web-dist
+          path: apps/web-flasher/dist
+          retention-days: 3
+
+  build-android-apk:
+    name: Build Signed R8 Release APK for Emulator QA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Prepare signing keystore (Secret primary, ephemeral fallback for PRs)
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/release-keystore.p12
+          else
+            keytool -genkeypair -v -storetype PKCS12 -keystore /tmp/release-keystore.p12 \
+              -alias samsung-otg-release -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass samsung-otg-ci-temp -keypass samsung-otg-ci-temp \
+              -dname "CN=Universal Android Flasher, OU=E2E, O=muhib-karim, C=AU"
+          fi
+          echo "ANDROID_KEYSTORE_PATH=/tmp/release-keystore.p12" >> "$GITHUB_ENV"
+      - name: Assemble R8 Release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle :app:assembleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-android-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 3
+
+  web-persona-agents:
+    name: Web Agent (${{ matrix.persona }})
+    needs: build-web-preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.build-web-preview.outputs.web_matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-web-dist
+          path: apps/web-flasher/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install agent dependencies & Playwright browser (${{ matrix.browser }})
+        working-directory: tests/e2e-agents
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Execute autonomous Web end-user persona
+        working-directory: tests/e2e-agents
+        env:
+          WEB_TARGET_URL: ${{ needs.build-web-preview.outputs.web_target_url }}
+        run: |
+          if [ -n "$WEB_TARGET_URL" ]; then
+            node web/run-web-persona.mjs --persona "${{ matrix.persona }}" --url "$WEB_TARGET_URL" --out artifacts
+          else
+            node web/run-web-persona.mjs --persona "${{ matrix.persona }}" --dist ../../apps/web-flasher/dist --out artifacts
+          fi
+      - name: Upload Web persona evidence (screenshots, video, action log, replay spec)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-evidence-web-${{ matrix.persona }}
+          path: tests/e2e-agents/artifacts/${{ matrix.persona }}
+          retention-days: 14
+
+  catalog-api-audit:
+    name: Edge Catalog API Contract Audit
+    needs: build-web-preview
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Audit build bundle & live GitHub Pages Edge Catalog CDN
+        working-directory: tests/e2e-agents
+        run: |
+          node web/web-catalog-api-audit.mjs \
+            --dir ../../apps/web-flasher/public/catalog \
+            --live-url "https://muhib-karim.github.io/universal-android-flasher/catalog" \
+            --out artifacts/catalog-api
+      - name: Upload Catalog API audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-evidence-catalog-api
+          path: tests/e2e-agents/artifacts/catalog-api
+          retention-days: 14
+
+  android-emulator-agents:
+    name: Android Emulator Agents (API ${{ matrix.api_level }} · agent-device)
+    needs: [build-web-preview, build-android-apk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        api_level: ${{ fromJson(needs.build-web-preview.outputs.android_api_matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-android-apk
+          path: /tmp/e2e-apk
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Callstack agent-device & runner dependencies
+        working-directory: tests/e2e-agents
+        run: npm install --no-audit --no-fund
+      - name: Enable KVM hardware acceleration on GitHub-hosted Linux runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm
+      - name: Boot cloud KVM Android Emulator & run autonomous Android personas
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api_level }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 3072M
+          heap-size: 512M
+          disk-size: 4096M
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            ANDROID_API_LEVEL="${{ matrix.api_level }}" node tests/e2e-agents/android/run-android-persona.mjs \
+              --apk /tmp/e2e-apk/app-release.apk \
+              --out "tests/e2e-agents/artifacts/android-api-${{ matrix.api_level }}"
+      - name: Upload Android emulator evidence (screenshots, video, agent-device snapshots, .ad replays, logcat)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-evidence-android-api-${{ matrix.api_level }}
+          path: tests/e2e-agents/artifacts/android-api-${{ matrix.api_level }}
+          retention-days: 14
+
+  triage-and-gate:
+    name: Cross-Surface Triage, Parity Judge & PR Gate
+    needs: [web-persona-agents, catalog-api-audit, android-emulator-agents]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Download all cloud surface evidence artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-evidence-*
+          path: collected-evidence
+          merge-multiple: false
+      - name: Run Cross-Surface Triage Judge & Optional BYOK Vision LLM Review
+        id: triage
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set +e
+          node tests/e2e-agents/lib/triage-and-parity.mjs \
+            --input collected-evidence \
+            --out triaged-output
+          EC=$?
+          echo "gate_exit=$EC" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Upload consolidated triaged report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: triaged-end-user-qa-report
+          path: triaged-output
+          retention-days: 30
+      - name: Post or update blocking PR comment with triaged end-user findings
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("node:fs");
+            const reportPath = "triaged-output/triaged-report.md";
+            if (!fs.existsSync(reportPath)) {
+              core.warning("triaged-report.md not found; skipping PR comment.");
+              return;
+            }
+            const body = fs.readFileSync(reportPath, "utf8").slice(0, 64000);
+            const marker = "<!-- uaf-end-user-agents-report -->";
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.rest.issues.listComments({ owner, repo, issue_number, per_page: 50 });
+            const existing = comments.data.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+      - name: Enforce blocking end-user quality gate
+        run: |
+          if [ "${{ steps.triage.outputs.gate_exit }}" != "0" ]; then
+            echo "::error::Cloud End-User Agent QA detected reproducible high-confidence blocking product/UX bug(s) or failed journeys. Inspect the Job Summary and triaged-end-user-qa-report artifact."
+            exit 1
+          fi
