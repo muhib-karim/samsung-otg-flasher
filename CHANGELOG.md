@@ -2,6 +2,12 @@
 
 All notable changes to **Universal Android Flasher** are documented in this file using [Semantic Versioning](https://semver.org/).
 
+## [v2.2.1] - 2026-12-18
+### Landscape Offline Focus Fix, APK v2/v3 Signature Verification & Full 24-Persona QA Verification
+- **Android Landscape Offline Step 2 Auto-Focus (`versionCode = 30`):** Extended `FlasherWizardUi.kt`'s Step 2 auto-scroll `LaunchedEffect` to also focus Step 2 when `state.catalogError != null`, preventing Step 1's expanded device/warning cards from pushing Step 2's offline error and `Retry` button off-screen on compact landscape viewports (verified on Android API 33 & API 34).
+- **APK Signature Scheme v2/v3 Verification in CI & Release (`.github/workflows/{ci,release}.yml`):** Upgraded APK verification from JAR v1 `keytool` to Android SDK `apksigner verify --print-certs`, cryptographically verifying the permanent signing certificate on every build and release.
+- **Full 24-Persona Scheduled Cloud QA Verification (`tests/e2e-agents/`):** Verified full `matrix_tier=scheduled` across Chromium/Firefox/WebKit (`es-ES` tablet `768×1024`, `ja-JP` `360×640` dark, RTL `ar-SA`, `200%` text, Slow 3G/offline), Edge Catalog API, and Android KVM Emulator on both API 33 and API 34 (`agent-device@0.22.6` `@ref` compatibility + locale-safe Web demo selectors).
+
 ## [v2.2.0] - 2026-12-18
 ### Native Android OTG App (`versionCode = 29`, `versionName = "2.2.0"` — Dark Mode, Device Explorer, Demo Parity, Offline Recovery & 4 Languages)
 - **Full System Dark Mode & Obsidian Hardware Aesthetic:** Added `isSystemInDarkTheme()` + `DarkPalette` matching the Web `#0B0C0E` / `#131519` palette, dark system status/navigation bars, and `res/values-night/themes.xml`.

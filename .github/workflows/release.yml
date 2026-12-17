@@ -72,7 +72,7 @@ jobs:
           header = (
               f"> **Signed Production Release ({tag}, permanent-key 1-tap in-place update):** "
               "Preserves `dev.muhibkarim.samsungotg.app` and the permanent release signing certificate "
-              "for seamless in-place upgrades from all prior versions (`v0.2.x`–`v2.1.0`).\n\n"
+              "for seamless in-place upgrades from all prior versions (`v0.2.x`–`v2.2.0`).\n\n"
           )
           body = m.group(1).strip() if m else f"Signed release {tag} of Universal Android Flasher."
           print(header + body)

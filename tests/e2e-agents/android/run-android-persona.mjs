@@ -262,7 +262,8 @@ function createAndroidDriver(serial, sessionId, personaDir, logAction) {
   const pressNode = async (node, desc = "") => {
     if (!node) throw new Error(`Cannot press missing node (${desc})`);
     if (agentDeviceAvailable && node.ref) {
-      const r = ad(["press", node.ref, "--session", sessionId, "--settle"], 25000);
+      const refArg = node.ref.startsWith("@") ? node.ref : `@${node.ref}`;
+      const r = ad(["press", refArg, "--session", sessionId, "--settle"], 25000);
       if (r.ok) {
         await sleep(600);
         return true;
@@ -283,7 +284,8 @@ function createAndroidDriver(serial, sessionId, personaDir, logAction) {
   const fillNode = async (node, value) => {
     if (!node) throw new Error(`Cannot fill missing text field for '${value}'`);
     if (agentDeviceAvailable && node.ref) {
-      const r = ad(["fill", node.ref, value, "--session", sessionId, "--settle"], 25000);
+      const refArg = node.ref.startsWith("@") ? node.ref : `@${node.ref}`;
+      const r = ad(["fill", refArg, value, "--session", sessionId, "--settle"], 25000);
       if (r.ok) {
         await sleep(500);
         return true;

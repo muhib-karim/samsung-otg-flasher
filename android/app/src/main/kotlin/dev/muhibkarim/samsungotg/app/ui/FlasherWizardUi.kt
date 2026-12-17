@@ -159,8 +159,9 @@ private fun UniversalFlasherContent(state: UiState, actions: FlasherActions) {
         }
     }
 
-    LaunchedEffect(state.inspectedDevice?.codename, installable.isNotEmpty(), state.activeTab) {
-        if (state.activeTab == ActiveTab.FLASHER && installable.isNotEmpty() && !step4Active && !state.demoMode) {
+    LaunchedEffect(state.inspectedDevice?.codename, installable.isNotEmpty(), state.catalogError, state.activeTab) {
+        val showStep2Result = installable.isNotEmpty() || state.catalogError != null
+        if (state.activeTab == ActiveTab.FLASHER && showStep2Result && !step4Active && !state.demoMode) {
             runCatching { listState.animateScrollToItem(step2ItemIndex) }
         }
     }
