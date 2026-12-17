@@ -293,13 +293,34 @@ function createAndroidDriver(serial, sessionId, personaDir, logAction) {
   };
 
   const scrollTop = async () => {
+    if (agentDeviceAvailable) {
+      const r = ad(["scroll", "top", "--session", sessionId, "--settle"], 20000);
+      if (r.ok && findNode(snapshot(), /Universal Android Flasher|Step 1/i)) return;
+    }
     const disp = getDisplayMetrics(serial);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 12; i++) {
+      if (findNode(snapshot(), /Universal Android Flasher|Step 1/i)) return;
       const x = Math.round(disp.width * 0.5);
-      const y1 = Math.round(disp.height * 0.25);
-      const y2 = Math.round(disp.height * 0.82);
-      adb(serial, ["shell", "input", "swipe", String(x), String(y1), String(x), String(y2), "250"]);
-      await sleep(250);
+      const y1 = Math.round(disp.height * 0.22);
+      const y2 = Math.round(disp.height * 0.85);
+      adb(serial, ["shell", "input", "swipe", String(x), String(y1), String(x), String(y2), "220"]);
+      await sleep(300);
+    }
+  };
+
+  const dismissKeyboardIfVisible = async () => {
+    const ime = adb(serial, ["shell", "dumpsys", "input_method"], 10000).stdout;
+    if (/mInputShown=true/i.test(ime)) {
+      logAction("Soft keyboard visible — dismissing via agent-device keyboard dismiss / KEYCODE_BACK");
+      if (agentDeviceAvailable) {
+        const r = ad(["keyboard", "dismiss", "--session", sessionId], 10000);
+        if (r.ok) {
+          await sleep(400);
+          return;
+        }
+      }
+      adb(serial, ["shell", "input", "keyevent", "4"]);
+      await sleep(400);
     }
   };
 
@@ -365,6 +386,7 @@ function createAndroidDriver(serial, sessionId, personaDir, logAction) {
     fillNode,
     scrollDown,
     scrollTop,
+    dismissKeyboardIfVisible,
     scrollUntil,
     pressBack,
     screenshot,
@@ -681,12 +703,12 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
             userImpact: "Mobile users who tap the keyboard Search/Done button after typing 'Pixel 8' get no response until they dismiss the keyboard and tap 'Browse'.",
             screenshot: s.rel,
           });
-          // Dismiss keyboard if covering Browse, then tap Browse
+          // Dismiss keyboard only if visible, then tap Browse
           const browseBtn = driver.findNode(afterEnterNodes, /^Browse$/i);
           if (browseBtn) {
             await driver.pressNode(browseBtn, "Browse");
           } else {
-            await driver.pressBack();
+            await driver.dismissKeyboardIfVisible();
             const retryNodes = driver.snapshot();
             const retryBrowse = driver.findNode(retryNodes, /^Browse$/i);
             if (retryBrowse) await driver.pressNode(retryBrowse, "Browse");
@@ -739,7 +761,7 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
               "In Step 2, type 'Pixel 8' and tap 'Browse'",
               "Observe the OS list replaces the search box with zero button to search another device",
             ],
-            evidence: { sampleLabels: loadedNodes.slice(0, 15).map((n) => n.label) },
+            evidence: { sampleLabels: loadedNodes.map((n) => n.label).filter((l) => l && !/^(Wifi|Phone|Battery|Android System|\d+:\d+)/i.test(l)).slice(0, 15) },
             screenshot: loadedShot.rel,
           });
         }
@@ -752,7 +774,7 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
     // =========================================================================
     if (persona.journeys.includes("demo_samsung_full_flow")) {
       await runJourney("demo_samsung_full_flow", "Demo Mode (Samsung Galaxy S10+), GApps chips & PIT dump", async ({ snap }) => {
-        const adv = await driver.scrollUntil(/Advanced Tools & Logs/i, 8);
+        const adv = await driver.scrollUntil(/Advanced Tools & Logs/i, 14);
         if (!adv.node) {
           const s = snap("advanced-not-found");
           addFinding({
@@ -798,6 +820,7 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
             severity: SEVERITY.HIGH,
             title: "Android Demo mode did not populate Galaxy S10+ device card",
             userImpact: "Demo mode fails to show device hardware status.",
+            evidence: { topLabels: demoTopNodes.map((n) => n.label).filter(Boolean).slice(0, 15) },
             screenshot: demoTopShot.rel,
           });
         }
@@ -883,7 +906,7 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
         const sTop = snap("font175-top");
 
         // Expand About inline card (which has the 4-button row Web Flasher / Safety / Devices / License)
-        const aboutToggle = await driver.scrollUntil(/About, Disclaimer, License & Feedback/i, 6);
+        const aboutToggle = await driver.scrollUntil(/About, Disclaimer, License & Feedback/i, 12);
         let sAbout = { rel: null };
         if (aboutToggle.node) {
           await driver.pressNode(aboutToggle.node, "About expandable card");
@@ -1010,7 +1033,7 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
         }
 
         await driver.fillNode(inputNode, "Pixel 8");
-        await driver.pressBack(); // close soft keyboard in landscape
+        await driver.dismissKeyboardIfVisible();
         const nodesBeforeBrowse = driver.snapshot();
         const browseBtn = driver.findNode(nodesBeforeBrowse, /^Browse$/i);
         if (browseBtn) {
@@ -1019,7 +1042,10 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
         await sleep(4500);
         const offlineNodes = driver.snapshot();
         const offlineShot = snap("offline-after-search");
-        const offlineText = offlineNodes.map((n) => n.label).join("\n");
+        const offlineText = offlineNodes
+          .map((n) => n.label)
+          .filter((l) => l && !/^(Wifi|Phone|Battery|Android System|\d+:\d+)/i.test(l))
+          .join("\n");
 
         const explicitOfflineNotice = /offline|no internet|network error|check.*connection|failed to connect/i.test(offlineText);
         paritySignals.offlineSearchShowsExplicitError = explicitOfflineNotice;
