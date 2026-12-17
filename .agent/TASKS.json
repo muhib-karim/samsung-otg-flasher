@@ -3,18 +3,27 @@
   "milestoneStatus": "COMPLETE",
   "repo": "muhib-karim/universal-android-flasher",
   "branch": "main",
-  "updatedAt": "2026-12-18T07:35:30+11:00",
-  "latestVerifiedCommit": "c6bcc9a",
+  "updatedAt": "2026-12-18T07:58:00+11:00",
+  "latestVerifiedCommit": "67fdbfc",
   "cloudRunsVerified": {
     "ci": {
-      "runId": 50147159041,
+      "runId": 50153262511,
       "conclusion": "success",
       "apksignerVerified": true,
       "signingCertSha256": "59e9f6f966cb024564f2ac25341afafc5bd7139c954d1f8d0e3b16335c3f2e77"
     },
-    "pages": { "runId": 50147159101, "conclusion": "success" },
+    "pages": { "runId": 50153262207, "conclusion": "success", "liveBundle": "assets/index-bwef5HWe.js" },
+    "e2ePush": {
+      "runId": 50153262217,
+      "conclusion": "success",
+      "passedGate": true,
+      "personas": "15/15 passed",
+      "journeys": "39/39 passed",
+      "blockingBugs": 0,
+      "mediumLowFindings": 0
+    },
     "e2eScheduledMatrix": {
-      "runId": 50147156351,
+      "runId": 50153292118,
       "matrixTier": "scheduled",
       "conclusion": "success",
       "passedGate": true,
@@ -26,13 +35,13 @@
       "mediumLowFindings": 0
     },
     "release": {
-      "runId": 50150837618,
-      "tag": "v2.2.1",
-      "versionCode": 30,
+      "runId": 50155337529,
+      "tag": "v2.2.2",
+      "versionCode": 31,
       "conclusion": "success",
-      "apkName": "universal-android-flasher-v2.2.1.apk",
+      "apkName": "universal-android-flasher-v2.2.2.apk",
       "apkSizeBytes": 1412743,
-      "apkSha256": "83f1e2522c3420422d18c2f3ce4fc6dfa1c94745d20bc6458752f00c9bb348e2",
+      "apkSha256": "df4ddde56ec06015cabbb78fc7b745719d05391c73600dc40162b0d88d36d972",
       "signingCertSha256": "59e9f6f966cb024564f2ac25341afafc5bd7139c954d1f8d0e3b16335c3f2e77"
     }
   },
@@ -99,6 +108,16 @@
       "tag": "v2.2.1",
       "verifiedInRun": 50147156351,
       "releaseRun": 50150837618,
+      "status": "done"
+    },
+    {
+      "id": "v2.2.2-quality-polish-i18n-repo-alignment",
+      "title": "Localize Web About drawer (en/ar/es/ja), harden 40px/34px touch targets & 360px wrap, align User-Agents & versionCode 31, update README/GitHub repo metadata/tasks/plan.md, verify all 5 cloud runs green (24/24 scheduled + 15/15 push), and ship signed v2.2.2 release",
+      "commit": "67fdbfc",
+      "tag": "v2.2.2",
+      "verifiedInRun": 50153292118,
+      "pushQaRun": 50153262217,
+      "releaseRun": 50155337529,
       "status": "done"
     }
   ],

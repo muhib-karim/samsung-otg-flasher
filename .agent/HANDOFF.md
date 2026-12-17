@@ -3,8 +3,8 @@
 > **Milestone Status:** **MILESTONE COMPLETE (`0` open items)**
 > **Repo:** `muhib-karim/universal-android-flasher` (`main` branch, local path `/root/workspace/universal-android-flasher`)
 > **Live Site:** https://muhib-karim.github.io/universal-android-flasher/
-> **Latest Release:** `v2.2.1` (`versionCode = 30`, Apache-2.0 · mandatory attribution to **Muhib Karim**; `LICENSE` & `NOTICE` preserved) — https://github.com/muhib-karim/universal-android-flasher/releases/tag/v2.2.1
-> **Latest Verified Commit:** `c6bcc9a` (tagged `v2.2.1`) — **FULL 24-PERSONA SCHEDULED MATRIX + CI + PAGES + SIGNED RELEASE 100% GREEN (`24/24` personas, `57/57` journeys, `0` blocking bugs, `0` medium findings, `passedGate=true`, `apksigner` cert `59e9f6f966cb024564f2ac25341afafc5bd7139c954d1f8d0e3b16335c3f2e77`)**
+> **Latest Release:** `v2.2.2` (`versionCode = 31`, Apache-2.0 · mandatory attribution to **Muhib Karim**; `LICENSE` & `NOTICE` preserved) — https://github.com/muhib-karim/universal-android-flasher/releases/tag/v2.2.2
+> **Latest Verified Commit:** `67fdbfc` (tagged `v2.2.2`) — **ALL 5 WORKFLOWS + FULL 24-PERSONA SCHEDULED MATRIX + 15-PERSONA PUSH QA + CI + PAGES + SIGNED RELEASE 100% GREEN (`24/24` personas, `57/57` journeys, `0` blocking bugs, `0` medium findings, `passedGate=true`, `apksigner` cert `59e9f6f966cb024564f2ac25341afafc5bd7139c954d1f8d0e3b16335c3f2e77`)**
 
 ---
 
@@ -36,21 +36,23 @@ Open-source **Phone-to-Phone USB OTG (Android APK)** and **Browser WebUSB PWA** 
 | `scripts/` | `build-catalog-index.py` (daily Edge Catalog compiler), `bench-flasher-fast.mjs`. |
 | `tests/e2e-agents/` | Isolated cloud-only autonomous end-user QA suite (not part of root npm workspaces): `personas.json`, `web/run-web-persona.mjs`, `web/serve-dist.mjs`, `web/web-catalog-api-audit.mjs`, `android/run-android-persona.mjs`, `android/run-maestro-flow.mjs`, `android/maestro/first-time-user-journey.yaml`, `android/run-all-android-cloud.sh`, `lib/{triage-and-parity,types,png-metrics,llm-judge}.mjs`. |
 | `.github/workflows/` | `ci.yml` (existing protocol V&V + Web + APK), `pages.yml` (GitHub Pages deploy), `release.yml` (signed APK release on `v*` tags), `sync-catalog.yml` (daily 04:00 UTC catalog refresh), `e2e-user-agents.yml` (additive Cloud End-User Agent QA + PR comments + daily 05:30 UTC schedule). |
-| `spec/` & `tasks/plan.md` | Protocol/app specs, golden byte fixtures (`spec/fixtures/loke-golden.json`), and historical V1 implementation plan (`tasks/plan.md` — note product has since evolved to v2.2.1 with controlled Recovery flashing, Fastboot, ADB Sideload, and 15 OS ecosystems). |
+| `spec/` & `tasks/plan.md` | Protocol/app specs, golden byte fixtures (`spec/fixtures/loke-golden.json`), and historical V1 implementation plan (`tasks/plan.md` — all V1 tasks checked complete; product has evolved to `v2.2.2` with controlled Recovery flashing, Fastboot, ADB Sideload, and 15 OS ecosystems). |
 
 ---
 
-## 3. What Is Done & Cloud-Verified (`c6bcc9a` / `v2.2.1`)
+## 3. What Is Done & Cloud-Verified (`67fdbfc` / `v2.2.2`)
 
-### Verified Cloud Runs on `c6bcc9a` (`v2.2.1`)
-- **CI — Protocol V&V, WebUSB Build & Android APK:** **PASSED** (`50147159041`)
+### Verified Cloud Runs on `67fdbfc` (`v2.2.2`)
+- **CI — Protocol V&V, WebUSB Build & Android APK:** **PASSED** (`50153262511`)
   - Kotlin Protocol Tests & Signed R8 Release Android OTG APK (`apksigner verify --print-certs` confirmed `59e9f6f966cb024564f2ac25341afafc5bd7139c954d1f8d0e3b16335c3f2e77`): **PASSED**
   - TypeScript Protocol, Mode-Switcher & WebUSB PWA (build + typecheck + Vitest): **PASSED**
-- **Deploy WebUSB PWA to GitHub Pages:** **PASSED** (`50147159101`) — live `v2.2.1` bundle (`assets/index-CsBX-YV_.js`) at https://muhib-karim.github.io/universal-android-flasher/
-- **Cloud End-User Agent QA (`50147156351`, `matrix_tier=scheduled`): PASSED (`passedGate=true`, `24/24` personas · `57/57` journeys clean, `0` blocking bugs, `0` non-blocking findings)** *(note: push run `50147158696` was cancelled in the concurrency queue by this scheduled superset run)*
-- **Release Android OTG APK (`v2.2.1`):** **PASSED** (`50150837618`)
-  - Asset `universal-android-flasher-v2.2.1.apk` (`1,412,743` bytes) · SHA-256: `83f1e2522c3420422d18c2f3ce4fc6dfa1c94745d20bc6458752f00c9bb348e2`
-  - Signed via persistent GitHub Secret release keystore (`apksigner` V2 Signer SHA-256 `59e9f6f966cb024564f2ac25341afafc5bd7139c954d1f8d0e3b16335c3f2e77`, identical to `v2.1.0` & `v2.2.0`).
+- **Deploy WebUSB PWA to GitHub Pages:** **PASSED** (`50153262207`) — live `v2.2.2` bundle (`assets/index-bwef5HWe.js`) at https://muhib-karim.github.io/universal-android-flasher/
+- **Cloud End-User Agent QA (`push` `50153262217`): PASSED (`passedGate=true`, `15/15` personas · `39/39` journeys clean, `0` blocking bugs, `0` non-blocking findings)** *(now runs independently via per-event concurrency group without colliding with `workflow_dispatch`)*
+- **Cloud End-User Agent QA (`workflow_dispatch` `matrix_tier=scheduled` `50153292118`): PASSED (`passedGate=true`, `24/24` personas · `57/57` journeys clean, `0` blocking bugs, `0` non-blocking findings)**
+- **Release Android OTG APK (`v2.2.2`):** **PASSED** (`50155337529`)
+  - Asset `universal-android-flasher-v2.2.2.apk` (`1,412,743` bytes) · SHA-256: `df4ddde56ec06015cabbb78fc7b745719d05391c73600dc40162b0d88d36d972` (downloaded & verified byte-for-byte against `universal-android-flasher-v2.2.2.apk.sha256`)
+  - Signed via persistent GitHub Secret release keystore (`apksigner` V2 Signer SHA-256 `59e9f6f966cb024564f2ac25341afafc5bd7139c954d1f8d0e3b16335c3f2e77`, identical to `v2.1.0`, `v2.2.0`, and `v2.2.1`).
+- **GitHub Repository Metadata:** Updated repo description (`muhib-karim/universal-android-flasher`) to `Phone-to-phone Android USB OTG & WebUSB OS installer (638+ phones, 56 OEMs, 15 OS ecosystems) with rust/flasher-fast C-ABI + WASM (62x native / 12.96x WASM LZ4).`
   - **Web Surface (`9/9` personas · `36/36` journeys):** ALL 🟢 0 findings (`web-desktop-first-timer-chromium`, `web-mobile-touch-chromium`, `web-a11y-keyboard-large-text`, `web-dark-rtl-arabic`, `web-firefox-no-webusb`, `web-mobile-webkit-compact`, `web-offline-and-slow-network`, `web-tablet-spanish-scheduled` `es-ES` 125% text, `web-small-android-japanese-scheduled` `ja-JP` 360x640 dark).
   - **Edge Catalog API Contract Audit (`2/2` journeys):** 🟢 0 findings (`638` models / `56` OEMs / `2,722` builds / `15` ecosystems across `26` shards).
   - **Android Surface (`14/14` personas across API 33 + API 34 · `19/19` journeys):** ALL 🟢 0 findings (`android-first-timer-light` 4/4, `android-dark-mode` 1/1, `android-large-text-a11y` 1/1, `android-rtl-arabic` 1/1, `android-offline-landscape` 1/1, `android-permissions-denied` 1/1, `android-maestro-journey` 1/1 — verified on both API 33 and API 34).
@@ -84,7 +86,7 @@ Open-source **Phone-to-Phone USB OTG (Android APK)** and **Browser WebUSB PWA** 
 
 **None — Milestone 100% Complete (`0` open items).**
 
-All 23 "Fix All" items, the Android Emulator ANR dismissal + Step 2 landscape `catalogError` & post-IME scroll re-anchor fixes (`8790f96`, `c6bcc9a`), the Playwright slow-network route teardown guard (`aa553f3`), `agent-device@0.22.6` `@ref` normalization, locale-safe Web demo selectors, Android SDK `apksigner` v2/v3 verification (`f0ea053`), the full 24-persona `matrix_tier=scheduled` Cloud QA suite (`50147156351` — `57/57` journeys green across Web + Catalog + Android API 33 & 34), and the signed **`v2.2.1`** APK release (`50150837618`) are **100% complete and verified green in cloud CI**.
+All 23 "Fix All" items, the Android Emulator ANR dismissal + Step 2 landscape `catalogError` & post-IME scroll re-anchor fixes (`8790f96`, `c6bcc9a`), the Playwright slow-network route teardown guard (`aa553f3`), `agent-device@0.22.6` `@ref` normalization, locale-safe Web demo selectors, Android SDK `apksigner` v2/v3 verification (`f0ea053`), full `en`/`ar`/`es`/`ja` About drawer i18n, `40px`/`34px` touch-target & `360px` wrap hardening, dynamic `BuildConfig.VERSION_NAME` / `2.2.2` User-Agent alignment, per-event QA workflow concurrency, README/GitHub repo metadata updates, historical `tasks/plan.md` completion (`67fdbfc`), the full 24-persona `matrix_tier=scheduled` Cloud QA suite (`50153292118` — `57/57` journeys green across Web + Catalog + Android API 33 & 34) + `15/15` push QA (`50153262217`), and the signed **`v2.2.2`** APK release (`50155337529`) are **100% complete and verified green in cloud CI**.
 
 ---
 
@@ -142,6 +144,8 @@ opener = urllib.request.build_opener(NoAuthRedirect)
 
 | Commit | Summary |
 | --- | --- |
+| `67fdbfc` | `chore(v2.2.2): localize web About drawer, harden touch targets & wrap, align UAs/docs/workflows` (tagged `v2.2.2`) |
+| `b461558` | `docs(handoff): mark v2.2.1 milestone 100% complete with 24/24 scheduled matrix verified [skip ci]` |
 | `c6bcc9a` | `fix(android,e2e): re-anchor Step 2 top scroll after IME collapse & broaden OS-loaded assertion` (tagged `v2.2.1`) |
 | `8790f96` | `fix(android,v2.2.1): auto-scroll Step 2 on offline catalogError in landscape & prepare v2.2.1 (versionCode 30)` |
 | `f0ea053` | `fix(ci,e2e): use apksigner v2/v3 verification and locale-safe selectors for full scheduled QA matrix` |
