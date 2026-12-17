@@ -2,13 +2,13 @@
   "schemaVersion": 1,
   "repo": "muhib-karim/universal-android-flasher",
   "branch": "main",
-  "updatedAt": "2026-12-18T05:58:00+11:00",
-  "latestVerifiedCommit": "65d6689",
+  "updatedAt": "2026-12-18T06:32:00+11:00",
+  "latestVerifiedCommit": "aa553f3",
   "cloudRunsVerified": {
-    "ci": { "runId": 50129326326, "conclusion": "success" },
-    "pages": { "runId": 50129326548, "conclusion": "success" },
+    "ci": { "runId": 50134137549, "conclusion": "success" },
+    "pages": { "runId": 50134137735, "conclusion": "success" },
     "e2eUserAgents": {
-      "runId": 50129326064,
+      "runId": 50134137461,
       "attempt": 2,
       "conclusion": "success",
       "passedGate": true,
@@ -16,6 +16,16 @@
       "journeys": "39/39 passed",
       "blockingBugs": 0,
       "mediumLowFindings": 0
+    },
+    "release": {
+      "runId": 50138188432,
+      "tag": "v2.2.0",
+      "versionCode": 29,
+      "conclusion": "success",
+      "apkName": "universal-android-flasher-v2.2.0.apk",
+      "apkSizeBytes": 1412747,
+      "apkSha256": "5bf002bcff69b565062af4a492006c507f585b3429d324d93655f101499be9e4",
+      "signingCertSha256": "59:E9:F6:F9:66:CB:02:45:64:F2:AC:25:34:1A:FA:FC:5B:D7:13:9C:95:4D:1F:8D:0E:3B:16:33:5C:3F:2E:77"
     }
   },
   "done": [
@@ -58,13 +68,28 @@
       "commit": "65d6689",
       "verifiedInRun": 50129326064,
       "status": "done"
+    },
+    {
+      "id": "fix-web-offline-route-race",
+      "title": "Guard Playwright slow-network route teardown against already-handled race in web-offline-and-slow-network",
+      "commit": "aa553f3",
+      "verifiedInRun": 50134137461,
+      "status": "done"
+    },
+    {
+      "id": "v2.2.0-signed-release",
+      "title": "Bump to v2.2.0 (versionCode 29), verify CI/Pages/E2E (15/15) green, and publish signed v2.2.0 APK release",
+      "commits": ["a2feead", "aa553f3"],
+      "tag": "v2.2.0",
+      "verifiedInRun": 50138188432,
+      "status": "done"
     }
   ],
   "open": [
     {
-      "id": "optional-full-matrix-and-v2.2.0",
+      "id": "optional-full-matrix",
       "priority": "P2",
-      "title": "Optional: Run workflow_dispatch full_matrix=true (es-ES, ja-JP, Android API 33+34) and cut v2.2.0 signed APK release if requested",
+      "title": "Optional: Run workflow_dispatch matrix_tier=scheduled on e2e-user-agents.yml (es-ES, ja-JP, Android API 33+34)",
       "status": "open"
     }
   ]
