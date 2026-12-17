@@ -254,6 +254,20 @@
       "journeys": [
         "offline_error_and_rotation"
       ]
+    },
+    {
+      "id": "android-permissions-denied",
+      "name": "Privacy-Strict User (POST_NOTIFICATIONS Permission Denied)",
+      "tier": "pr",
+      "darkMode": false,
+      "fontScale": 1.0,
+      "forceRtl": false,
+      "offline": false,
+      "denyNotifications": true,
+      "orientation": "portrait",
+      "journeys": [
+        "permissions_denied_resilience"
+      ]
     }
   ]
 }

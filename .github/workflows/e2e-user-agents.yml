@@ -195,19 +195,27 @@ jobs:
         with:
           name: e2e-android-apk
           path: /tmp/e2e-apk
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install Callstack agent-device & runner dependencies
+      - name: Install Callstack agent-device, mobile-dev-inc/maestro & runner dependencies
         working-directory: tests/e2e-agents
-        run: npm install --no-audit --no-fund
+        run: |
+          npm install --no-audit --no-fund
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          "$HOME/.maestro/bin/maestro" --version
       - name: Enable KVM hardware acceleration on GitHub-hosted Linux runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -la /dev/kvm
-      - name: Boot cloud KVM Android Emulator & run autonomous Android personas
+      - name: Boot cloud KVM Android Emulator & run agent-device + Maestro suites
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api_level }}
@@ -219,7 +227,7 @@ jobs:
           disk-size: 4096M
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: ANDROID_API_LEVEL="${{ matrix.api_level }}" node tests/e2e-agents/android/run-android-persona.mjs --apk /tmp/e2e-apk/app-release.apk --out "tests/e2e-agents/artifacts/android-api-${{ matrix.api_level }}"
+          script: ANDROID_API_LEVEL="${{ matrix.api_level }}" bash tests/e2e-agents/android/run-all-android-cloud.sh /tmp/e2e-apk/app-release.apk "tests/e2e-agents/artifacts/android-api-${{ matrix.api_level }}"
       - name: Upload Android emulator evidence (screenshots, video, agent-device snapshots, .ad replays, logcat)
         if: always()
         uses: actions/upload-artifact@v4

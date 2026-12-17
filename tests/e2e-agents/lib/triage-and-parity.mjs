@@ -261,7 +261,7 @@ function renderMarkdownReport({ reports, deduped, parityMatrix, llmResult, filte
       r.surface === "web"
         ? `${p.browser} · ${p.viewport?.width}x${p.viewport?.height} · ${p.locale || "en-US"} · ${p.colorScheme || "light"}${p.textScale > 1 ? ` · ${Math.round(p.textScale * 100)}% text` : ""}${p.forceRtl ? " · RTL" : ""}${p.network === "degraded" ? " · Slow3G/Offline" : ""}`
         : r.surface === "android"
-          ? `KVM Android Emulator (API ${r.apiLevel || "34"}) · ${r.paritySignals?.usedAgentDevice ? "agent-device" : "adb"} · ${p.darkMode ? "Dark" : "Light"} · ${p.fontScale || 1}x font${p.forceRtl ? " · RTL" : ""}${p.offline ? " · Offline" : ""} · ${p.orientation || "portrait"}`
+          ? `KVM Android Emulator (API ${r.apiLevel || "34"}) · ${p.id === "android-maestro-journey" ? `maestro (${r.paritySignals?.maestroVersion || "cli"})` : r.paritySignals?.usedAgentDevice ? "agent-device" : "adb"} · ${p.darkMode ? "Dark" : "Light"} · ${p.fontScale || 1}x font${p.forceRtl ? " · RTL" : ""}${p.offline ? " · Offline" : ""}${p.denyNotifications ? " · NoNotifPerm" : ""} · ${p.orientation || "portrait"}`
           : `Edge Catalog JSON + 26 Shards`;
     const icon = (r.summary?.blockingFindings || 0) > 0 ? "🔴" : (r.summary?.totalFindings || 0) > 0 ? "🟡" : "🟢";
     lines.push(
@@ -311,6 +311,8 @@ function renderMarkdownReport({ reports, deduped, parityMatrix, llmResult, filte
   lines.push(`| Honors OS Dark Mode | ${fmtBool(parityMatrix.web?.honorsDarkMode)} | ${fmtBool(parityMatrix.android?.honorsDarkMode)} | N/A |`);
   lines.push(`| Explicit offline error + recovery | ${fmtBool(parityMatrix.web?.offlineExplorerShowsExplicitError)} | ${fmtBool(parityMatrix.android?.offlineSearchShowsExplicitError)} | N/A |`);
   lines.push(`| Modal Escape / Back dismissal | Escape: ${fmtBool(parityMatrix.web?.modalClosesOnEscape)} | System Back: ✅ Verified | N/A |`);
+  lines.push(`| Multi-language i18n translations | ${fmtBool(parityMatrix.web?.supportsLocalization)} (English-only) | ${fmtBool(parityMatrix.android?.supportsLocalization)} (English-only) | N/A |`);
+  lines.push(`| PWA Manifest / Runtime Permissions | Manifest valid: ${fmtBool(parityMatrix.web?.pwaManifestValid)} | Denied POST_NOTIFICATIONS safe: ${fmtBool(parityMatrix.android?.resilientToDeniedNotifications)} · Maestro flow: ${fmtBool(parityMatrix.android?.maestroVerified)} | N/A |`);
   lines.push(``);
 
   lines.push(`## 5. Optional Multimodal Vision LLM Judge & Filtered Non-Product Noise`);

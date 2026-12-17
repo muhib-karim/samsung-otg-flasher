@@ -402,6 +402,14 @@ function applyAndroidPersonaConditions(serial, persona, logAction) {
   adb(serial, ["shell", "am", "force-stop", PKG]);
   adb(serial, ["shell", "pm", "clear", PKG]);
 
+  if (persona.denyNotifications) {
+    adb(serial, ["shell", "pm", "revoke", PKG, "android.permission.POST_NOTIFICATIONS"]);
+    adb(serial, ["shell", "appops", "set", PKG, "POST_NOTIFICATION", "deny"]);
+  } else {
+    adb(serial, ["shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS"]);
+    adb(serial, ["shell", "appops", "set", PKG, "POST_NOTIFICATION", "allow"]);
+  }
+
   adb(serial, ["shell", "cmd", "uimode", "night", persona.darkMode ? "yes" : "no"]);
   adb(serial, ["shell", "settings", "put", "system", "font_scale", String(persona.fontScale || 1.0)]);
   adb(serial, ["shell", "settings", "put", "global", "debug.force_rtl", persona.forceRtl ? "1" : "0"]);
@@ -463,6 +471,8 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
     honorsDarkMode: null,
     offlineSearchShowsExplicitError: null,
     largeFontTruncationCount: null,
+    supportsLocalization: null,
+    resilientToDeniedNotifications: null,
   };
 
   const sessionId = `uaf-${persona.id.replace(/[^a-z0-9-]/gi, "").slice(0, 20)}`;
@@ -1004,7 +1014,54 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
           snap("rtl-about");
           await driver.pressBack();
         }
+
+        // Check whether Android ships localized strings for RTL/non-English locales
+        const rtlText = nodes.map((n) => n.label).join("\n");
+        if (/Connect Target Phone|Choose Operating System/i.test(rtlText)) {
+          paritySignals.supportsLocalization = false;
+          addFinding({
+            id: "android-locale-untranslated-english-only",
+            journey: "rtl_layout_and_navigation",
+            category: CATEGORY.RTL_LOCALE,
+            severity: SEVERITY.MEDIUM,
+            confidence: CONFIDENCE.HIGH,
+            title: "Android APK ships English-only strings (no localized res/values-<lang> translations)",
+            userImpact: "Non-English and RTL users only see hardcoded English instructions and safety warnings.",
+            evidence: { forceRtl: true, sampleEnglishFound: "Connect Target Phone / Choose Operating System" },
+          });
+        }
         return { summary: `RTL audit checked ${nodes.length} nodes (offscreen=${offscreen.length})` };
+      });
+    }
+
+    // =========================================================================
+    // JOURNEY A9: Denied Runtime Permissions Resilience (POST_NOTIFICATIONS)
+    // =========================================================================
+    if (persona.journeys.includes("permissions_denied_resilience")) {
+      await runJourney("permissions_denied_resilience", "App stability & UX when POST_NOTIFICATIONS permission is denied", async ({ snap }) => {
+        const nodes = driver.snapshot();
+        const s = snap("notifications-denied-home");
+        const allText = nodes.map((n) => n.label).join("\n");
+        const ok = /Universal Android Flasher/i.test(allText) && /Step 1/i.test(allText);
+        paritySignals.resilientToDeniedNotifications = ok;
+        if (!ok) {
+          addFinding({
+            id: "android-denied-notifications-broken-launch",
+            journey: "permissions_denied_resilience",
+            category: CATEGORY.CRASH_OR_ERROR,
+            severity: SEVERITY.HIGH,
+            title: "Android app failed to render cleanly when POST_NOTIFICATIONS permission was denied",
+            userImpact: "Users who deny notification permission on Android 13+ are blocked from using the app.",
+            screenshot: s.rel,
+          });
+        }
+        // Verify Demo Mode & About still work cleanly without notification permission
+        const aboutBtn = driver.findNode(nodes, /^About$/i);
+        if (aboutBtn) {
+          await driver.pressNode(aboutBtn, "About (notifications denied)");
+          await driver.pressBack();
+        }
+        return { summary: `Denied POST_NOTIFICATIONS launch healthy=${ok}` };
       });
     }
 

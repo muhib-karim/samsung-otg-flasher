@@ -122,6 +122,8 @@ async function main() {
     honorsDarkMode: null,
     offlineExplorerShowsExplicitError: null,
     hasRtlSupport: null,
+    supportsLocalization: null,
+    pwaManifestValid: null,
   };
 
   const logAction = (msg, replayLine = null) => {
@@ -375,6 +377,48 @@ async function main() {
             evidence: { heroEco, aboutEco, heroOems, step2Oems, aboutOems },
             screenshot: aboutShot.rel,
           });
+        }
+
+        // Verify Web PWA manifest.webmanifest is valid & aligned
+        const manifestInfo = await page.evaluate(async () => {
+          try {
+            const r = await fetch("./manifest.webmanifest");
+            if (!r.ok) return { ok: false, status: r.status };
+            const j = await r.json();
+            return { ok: Boolean(j.name && j.start_url && j.display), status: r.status, name: j.name, display: j.display, themeColor: j.theme_color };
+          } catch (e) {
+            return { ok: false, error: String(e) };
+          }
+        });
+        paritySignals.pwaManifestValid = Boolean(manifestInfo.ok);
+        if (!manifestInfo.ok) {
+          addFinding({
+            id: "web-pwa-manifest-invalid",
+            journey: "onboarding_and_trust",
+            category: CATEGORY.BROKEN_FLOW,
+            severity: SEVERITY.MEDIUM,
+            title: "Web PWA manifest.webmanifest missing or invalid",
+            userImpact: "Mobile and desktop browsers cannot install the Web Flasher as a standalone PWA.",
+            evidence: manifestInfo,
+          });
+        }
+
+        // Check non-English locale translation coverage when persona uses non-English locale
+        if (persona.locale && !/^en\b/i.test(persona.locale)) {
+          const bodyText = await page.locator("main").innerText();
+          if (/Connect Your Phone/i.test(bodyText) && /Choose Operating System/i.test(bodyText)) {
+            paritySignals.supportsLocalization = false;
+            addFinding({
+              id: "web-locale-untranslated-english-only",
+              journey: "onboarding_and_trust",
+              category: CATEGORY.RTL_LOCALE,
+              severity: SEVERITY.MEDIUM,
+              confidence: CONFIDENCE.HIGH,
+              title: "Web Flasher ships English-only UI regardless of browser locale (no i18n translations)",
+              userImpact: `Users browsing with locale '${persona.locale}' see untranslated English copy and safety warnings.`,
+              evidence: { locale: persona.locale, htmlLang: await page.evaluate(() => document.documentElement.lang) },
+            });
+          }
         }
 
         // Verify red AS-IS warning & attribution exist
@@ -920,6 +964,23 @@ async function main() {
               userImpact: "Mobile RTL users must scroll horizontally to read controls.",
               evidence: rtlCheck,
               screenshot: rtlShot.rel,
+            });
+          }
+        }
+
+        if (persona.locale && !/^en\b/i.test(persona.locale)) {
+          const bodyText = await page.locator("main").innerText();
+          if (/Connect Your Phone/i.test(bodyText) && /Choose Operating System/i.test(bodyText)) {
+            paritySignals.supportsLocalization = false;
+            addFinding({
+              id: "web-locale-untranslated-english-only",
+              journey: "dark_mode_and_rtl_experience",
+              category: CATEGORY.RTL_LOCALE,
+              severity: SEVERITY.MEDIUM,
+              confidence: CONFIDENCE.HIGH,
+              title: "Web Flasher ships English-only UI regardless of browser locale (no i18n translations)",
+              userImpact: `Users browsing with locale '${persona.locale}' see untranslated English copy and safety warnings.`,
+              evidence: { locale: persona.locale },
             });
           }
         }

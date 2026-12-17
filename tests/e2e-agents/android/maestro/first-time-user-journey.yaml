@@ -1,0 +1,31 @@
+appId: dev.muhibkarim.samsungotg.app
+name: First-Time User Onboarding, About Dialog & Demo Activation (Maestro)
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Universal Android Flasher"
+    timeout: 15000
+- assertVisible: "Step 1"
+- takeScreenshot: maestro-01-home
+- tapOn: "About"
+- extendedWaitUntil:
+    visible: ".*Muhib Karim.*"
+    timeout: 10000
+- assertVisible: ".*DISCLAIMER.*"
+- takeScreenshot: maestro-02-about-dialog
+- tapOn: "Close"
+- assertVisible: "Step 1"
+- scrollUntilVisible:
+    element:
+      text: "Advanced Tools & Logs.*"
+    direction: DOWN
+    timeout: 30000
+- tapOn: "Advanced Tools & Logs.*"
+- scrollUntilVisible:
+    element:
+      text: "Demo"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "Demo"
+- takeScreenshot: maestro-03-demo-started
