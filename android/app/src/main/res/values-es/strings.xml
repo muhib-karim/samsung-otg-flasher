@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Universal Android Flasher</string>
+    <string name="btn_about">Acerca de</string>
+    <string name="btn_scan">Escanear</string>
+    <string name="btn_close">Cerrar</string>
+    <string name="btn_browse">Explorar</string>
+    <string name="btn_retry">Reintentar</string>
+    <string name="btn_change_phone">Cambiar teléfono</string>
+    <string name="btn_exit_demo">Salir de Demo</string>
+    <string name="btn_demo_pixel8">Demo: Google Pixel 8</string>
+    <string name="btn_demo_samsung">Demo: Samsung Galaxy</string>
+    <string name="tab_usb_flasher">USB Flasher</string>
+    <string name="tab_device_explorer">Explorador</string>
+    <string name="step1_title">Conectar teléfono objetivo</string>
+    <string name="step2_title">Elegir sistema operativo</string>
+    <string name="step3_title">Instalar Recovery personalizado</string>
+    <string name="quick_start_title">Inicio rápido (1 min)</string>
+    <string name="quick_start_1">1. Haz copia de seguridad de tus fotos y archivos importantes.</string>
+    <string name="quick_start_2">2. En el teléfono objetivo: Ajustes -> Información del teléfono -> pulsa Número de compilación 7 veces -> Opciones de desarrollador -> activa Desbloqueo OEM y Depuración USB.</string>
+    <string name="quick_start_3">3. Conecta ambos teléfonos con un cable USB-C para descargar e instalar el sistema.</string>
+    <string name="risk_notice">Úsalo con precaución bajo tu propio riesgo: desbloquear e instalar borra todos los datos del teléfono objetivo. Se ofrece AS-IS sin garantía.</string>
+    <string name="explorer_title">Explorador Universal de Dispositivos</string>
+    <string name="explorer_search_hint">Buscar marca, modelo o nombre clave (Pixel 8, S10+)...</string>
+    <string name="explorer_all_oems">Todos los OEM</string>
+    <string name="explorer_all_oses">Todos los OS</string>
+    <string name="explorer_loading">Cargando catálogo rápido (638+ modelos de 56 fabricantes)...</string>
+    <string name="explorer_offline_error">Sin conexión a Internet (Offline). Comprueba Wi-Fi o datos móviles y pulsa Reintentar.</string>
+</resources>

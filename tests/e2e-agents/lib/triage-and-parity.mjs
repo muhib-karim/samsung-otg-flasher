@@ -303,15 +303,19 @@ function renderMarkdownReport({ reports, deduped, parityMatrix, llmResult, filte
   lines.push(`| Capability / Experience | WebUSB PWA | Android OTG APK | Edge Catalog API |`);
   lines.push(`| --- | --- | --- | --- |`);
   const fmtBool = (v) => (v === true ? "✅ Yes" : v === false ? "❌ No" : "—");
-  lines.push(`| Demo Mode discoverable in Step 1 | ${fmtBool(parityMatrix.web?.demoProminentInStep1)} (Pixel 8 + S10+) | ${fmtBool(parityMatrix.android?.demoProminentInStep1)} (Hidden in Advanced · S10+ only) | N/A |`);
-  lines.push(`| Filterable Device Explorer (636 phones) | ${fmtBool(parityMatrix.web?.hasExplorerTab)} (${parityMatrix.web?.explorerDeviceCount ?? "?"} models) | ${fmtBool(parityMatrix.android?.hasExplorerTab)} (inline search only) | ${parityMatrix.catalog?.groundTruthDevices ?? "?"} models / ${parityMatrix.catalog?.groundTruthOems ?? "?"} OEMs |`);
+  const andDemoDesc = parityMatrix.android?.demoSupportsPixelAndSamsung ? "(Pixel 8 + S10+)" : "(Hidden in Advanced · S10+ only)";
+  const andExpDesc = parityMatrix.android?.hasExplorerTab ? "(OEM + OS filterable)" : "(inline search only)";
+  const webI18nDesc = parityMatrix.web?.supportsLocalization ? "(en / ar / es / ja)" : "(English-only)";
+  const andI18nDesc = parityMatrix.android?.supportsLocalization ? "(en / ar / es / ja)" : "(English-only)";
+  lines.push(`| Demo Mode discoverable in Step 1 | ${fmtBool(parityMatrix.web?.demoProminentInStep1)} (Pixel 8 + S10+) | ${fmtBool(parityMatrix.android?.demoProminentInStep1)} ${andDemoDesc} | N/A |`);
+  lines.push(`| Filterable Device Explorer (638 phones) | ${fmtBool(parityMatrix.web?.hasExplorerTab)} (${parityMatrix.web?.explorerDeviceCount ?? "?"} models) | ${fmtBool(parityMatrix.android?.hasExplorerTab)} ${andExpDesc} | ${parityMatrix.catalog?.groundTruthDevices ?? "?"} models / ${parityMatrix.catalog?.groundTruthOems ?? "?"} OEMs |`);
   lines.push(`| OS Ecosystems Claimed (About) | ${parityMatrix.web?.aboutClaimsEcosystems ?? "?"} | ${parityMatrix.android?.aboutClaimsEcosystems ?? "?"} | ${parityMatrix.catalog?.groundTruthEcosystems ?? "?"} (Ground Truth) |`);
   lines.push(`| Step 2 Manual Search submits on Enter/IME | ${fmtBool(parityMatrix.web?.step2ManualEnterSubmits)} | ${fmtBool(parityMatrix.android?.step2ManualEnterSubmits)} | N/A |`);
   lines.push(`| Can switch/clear phone after manual browse | ${fmtBool(parityMatrix.web?.canChangeManualDeviceWithoutReload)} | ${fmtBool(parityMatrix.android?.canChangeManualDeviceWithoutReload)} | N/A |`);
   lines.push(`| Honors OS Dark Mode | ${fmtBool(parityMatrix.web?.honorsDarkMode)} | ${fmtBool(parityMatrix.android?.honorsDarkMode)} | N/A |`);
   lines.push(`| Explicit offline error + recovery | ${fmtBool(parityMatrix.web?.offlineExplorerShowsExplicitError)} | ${fmtBool(parityMatrix.android?.offlineSearchShowsExplicitError)} | N/A |`);
   lines.push(`| Modal Escape / Back dismissal | Escape: ${fmtBool(parityMatrix.web?.modalClosesOnEscape)} | System Back: ✅ Verified | N/A |`);
-  lines.push(`| Multi-language i18n translations | ${fmtBool(parityMatrix.web?.supportsLocalization)} (English-only) | ${fmtBool(parityMatrix.android?.supportsLocalization)} (English-only) | N/A |`);
+  lines.push(`| Multi-language i18n translations | ${fmtBool(parityMatrix.web?.supportsLocalization)} ${webI18nDesc} | ${fmtBool(parityMatrix.android?.supportsLocalization)} ${andI18nDesc} | N/A |`);
   lines.push(`| PWA Manifest / Runtime Permissions | Manifest valid: ${fmtBool(parityMatrix.web?.pwaManifestValid)} | Denied POST_NOTIFICATIONS safe: ${fmtBool(parityMatrix.android?.resilientToDeniedNotifications)} · Maestro flow: ${fmtBool(parityMatrix.android?.maestroVerified)} | N/A |`);
   lines.push(``);
 

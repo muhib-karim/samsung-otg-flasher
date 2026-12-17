@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Universal Android Flasher</string>
+    <string name="btn_about">حول</string>
+    <string name="btn_scan">فحص</string>
+    <string name="btn_close">إغلاق</string>
+    <string name="btn_browse">تصفح</string>
+    <string name="btn_retry">إعادة المحاولة</string>
+    <string name="btn_change_phone">تغيير الهاتف</string>
+    <string name="btn_exit_demo">إنهاء التجربة</string>
+    <string name="btn_demo_pixel8">تجربة: Google Pixel 8</string>
+    <string name="btn_demo_samsung">تجربة: Samsung Galaxy</string>
+    <string name="tab_usb_flasher">مثبّت USB</string>
+    <string name="tab_device_explorer">مستكشف الأجهزة</string>
+    <string name="step1_title">توصيل الهاتف المستهدف</string>
+    <string name="step2_title">اختيار نظام التشغيل</string>
+    <string name="step3_title">تثبيت الاسترداد المخصص</string>
+    <string name="quick_start_title">البدء السريع للمرة الأولى (دقيقة واحدة)</string>
+    <string name="quick_start_1">1. انسخ الصور والملفات المهمة احتياطياً من الهاتف المستهدف.</string>
+    <string name="quick_start_2">2. على الهاتف المستهدف: الإعدادات ← حول الهاتف ← انقر رقم الإصدار 7 مرات ← خيارات المطور ← فعّل إلغاء قفل OEM وتصحيح USB.</string>
+    <string name="quick_start_3">3. وصّل الهاتفين معاً بكابل USB-C — يقوم هذا الهاتف بتنزيل النظام وتثبيته مباشرة عبر الكابل.</string>
+    <string name="risk_notice">استخدم بحذر وعلى مسؤوليتك الخاصة: إلغاء قفل البوتلودر والتثبيت يمسحان جميع البيانات على الهاتف المستهدف. يُقدّم كما هو (AS-IS) دون ضمان.</string>
+    <string name="explorer_title">مستكشف أجهزة أندرويد الشامل</string>
+    <string name="explorer_search_hint">ابحث بالعلامة التجارية أو الطراز أو الاسم الرمزي (Pixel 8, S10+)...</string>
+    <string name="explorer_all_oems">كل الشركات</string>
+    <string name="explorer_all_oses">كل الأنظمة</string>
+    <string name="explorer_loading">جارٍ تحميل فهرس الأجهزة السريع (638+ طراز عبر 56 شركة)...</string>
+    <string name="explorer_offline_error">لا يوجد اتصال بالإنترنت (غير متصل). تحقق من Wi-Fi أو البيانات واضغط إعادة المحاولة لتحميل دليل الأجهزة.</string>
+</resources>

@@ -4,16 +4,21 @@ import android.app.PendingIntent
 import android.content.*
 import android.content.pm.PackageManager
 import android.hardware.usb.*
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.*
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
@@ -41,6 +46,8 @@ enum class AutoPipelineStage {
 }
 
 enum class BannerPlacement { TOP_UPDATE, STEP_1_PHONE, STEP_2_DOWNLOAD, STEP_3_FLASH_RECOVERY, STEP_4_SIDELOAD }
+enum class ActiveTab { FLASHER, EXPLORER }
+enum class DemoPreset { PIXEL_8, SAMSUNG_S10_PLUS }
 
 data class ActiveTransferBanner(
     val title: String,
@@ -56,7 +63,9 @@ data class ActiveTransferBanner(
 
 data class UiState(
     val busy: Boolean = false,
+    val activeTab: ActiveTab = ActiveTab.FLASHER,
     val demoMode: Boolean = false,
+    val demoPreset: DemoPreset? = null,
     val isSamsungConnected: Boolean = false,
     val deviceSummary: String = "Plug any supported Samsung or Android phone in via USB-C.",
     val modeLabel: String = "DISCONNECTED",
@@ -69,8 +78,12 @@ data class UiState(
     val inspectedDevice: InspectedDeviceProfile? = null,
     val hardwareSpec: DeviceHardwareSpec? = null,
     val globalDeviceIndex: List<GlobalDeviceIndexEntry> = emptyList(),
+    val edgeStats: EdgeIndexStats? = null,
+    val globalIndexLoading: Boolean = true,
+    val globalIndexError: String? = null,
     val oemUnlockDataOutput: String? = null,
     val catalogLoading: Boolean = false,
+    val catalogError: String? = null,
     val catalogEntries: List<OsCatalogEntry> = emptyList(),
     val selectedOsId: String? = null,
     val recoveryFilePath: String? = null,
@@ -124,6 +137,11 @@ internal data class FlasherActions(
     val onDeleteOsDownloads: (OsCatalogEntry) -> Unit,
     val onClearAllDownloads: () -> Unit,
     val onDismissInstallComplete: () -> Unit,
+    val onSelectTab: (ActiveTab) -> Unit,
+    val onRetryGlobalIndex: () -> Unit,
+    val onSelectExplorerDevice: (GlobalDeviceIndexEntry) -> Unit,
+    val onClearManualDevice: () -> Unit,
+    val onRetryCatalog: () -> Unit,
     val onManualDeviceLookup: (String) -> Unit,
     val onConfirmAndInstall: () -> Unit,
     val onSelectOs: (OsCatalogEntry) -> Unit,
@@ -132,6 +150,8 @@ internal data class FlasherActions(
     val onUpdateVisual: ((VisualConfirmations) -> VisualConfirmations) -> Unit,
     val onToggleAdvanced: () -> Unit,
     val onStartDemo: () -> Unit,
+    val onStartDemoPreset: (DemoPreset) -> Unit,
+    val onExitDemo: () -> Unit,
     val onReadOnlyPitTest: () -> Unit,
     val onFlashRecoveryDryRun: () -> Unit,
     val onRunSideload: () -> Unit,
@@ -159,6 +179,32 @@ object DemoHardware {
         bootloaderVersion = "G975FXXSGHWC1", androidRelease = "12", salesCode = "XSA",
         flashLocked = false, knoxWarrantyBit = 0, batteryPercent = 82,
         deviceBanner = "device::ro.product.name=beyond2ltexx",
+    )
+
+    val demoPixel8Profile = InspectedDeviceProfile(
+        codename = "shiba", rawCodename = "shiba", model = "Pixel 8", manufacturer = "Google", brand = "google",
+        marketName = "Pixel 8", bootloaderVersion = "ripcurrent-15.0", androidRelease = "15", salesCode = "",
+        flashLocked = false, knoxWarrantyBit = null, batteryPercent = 84, isAbDevice = true, trebleEnabled = true,
+        deviceBanner = "fastboot::shiba", inspectedViaAdb = true,
+    )
+
+    val fallbackPixel8Catalog = listOf(
+        OsCatalogEntry(
+            id = "lineage-shiba-23.2-2026-12-05", provider = "LineageOS", title = "LineageOS 23.2 (Official)",
+            version = "23.2", androidVersion = 16, releaseDate = "2026-12-05", codename = "shiba", tier = OsTier.TIER_1_VERIFIED,
+            summary = "Clean, fast AOSP Android 16 for Google Pixel 8 with SHA-256 verified vendor_boot & OS zip.",
+            recoveryArtifact = OsArtifact(ArtifactRole.RECOVERY_IMAGE, "vendor_boot.img", "https://mirrorbits.lineageos.org/full/shiba/20261205/vendor_boot.img", 67_108_864L, null, "vendor_boot"),
+            otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, "lineage-23.2-20261205-nightly-shiba-signed.zip", "https://mirrorbits.lineageos.org/full/shiba/20261205/lineage-23.2-20261205-nightly-shiba-signed.zip", 1_350_000_000L, null),
+            requiresAndroid12Baseline = false,
+        ),
+        OsCatalogEntry(
+            id = "grapheneos-shiba-2026120100", provider = "GrapheneOS", title = "GrapheneOS 2026120100 (Official Stable · Pixel Only)",
+            version = "2026120100", androidVersion = 16, releaseDate = "2026-12-01", codename = "shiba", tier = OsTier.TIER_1_VERIFIED,
+            summary = "Hardened privacy & security Android for Google Pixel with Sandboxed Google Play and full bootloader re-lock support.",
+            otaZipArtifact = OsArtifact(ArtifactRole.OTA_ZIP, "shiba-ota_update-2026120100.zip", "https://releases.grapheneos.org/shiba-ota_update-2026120100.zip", 1_800_000_000L, null),
+            requiresAndroid12Baseline = false, gappsPolicy = GappsPolicy.SANDBOXED_GPLAY,
+            officialGuideUrl = "https://grapheneos.org/install/web",
+        ),
     )
 
     val fallbackDemoCatalog = listOf(
@@ -225,6 +271,7 @@ class MainActivity : ComponentActivity() {
     private var lastAutoRoleSwitchMs = 0L
     private var lastAutoUpdateCheckMs = 0L
     private var pendingUpdateApkPath: String? = null
+    private var lastCatalogProfile: InspectedDeviceProfile? = null
 
     private val pickDownloadFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -325,6 +372,11 @@ class MainActivity : ComponentActivity() {
             onDeleteOsDownloads = ::deleteOsDownloads,
             onClearAllDownloads = ::clearAllDownloads,
             onDismissInstallComplete = { uiState.update { it.copy(installCompletedOsTitle = null) } },
+            onSelectTab = { tab -> uiState.update { it.copy(activeTab = tab) } },
+            onRetryGlobalIndex = ::loadGlobalDeviceDirectory,
+            onSelectExplorerDevice = ::selectExplorerDevice,
+            onClearManualDevice = ::clearManualDevice,
+            onRetryCatalog = ::retryCatalogLookup,
             onManualDeviceLookup = ::lookupManualDownloadModeDevice,
             onConfirmAndInstall = {
                 uiState.update { it.copy(visualConfirmations = it.visualConfirmations.copy(confirmedKnoxAndWipeConsent = true)) }
@@ -335,7 +387,9 @@ class MainActivity : ComponentActivity() {
             onAddGappsOnly = ::runAddGappsOnly,
             onUpdateVisual = { fn -> uiState.update { it.copy(visualConfirmations = fn(it.visualConfirmations)) } },
             onToggleAdvanced = { uiState.update { it.copy(showAdvanced = !it.showAdvanced) } },
-            onStartDemo = ::startDemo,
+            onStartDemo = { startDemo(DemoPreset.SAMSUNG_S10_PLUS) },
+            onStartDemoPreset = ::startDemo,
+            onExitDemo = ::exitDemo,
             onReadOnlyPitTest = { runLokePitDump(rebootAfter = false) },
             onFlashRecoveryDryRun = { runControlledRecoveryFlash(dryRun = true) },
             onRunSideload = { runOtgSideload(forGapps = false) },
@@ -344,18 +398,83 @@ class MainActivity : ComponentActivity() {
             onClearLog = { uiState.update { it.copy(logs = emptyList()) } },
         )
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF0B5FFF))) {
+            val darkTheme = isSystemInDarkTheme()
+            SideEffect {
+                val barColor = if (darkTheme) Color(0xFF0B0C0E) else Color(0xFFF3F5F8)
+                @Suppress("DEPRECATION")
+                window.statusBarColor = barColor.toArgb()
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = barColor.toArgb()
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            val colorScheme = if (darkTheme) {
+                darkColorScheme(
+                    primary = Color(0xFF3B82F6),
+                    onPrimary = Color.White,
+                    background = Color(0xFF0B0C0E),
+                    onBackground = Color(0xFFF2F4F7),
+                    surface = Color(0xFF131519),
+                    onSurface = Color(0xFFF2F4F7),
+                    surfaceVariant = Color(0xFF1A1D23),
+                    onSurfaceVariant = Color(0xFF9DA5B4),
+                    outline = Color(0xFF363C49),
+                )
+            } else {
+                lightColorScheme(primary = Color(0xFF0B5FFF))
+            }
+            MaterialTheme(colorScheme = colorScheme) {
                 val state by uiState.collectAsState()
-                UniversalFlasherScreen(state, actions)
+                UniversalFlasherScreen(state, actions, darkTheme = darkTheme)
             }
         }
         checkForAppUpdateSilently(force = true)
+        loadGlobalDeviceDirectory()
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun loadGlobalDeviceDirectory() {
         lifecycleScope.launch {
-            val idx = catalogClient.fetchGlobalDeviceDirectory()
-            if (idx.isNotEmpty()) {
-                uiState.update { it.copy(globalDeviceIndex = idx) }
-                appendLog("Loaded global device directory: ${idx.size} devices across ${idx.map { it.vendor }.distinct().size} OEMs.")
+            uiState.update { it.copy(globalIndexLoading = true, globalIndexError = null) }
+            if (!isNetworkAvailable()) {
+                uiState.update {
+                    it.copy(
+                        globalIndexLoading = false,
+                        globalIndexError = "No internet connection (Offline). Check Wi-Fi or mobile data and tap Retry to load the Device Explorer catalog.",
+                    )
+                }
+                return@launch
             }
+            runCatching { catalogClient.fetchGlobalDeviceDirectoryWithStats() }
+                .onSuccess { (idx, stats) ->
+                    if (idx.isNotEmpty()) {
+                        uiState.update { it.copy(globalDeviceIndex = idx, edgeStats = stats, globalIndexLoading = false, globalIndexError = null) }
+                        appendLog("Loaded Sharded Edge Catalog: ${idx.size} devices across ${stats?.oems ?: idx.map { it.vendor }.distinct().size} OEMs (${stats?.ecosystems ?: 15} OS ecosystems).")
+                    } else {
+                        uiState.update {
+                            it.copy(
+                                globalIndexLoading = false,
+                                globalIndexError = "Network error while loading the Device Explorer catalog. Check your internet connection and tap Retry.",
+                            )
+                        }
+                    }
+                }
+                .onFailure { e ->
+                    uiState.update {
+                        it.copy(
+                            globalIndexLoading = false,
+                            globalIndexError = "Network error while loading catalog (${e.message ?: "offline"}). Check your connection and tap Retry.",
+                        )
+                    }
+                }
         }
     }
 
@@ -736,17 +855,102 @@ class MainActivity : ComponentActivity() {
         uiState.update { it.copy(demoMode = false, isSamsungConnected = isSamsung, deviceSummary = "$friendly · ${dev.vidPid()}", modeLabel = label) }
     }
 
-    private fun startDemo() {
+    private fun startDemo(preset: DemoPreset = DemoPreset.SAMSUNG_S10_PLUS) {
         activeDevice = null; refreshHostTelemetry()
+        val isPixel = preset == DemoPreset.PIXEL_8
+        val demoProfile = if (isPixel) DemoHardware.demoPixel8Profile else DemoHardware.demoProfile
         uiState.update {
             it.copy(
-                demoMode = true, isSamsungConnected = true, modeLabel = "DEMO:ADB",
-                deviceSummary = "Demo Phone · Samsung Galaxy S10+ (SM-G975F)", inspectedDevice = DemoHardware.demoProfile,
-                pitData = null, lokeVersion = null, isWarningMessage = false,
-                pipelineMessage = "Demo Mode active — preview the full 3-step universal installer below.",
+                activeTab = ActiveTab.FLASHER,
+                demoMode = true,
+                demoPreset = preset,
+                isSamsungConnected = !isPixel,
+                modeLabel = if (isPixel) "DEMO:FASTBOOT" else "DEMO:ADB",
+                deviceSummary = if (isPixel) "Demo Phone · Google Pixel 8 (shiba · Fastboot)" else "Demo Phone · Samsung Galaxy S10+ (SM-G975F)",
+                inspectedDevice = demoProfile,
+                pitData = null,
+                lokeVersion = null,
+                catalogError = null,
+                isWarningMessage = false,
+                pipelineMessage = if (isPixel) "Demo Mode active (Google Pixel 8 Fastboot) — preview the full universal installer below." else "Demo Mode active (Samsung Galaxy S10+ Odin) — preview the full universal installer below.",
             )
         }
-        fetchLiveCatalog(DemoHardware.demoProfile)
+        fetchLiveCatalog(demoProfile)
+    }
+
+    private fun exitDemo() {
+        uiState.update {
+            it.copy(
+                demoMode = false,
+                demoPreset = null,
+                isSamsungConnected = false,
+                modeLabel = "DISCONNECTED",
+                deviceSummary = "Plug any supported Samsung or Android phone in via USB-C.",
+                inspectedDevice = null,
+                hardwareSpec = null,
+                catalogEntries = emptyList(),
+                selectedOsId = null,
+                catalogError = null,
+                pitData = null,
+                lokeVersion = null,
+                pipelineMessage = null,
+                isWarningMessage = false,
+            )
+        }
+        appendLog("Exited Demo Mode.")
+    }
+
+    private fun clearManualDevice() {
+        val st = uiState.value
+        val disconnectedOrDemo = st.modeLabel == "DISCONNECTED" || st.demoMode
+        uiState.update {
+            it.copy(
+                demoMode = if (it.demoMode) false else it.demoMode,
+                demoPreset = if (it.demoMode) null else it.demoPreset,
+                modeLabel = if (it.demoMode) "DISCONNECTED" else it.modeLabel,
+                deviceSummary = if (it.demoMode) "Plug any supported Samsung or Android phone in via USB-C." else it.deviceSummary,
+                inspectedDevice = if (disconnectedOrDemo) null else it.inspectedDevice,
+                hardwareSpec = null,
+                catalogEntries = emptyList(),
+                selectedOsId = null,
+                catalogError = null,
+                recoveryFilePath = null,
+                recoverySha256 = null,
+                extraFlashPaths = emptyMap(),
+                otaZipFilePath = null,
+                otaZipSha256 = null,
+                gappsArtifact = null,
+                pipelineMessage = null,
+                isWarningMessage = false,
+            )
+        }
+        appendLog("Cleared selected device in Step 2.")
+    }
+
+    private fun selectExplorerDevice(entry: GlobalDeviceIndexEntry) {
+        val dm = DeviceRegistry.resolve(entry.codename, entry.name, entry.vendor)
+        val unlocked = isPreviouslyVerifiedUnlocked(entry.name, "")
+        val profile = InspectedDeviceProfile(
+            codename = dm.canonicalCodename,
+            rawCodename = entry.codename,
+            model = entry.name,
+            manufacturer = entry.vendor,
+            brand = entry.vendor,
+            marketName = entry.name,
+            flashLocked = if (unlocked) false else null,
+            trebleEnabled = entry.protocol != "S" && !entry.vendor.equals("samsung", true),
+            deviceBanner = "explorer::${entry.codename}",
+            inspectedViaAdb = unlocked,
+        )
+        uiState.update { it.copy(activeTab = ActiveTab.FLASHER, inspectedDevice = profile, catalogError = null) }
+        setMsg("Loading compatible OS builds for ${entry.vendor} ${entry.name} (${entry.codename})...")
+        appendLog("Selected from Device Explorer: ${entry.vendor} ${entry.name} (${entry.codename})")
+        fetchLiveCatalog(profile)
+    }
+
+    private fun retryCatalogLookup() {
+        val target = lastCatalogProfile ?: uiState.value.inspectedDevice ?: return
+        fetchLiveCatalog(target)
     }
 
     // ---- Device inspection ----
@@ -983,21 +1187,54 @@ class MainActivity : ComponentActivity() {
 
     // ---- Catalog, GApps & cache ----
     private fun fetchLiveCatalog(profile: InspectedDeviceProfile) {
+        lastCatalogProfile = profile
         lifecycleScope.launch {
-            uiState.update { it.copy(catalogLoading = true) }
-            appendLog("Searching 12 global OS catalogs + LineageWiki specs for ${profile.rawCodename.ifBlank { profile.codename }} (${profile.model})...")
+            val isDemo = uiState.value.demoMode
+            val fallbackDemo = if (uiState.value.demoPreset == DemoPreset.PIXEL_8) DemoHardware.fallbackPixel8Catalog else DemoHardware.fallbackDemoCatalog
+            if (!isNetworkAvailable()) {
+                if (isDemo) {
+                    val pick = fallbackDemo.firstOrNull()
+                    uiState.update { it.copy(catalogLoading = false, catalogError = null, catalogEntries = fallbackDemo, selectedOsId = pick?.id) }
+                    return@launch
+                }
+                val offlineMsg = "No internet connection (Offline). Check Wi-Fi or mobile data and tap Retry to load OS builds for ${profile.model}."
+                uiState.update { it.copy(catalogLoading = false, catalogEntries = emptyList(), selectedOsId = null, catalogError = offlineMsg) }
+                setMsg(offlineMsg, warn = true)
+                appendLog("Offline: skipped catalog fetch for ${profile.codename}.")
+                return@launch
+            }
+            uiState.update { it.copy(catalogLoading = true, catalogError = null) }
+            val ecoCount = uiState.value.edgeStats?.ecosystems ?: 15
+            appendLog("Searching $ecoCount global OS catalogs + LineageWiki specs for ${profile.rawCodename.ifBlank { profile.codename }} (${profile.model})...")
             runCatching {
                 catalogClient.fetchCatalogForDevice(profile.codename, profile.model, profile.salesCode, profile.rawCodename, profile.trebleEnabled, profile.cpuArch)
             }.onSuccess { res ->
-                val entries = res.entries.ifEmpty { if (uiState.value.demoMode) DemoHardware.fallbackDemoCatalog else emptyList() }
+                val entries = res.entries.ifEmpty { if (uiState.value.demoMode) fallbackDemo else emptyList() }
                 val pick = entries.firstOrNull { it.tier != OsTier.STOCK_RECOVERY_ANCHOR && !it.archived } ?: entries.firstOrNull { it.tier != OsTier.STOCK_RECOVERY_ANCHOR } ?: entries.firstOrNull()
-                uiState.update { it.copy(catalogLoading = false, hardwareSpec = res.hardwareSpec, catalogEntries = entries, selectedOsId = pick?.id) }
+                val looksOffline = entries.isEmpty() && (!isNetworkAvailable() || res.sourceErrors.any {
+                    it.contains("Unable to resolve host", true) ||
+                        it.contains("Network", true) ||
+                        it.contains("No address", true) ||
+                        it.contains("Connect", true) ||
+                        it.contains("timeout", true)
+                })
+                val errMsg = if (looksOffline) "No internet connection or network error while loading OS builds for ${profile.model}. Check your connection and tap Retry." else null
+                uiState.update { it.copy(catalogLoading = false, catalogError = errMsg, hardwareSpec = res.hardwareSpec, catalogEntries = entries, selectedOsId = pick?.id) }
+                if (errMsg != null) setMsg(errMsg, warn = true)
+                else if (entries.isNotEmpty() && uiState.value.modeLabel == "DISCONNECTED") {
+                    setMsg("Loaded ${entries.size} compatible OS build(s) for ${profile.model} (${profile.rawCodename.ifBlank { profile.codename }})!")
+                }
                 res.hardwareSpec?.let { s -> appendLog("Live Wiki spec loaded: ${s.vendor} ${s.name} (recovery=${s.recoveryPartitionName}, bootStack=${s.bootStackPartitions}, A/B=${s.isAbDevice})") }
                 appendLog("Loaded ${entries.size} compatible OS option(s).")
                 refreshStorageOverview()
                 uiState.value.selectedOs?.let { checkCachedArtifacts(it); resolveGappsForEntry(it) }
                 res.sourceErrors.forEach { appendLog("Catalog note: $it") }
-            }.onFailure { e -> uiState.update { it.copy(catalogLoading = false) }; appendLog("Catalog error: ${e.message}") }
+            }.onFailure { e ->
+                val errMsg = "Network error while loading OS builds (${e.message ?: "offline"}). Check your internet connection and tap Retry."
+                uiState.update { it.copy(catalogLoading = false, catalogError = errMsg) }
+                setMsg(errMsg, warn = true)
+                appendLog("Catalog error: ${e.message}")
+            }
         }
     }
 
@@ -1136,8 +1373,8 @@ class MainActivity : ComponentActivity() {
                 flashLocked = if (unlocked) false else null, trebleEnabled = !isSam, deviceBanner = "manual::$model", inspectedViaAdb = unlocked,
             )
         }
-        uiState.update { it.copy(inspectedDevice = profile) }
-        setMsg("Loaded compatible OS builds for ${profile.model} (${profile.rawCodename.ifBlank { profile.codename }})!")
+        uiState.update { it.copy(inspectedDevice = profile, catalogError = null) }
+        setMsg("Searching compatible OS builds for ${profile.model} (${profile.rawCodename.ifBlank { profile.codename }})...")
         appendLog("Selected target manually: ${profile.manufacturer} ${profile.model} (${profile.rawCodename.ifBlank { profile.codename }})")
         fetchLiveCatalog(profile)
     }

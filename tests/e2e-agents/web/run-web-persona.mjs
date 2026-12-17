@@ -338,12 +338,14 @@ async function main() {
         const step1Text = await page.locator("section.card").first().innerText();
         const step2Text = await page.locator("section.card").nth(1).innerText();
 
-        paritySignals.demoProminentInStep1 = /Demo:\s*Google Pixel 8/i.test(step1Text) && /Demo:\s*Samsung Galaxy/i.test(step1Text);
+        paritySignals.demoProminentInStep1 =
+          (await page.locator('button[data-demo="pixel"]').count()) > 0 &&
+          (await page.locator('button[data-demo="samsung"]').count()) > 0;
         paritySignals.demoSupportsPixelAndSamsung = paritySignals.demoProminentInStep1;
-        paritySignals.hasExplorerTab = (await page.getByRole("tab", { name: /Explorer/i }).count()) > 0;
+        paritySignals.hasExplorerTab = (await page.locator('[role="tab"][data-tab="explorer"]').count()) > 0;
 
         // Open About drawer to inspect disclaimer, attribution, and copy consistency
-        const aboutSummary = page.locator("summary", { hasText: /About, Disclaimer, License/i });
+        const aboutSummary = page.locator("summary", { hasText: /About, Disclaimer, License|Acerca de, Aviso Legal|حول التطبيق|アプリについて/i });
         await aboutSummary.click();
         logAction("Opened About & License section", `await page.locator("summary", { hasText: /About, Disclaimer, License/i }).click();`);
         const aboutText = await aboutSummary.locator("..").innerText();
@@ -418,6 +420,8 @@ async function main() {
               userImpact: `Users browsing with locale '${persona.locale}' see untranslated English copy and safety warnings.`,
               evidence: { locale: persona.locale, htmlLang: await page.evaluate(() => document.documentElement.lang) },
             });
+          } else {
+            paritySignals.supportsLocalization = true;
           }
         }
 
@@ -444,9 +448,9 @@ async function main() {
     if (persona.journeys.includes("explorer_search_filter_load")) {
       await runJourney("explorer_search_filter_load", "Instant Device Explorer search, filters & Flasher handoff", async ({ snap: jSnap }) => {
         await gotoFresh();
-        const explorerTab = page.getByRole("tab", { name: /Instant Device Explorer/i });
+        const explorerTab = page.locator('[role="tab"][data-tab="explorer"]');
         await explorerTab.click();
-        logAction("Switched to Instant Device Explorer tab", `await page.getByRole("tab", { name: /Instant Device Explorer/i }).click();`);
+        logAction("Switched to Instant Device Explorer tab", `await page.locator('[role="tab"][data-tab="explorer"]').click();`);
 
         await page.waitForSelector(".explorer-card", { timeout: 10000 });
         const countText = await page.locator("section[aria-label='Instant Universal Android Device Explorer']").innerText();
@@ -459,9 +463,9 @@ async function main() {
         await jSnap("explorer-initial");
 
         // Filter by search input
-        const searchBox = page.getByPlaceholder(/Search brand, model, or codename/i);
+        const searchBox = page.locator("section[aria-label='Instant Universal Android Device Explorer'] input").first();
         await searchBox.fill("Pixel 8");
-        logAction("Typed 'Pixel 8' in Explorer search", `await page.getByPlaceholder(/Search brand, model, or codename/i).fill("Pixel 8");`);
+        logAction("Typed 'Pixel 8' in Explorer search", `await page.locator("section[aria-label='Instant Universal Android Device Explorer'] input").first().fill("Pixel 8");`);
         await page.waitForTimeout(200);
         const pixelCards = await page.locator(".explorer-card").count();
         if (pixelCards < 1) {
@@ -479,7 +483,7 @@ async function main() {
         }
 
         // Test OEM dropdown + OS chip filter
-        const oemSelect = page.getByLabel("Filter by OEM");
+        const oemSelect = page.locator("section[aria-label='Instant Universal Android Device Explorer'] select").first();
         await oemSelect.selectOption("Google");
         logAction("Filtered Explorer OEM = Google");
         await page.waitForTimeout(150);
@@ -509,7 +513,7 @@ async function main() {
         const step2Html = await page.locator("section.card").nth(1).innerText();
         const hasSearchOrChangeInStep2 =
           (await page.locator("section.card").nth(1).locator("input:not([type='file']):visible").count()) > 0 ||
-          (await page.locator("section.card").nth(1).getByRole("button", { name: /change|switch|clear|another|search/i }).count()) > 0;
+          (await page.locator("section.card").nth(1).getByRole("button", { name: /change|switch|clear|another|search|تغيير الهاتف|Cambiar teléfono|機種を変更/i }).count()) > 0;
         paritySignals.canChangeManualDeviceWithoutReload = hasSearchOrChangeInStep2;
 
         if (!hasSearchOrChangeInStep2) {
@@ -534,9 +538,9 @@ async function main() {
         // 2) Step 3 Flash button is disabled when disconnected — does Step 3 clearly explain WHY?
         const step3Card = page.locator("section.card").nth(2);
         const step3Text = await step3Card.innerText();
-        const flashBtn = step3Card.getByRole("button").first();
+        const flashBtn = step3Card.locator("button.btn-install").first();
         const isDisabled = await flashBtn.isDisabled();
-        const explainsConnectFirst = /connect.*phone|plug.*usb|step 1|demo mode/i.test(step3Text);
+        const explainsConnectFirst = /connect.*phone|plug.*usb|step 1|demo mode|الخطوة 1|Paso 1|ステップ1|Modo Demo|デモモード/i.test(step3Text);
         if (isDisabled && !explainsConnectFirst) {
           const s3Shot = await jSnap("step3-disabled-no-reason");
           addFinding({
@@ -614,7 +618,7 @@ async function main() {
       await runJourney("browser_back_forward_nav", "Browser Back/Forward navigation across Explorer and Flasher", async ({ snap: jSnap }) => {
         await gotoFresh();
         const startUrl = page.url();
-        await page.getByRole("tab", { name: /Instant Device Explorer/i }).click();
+        await page.locator('[role="tab"][data-tab="explorer"]').click();
         await page.waitForSelector(".explorer-card", { timeout: 10000 });
         const explorerUrl = page.url();
 
@@ -641,7 +645,7 @@ async function main() {
         } else {
           await page.goBack();
           await page.waitForTimeout(300);
-          const flasherSelected = await page.getByRole("tab", { name: /USB Flasher/i }).getAttribute("aria-selected");
+          const flasherSelected = await page.locator('[role="tab"][data-tab="flasher"]').getAttribute("aria-selected");
           paritySignals.backButtonRestoresTab = flasherSelected === "true";
         }
         return { summary: `History Back restores tab=${paritySignals.backButtonRestoresTab}` };
@@ -930,7 +934,7 @@ async function main() {
 
         if (persona.forceRtl) {
           // Load Demo Pixel 8 so .os-card renders in RTL
-          await page.getByRole("button", { name: /Demo:\s*Google Pixel 8/i }).click();
+          await page.locator('button[data-demo="pixel"]').click();
           await page.waitForSelector(".os-card", { timeout: 10000 });
           const rtlShot = await jSnap("rtl-os-cards", false);
           const rtlCheck = await page.evaluate(() => {
@@ -982,6 +986,8 @@ async function main() {
               userImpact: `Users browsing with locale '${persona.locale}' see untranslated English copy and safety warnings.`,
               evidence: { locale: persona.locale },
             });
+          } else {
+            paritySignals.supportsLocalization = true;
           }
         }
 
@@ -1147,7 +1153,7 @@ async function main() {
         };
 
         const mFlasher = await checkView("flasher");
-        await page.getByRole("tab", { name: /Instant Device Explorer/i }).click();
+        await page.locator('[role="tab"][data-tab="explorer"]').click();
         await page.waitForSelector(".explorer-card", { timeout: 10000 });
         const mExplorer = await checkView("explorer");
         return { summary: `overflowX flasher=${mFlasher.overflowX}px, explorer=${mExplorer.overflowX}px` };
@@ -1161,7 +1167,7 @@ async function main() {
       await runJourney("axe_accessibility", "WCAG 2.1 A/AA accessibility audit (Flasher & Explorer)", async ({ snap: jSnap }) => {
         await gotoFresh();
         const resultsFlasher = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-        await page.getByRole("tab", { name: /Instant Device Explorer/i }).click();
+        await page.locator('[role="tab"][data-tab="explorer"]').click();
         await page.waitForSelector(".explorer-card", { timeout: 10000 });
         const resultsExplorer = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
 

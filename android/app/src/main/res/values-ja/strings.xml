@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Universal Android Flasher</string>
+    <string name="btn_about">情報</string>
+    <string name="btn_scan">スキャン</string>
+    <string name="btn_close">閉じる</string>
+    <string name="btn_browse">検索</string>
+    <string name="btn_retry">再試行</string>
+    <string name="btn_change_phone">機種を変更</string>
+    <string name="btn_exit_demo">デモを終了</string>
+    <string name="btn_demo_pixel8">デモ: Google Pixel 8</string>
+    <string name="btn_demo_samsung">デモ: Samsung Galaxy</string>
+    <string name="tab_usb_flasher">USBフラッシャー</string>
+    <string name="tab_device_explorer">端末エクスプローラー</string>
+    <string name="step1_title">対象スマートフォンを接続</string>
+    <string name="step2_title">オペレーティングシステムを選択</string>
+    <string name="step3_title">カスタムリカバリをインストール</string>
+    <string name="quick_start_title">初回クイックスタート (1分)</string>
+    <string name="quick_start_1">1. 書き込み対象スマートフォンの大切な写真やデータをバックアップしてください。</string>
+    <string name="quick_start_2">2. 対象端末で「設定 -> デバイス情報 -> ビルド番号を7回タップ -> 開発者向けオプション」からOEMロック解除とUSBデバッグを有効にします。</string>
+    <string name="quick_start_3">3. 2台のスマホをUSB-Cケーブルで接続すると、この端末から直接OSを書き込めます。</string>
+    <string name="risk_notice">自己責任で慎重にご利用ください。アンロックと書き込みにより対象端末の全データが消去されます。無保証 (AS-IS) です。</string>
+    <string name="explorer_title">ユニバーサル Android 端末エクスプローラー</string>
+    <string name="explorer_search_hint">メーカー・機種名・コードネームを検索 (Pixel 8, S10+)...</string>
+    <string name="explorer_all_oems">全メーカー</string>
+    <string name="explorer_all_oses">全OS</string>
+    <string name="explorer_loading">端末カタログを読み込み中 (56社・638機種以上)...</string>
+    <string name="explorer_offline_error">インターネット接続がありません (オフライン)。Wi-Fiまたはモバイル通信を確認して再試行してください。</string>
+</resources>

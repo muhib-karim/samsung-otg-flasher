@@ -413,6 +413,7 @@ function applyAndroidPersonaConditions(serial, persona, logAction) {
   adb(serial, ["shell", "cmd", "uimode", "night", persona.darkMode ? "yes" : "no"]);
   adb(serial, ["shell", "settings", "put", "system", "font_scale", String(persona.fontScale || 1.0)]);
   adb(serial, ["shell", "settings", "put", "global", "debug.force_rtl", persona.forceRtl ? "1" : "0"]);
+  adb(serial, ["shell", "cmd", "locale", "set-app-locales", PKG, "--locales", persona.forceRtl ? "ar" : ""]);
   adb(serial, ["shell", "settings", "put", "system", "accelerometer_rotation", "0"]);
   adb(serial, ["shell", "settings", "put", "system", "user_rotation", persona.orientation === "landscape" ? "1" : "0"]);
 
@@ -437,6 +438,7 @@ function resetAndroidConditions(serial) {
   adb(serial, ["shell", "cmd", "uimode", "night", "no"]);
   adb(serial, ["shell", "settings", "put", "system", "font_scale", "1.0"]);
   adb(serial, ["shell", "settings", "put", "global", "debug.force_rtl", "0"]);
+  adb(serial, ["shell", "cmd", "locale", "set-app-locales", PKG, "--locales", ""]);
   adb(serial, ["shell", "settings", "put", "system", "user_rotation", "0"]);
   adb(serial, ["shell", "cmd", "connectivity", "airplane-mode", "disable"]);
   adb(serial, ["shell", "svc", "wifi", "enable"]);
@@ -462,8 +464,8 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
     personaId: persona.id,
     usedAgentDevice: null,
     demoProminentInStep1: null,
-    demoSupportsPixelAndSamsung: false, // Android DemoHardware only implements Samsung S10+
-    hasExplorerTab: false,
+    demoSupportsPixelAndSamsung: null,
+    hasExplorerTab: null,
     step2EmptyClaimsEcosystems: null,
     aboutClaimsEcosystems: null,
     step2ManualEnterSubmits: null,
@@ -583,13 +585,16 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
           });
         }
 
-        paritySignals.demoProminentInStep1 = /\bDemo\b/i.test(allText);
+        const hasPixelDemo = /Demo:\s*Google Pixel 8/i.test(allText);
+        const hasSamsungDemo = /Demo:\s*Samsung Galaxy/i.test(allText);
+        paritySignals.demoProminentInStep1 = hasPixelDemo && hasSamsungDemo;
+        paritySignals.demoSupportsPixelAndSamsung = hasPixelDemo && hasSamsungDemo;
         paritySignals.hasExplorerTab = /Device Explorer/i.test(allText);
 
         // Scroll slightly to inspect Step 2 empty copy
         const step2Res = await driver.scrollUntil(/Step 2|Choose Operating System/i, 3);
         const step2Text = step2Res.nodes.map((n) => n.label).join("\n");
-        const mEco = step2Text.match(/(\d+)\s+global OS catalogs/i);
+        const mEco = step2Text.match(/(\d+)\s+(?:global OS catalogs|live OS ecosystems)/i);
         const mMod = step2Text.match(/(\d+)\+?\s+global models/i);
         paritySignals.step2EmptyClaimsEcosystems = mEco ? Number(mEco[1]) : null;
 
@@ -754,8 +759,13 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
 
         // DEAD-END CHECK: Now that Pixel 8 OSes loaded while disconnected, can the user switch to another phone?
         const loadedText = loadedNodes.map((n) => n.label).join("\n");
-        const canSwitch = loadedNodes.some((n) => n.role === "textfield") || /change phone|switch device|search another|clear device/i.test(loadedText);
+        const changeBtn = driver.findNode(loadedNodes, /Change Phone|Switch Device|Search Another|Clear Device/i);
+        const canSwitch = loadedNodes.some((n) => n.role === "textfield") || Boolean(changeBtn) || /change phone|switch device|search another|clear device/i.test(loadedText);
         paritySignals.canChangeManualDeviceWithoutReload = canSwitch;
+        if (changeBtn) {
+          await driver.pressNode(changeBtn, "Change Phone");
+          await sleep(600);
+        }
         if (!canSwitch) {
           addFinding({
             id: "android-step2-dead-end-after-manual-load",
@@ -1008,7 +1018,7 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
         }
 
         // Open About & dismiss with Back in RTL
-        const aboutBtn = driver.findNode(nodes, /^About$/i);
+        const aboutBtn = driver.findNode(nodes, /^About$|^حول$/i);
         if (aboutBtn) {
           await driver.pressNode(aboutBtn, "About (RTL)");
           snap("rtl-about");
@@ -1029,6 +1039,8 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
             userImpact: "Non-English and RTL users only see hardcoded English instructions and safety warnings.",
             evidence: { forceRtl: true, sampleEnglishFound: "Connect Target Phone / Choose Operating System" },
           });
+        } else {
+          paritySignals.supportsLocalization = true;
         }
         return { summary: `RTL audit checked ${nodes.length} nodes (offscreen=${offscreen.length})` };
       });
@@ -1071,7 +1083,7 @@ async function runSingleAndroidPersona({ serial, persona, outRoot, apkInstalled 
     if (persona.journeys.includes("offline_error_and_rotation")) {
       await runJourney("offline_error_and_rotation", "Offline airplane mode feedback & landscape scrolling", async ({ snap }) => {
         const landShot = snap("offline-landscape-home");
-        const searchRes = await driver.scrollUntil(/Browse|Pixel 8, Nothing/i, 8);
+        const searchRes = await driver.scrollUntil(/Browse|Pixel 8, Nothing/i, 10);
         const inputNode =
           searchRes.nodes.find((n) => n.role === "textfield") ||
           searchRes.nodes.find((n) => /Pixel 8, Nothing/i.test(n.label));

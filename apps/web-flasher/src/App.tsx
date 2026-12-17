@@ -20,6 +20,7 @@ import {
   clearOpfsCache, getCachedOpfsFile, hashFileSha256, isOpfsSupported, listOpfsCache, streamResponseToOpfs,
   type OpfsCacheEntry,
 } from "./usb/opfs.js";
+import { detectLocale, getStrings } from "./i18n.js";
 
 const APP_VERSION = "2.1.0";
 const SAME_ORIGIN_CATALOG = "./catalog";
@@ -64,6 +65,8 @@ const GAPPS_BADGE: Record<string, [string, string]> = {
 };
 
 export function App(): React.ReactElement {
+  const locale = useMemo(() => detectLocale(), []);
+  const t = useMemo(() => getStrings(locale), [locale]);
   const webUsbOk = useMemo(() => isWebUsbSupported(), []);
   const [conn, setConn] = useState<Conn>({ kind: "none" });
   const [busy, setBusy] = useState(false);
@@ -80,16 +83,36 @@ export function App(): React.ReactElement {
   const [catalog, setCatalog] = useState<OsCatalogEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogMeta, setCatalogMeta] = useState<{ fromEdge: boolean; latencyMs?: number } | null>(null);
+  const lastCatalogReqRef = useRef<{ codename: string; opts: { rawCodename?: string; trebleEnabled?: boolean; cpuArch?: "arm64" | "arm"; forceLive?: boolean } } | null>(null);
   const [manualQuery, setManualQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<"flasher" | "explorer">("flasher");
+  const [activeTab, setActiveTabState] = useState<"flasher" | "explorer">(() =>
+    typeof window !== "undefined" && window.location.hash === "#explorer" ? "explorer" : "flasher",
+  );
   const [edgeIndex, setEdgeIndex] = useState<EdgeCatalogIndex | null>(null);
+  const [edgeLoading, setEdgeLoading] = useState(true);
+  const [edgeError, setEdgeError] = useState<string | null>(null);
   const [expSearch, setExpSearch] = useState("");
   const [expOem, setExpOem] = useState("ALL");
   const [expEco, setExpEco] = useState("ALL");
   const [showAllOs, setShowAllOs] = useState(false);
   const [opfsItems, setOpfsItems] = useState<OpfsCacheEntry[]>([]);
+  const step1Ref = useRef<HTMLElement | null>(null);
   const step2Ref = useRef<HTMLElement | null>(null);
+  const step2InputRef = useRef<HTMLInputElement | null>(null);
+  const modalCardRef = useRef<HTMLDivElement | null>(null);
+  const cancelModalBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const setActiveTab = (next: "flasher" | "explorer", pushHistory = true) => {
+    setActiveTabState(next);
+    if (pushHistory && typeof window !== "undefined") {
+      const targetHash = next === "explorer" ? "#explorer" : "#flasher";
+      if (window.location.hash !== targetHash) {
+        window.history.pushState({ tab: next }, "", targetHash);
+      }
+    }
+  };
 
   const [includeGapps, setIncludeGapps] = useState(false);
   const [gappsArt, setGappsArt] = useState<OsArtifact | null>(null);
@@ -125,19 +148,87 @@ export function App(): React.ReactElement {
     finally { setBusy(false); if (clearStep) setProg((c) => (c?.step === clearStep ? null : c)); else setProg(null); }
   };
 
-  useEffect(() => {
-    refreshOpfs();
+  const loadEdgeIndex = () => {
+    setEdgeLoading(true);
+    setEdgeError(null);
     fetchEdgeCatalogIndex(SAME_ORIGIN_CATALOG)
       .then((idx) => idx ?? fetchEdgeCatalogIndex(EDGE_CATALOG_BASE_URL))
       .then((idx) => {
         if (idx?.devices?.length) {
           setEdgeIndex(idx);
+          setEdgeError(null);
           setGlobalDir(idx.devices.map((d) => ({ vendor: d.v, name: d.n, codename: d.r || d.c })));
           log(`Loaded Sharded Edge Catalog: ${idx.stats.devices} phones across ${idx.stats.oems} OEMs · ${idx.stats.builds} builds (${idx.stats.ecosystems} OS ecosystems).`);
         } else {
+          setEdgeError(t.explorerOfflineError);
           fetch("https://download.lineageos.org/api/v2/oems").then(async (r) => (r.ok ? parseLineageOemsJson(await r.text()) : [])).then((l) => l.length && setGlobalDir(l)).catch(() => {});
         }
-      }).catch(() => {});
+      })
+      .catch(() => {
+        setEdgeError(t.explorerOfflineError);
+      })
+      .finally(() => {
+        setEdgeLoading(false);
+      });
+  };
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = locale;
+      if (t.dir === "rtl") {
+        document.documentElement.dir = "rtl";
+      }
+    }
+  }, [locale, t.dir]);
+
+  useEffect(() => {
+    const onPopOrHash = () => {
+      setActiveTabState(window.location.hash === "#explorer" ? "explorer" : "flasher");
+    };
+    window.addEventListener("popstate", onPopOrHash);
+    window.addEventListener("hashchange", onPopOrHash);
+    return () => {
+      window.removeEventListener("popstate", onPopOrHash);
+      window.removeEventListener("hashchange", onPopOrHash);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showConfirm) return;
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cancelModalBtnRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setShowConfirm(false);
+        return;
+      }
+      if (e.key === "Tab" && modalCardRef.current) {
+        const focusables = Array.from(
+          modalCardRef.current.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])"),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      prevFocus?.focus();
+    };
+  }, [showConfirm]);
+
+  useEffect(() => {
+    refreshOpfs();
+    loadEdgeIndex();
     fetch("https://api.github.com/repos/muhib-karim/universal-android-flasher/releases?per_page=30")
       .then(async (r) => (r.ok ? ((await r.json()) as Array<{ tag_name?: string; assets?: Array<{ download_count?: number }> }>) : []))
       .then((rels) => {
@@ -192,7 +283,7 @@ export function App(): React.ReactElement {
   }, [pitResult, pitFilter]);
 
   const modeLabel = () => {
-    if (conn.kind === "none") return "Not Connected";
+    if (conn.kind === "none") return t.notConnected;
     if (conn.kind === "demo") return `${conn.preset === "pixel" ? "Demo Pixel 8" : "Demo Galaxy"} · ${conn.stage.replace("_", " ").toUpperCase()}`;
     return ({ adb: "Connected (Normal / ADB)", fastboot: "Connected (Fastboot)", download_mode: "Connected (Download Mode)", recovery_adb: "Connected (Recovery Sideload)", cdc_acm: "Connected (Samsung Modem)", unknown: "Connected" })[conn.session.mode.kind];
   };
@@ -200,15 +291,41 @@ export function App(): React.ReactElement {
   const loadCatalog = async (codename: string, opts: { rawCodename?: string; trebleEnabled?: boolean; cpuArch?: "arm64" | "arm"; forceLive?: boolean } = {}) => {
     const clean = codename.trim().toLowerCase();
     if (!clean || clean === "unknown") return;
+    lastCatalogReqRef.current = { codename: clean, opts };
     setCatalogLoading(true);
+    setCatalogError(null);
     log(opts.forceLive ? `Live-refreshing 15 upstream OS catalogs for '${opts.rawCodename || clean}'...` : `Looking up '${opts.rawCodename || clean}' in Sharded Edge Catalog...`);
-    const res = await fetchLiveCatalog(clean, log, { ...opts, edgeBaseUrl: SAME_ORIGIN_CATALOG });
-    setHwSpec(res.hardwareSpec); setCatalog(res.entries); setSelectedId(res.entries[0]?.id ?? null);
-    setShowAllOs(false);
-    setCatalogMeta({ fromEdge: Boolean(res.fromEdge), latencyMs: res.latencyMs });
-    setCatalogLoading(false);
-    if (res.hardwareSpec) log(`Wiki spec: ${res.hardwareSpec.vendor} ${res.hardwareSpec.name} (rec=${res.hardwareSpec.recoveryPartitionName}, stack=[${res.hardwareSpec.bootStackPartitions.join(",")}])`);
-    log(`Found ${res.entries.length} compatible OS option(s) for '${opts.rawCodename || clean}'.`);
+    try {
+      const res = await fetchLiveCatalog(clean, log, { ...opts, edgeBaseUrl: SAME_ORIGIN_CATALOG });
+      setHwSpec(res.hardwareSpec); setCatalog(res.entries); setSelectedId(res.entries[0]?.id ?? null);
+      setShowAllOs(false);
+      setCatalogMeta({ fromEdge: Boolean(res.fromEdge), latencyMs: res.latencyMs });
+      if (res.entries.length === 0 && typeof navigator !== "undefined" && navigator.onLine === false) {
+        setCatalogError(t.step2OfflineError);
+      }
+      if (res.hardwareSpec) log(`Wiki spec: ${res.hardwareSpec.vendor} ${res.hardwareSpec.name} (rec=${res.hardwareSpec.recoveryPartitionName}, stack=[${res.hardwareSpec.bootStackPartitions.join(",")}])`);
+      log(`Found ${res.entries.length} compatible OS option(s) for '${opts.rawCodename || clean}'.`);
+    } catch {
+      setCatalog([]);
+      setSelectedId(null);
+      setCatalogError(t.step2OfflineError);
+      log(`Network error loading catalog for '${opts.rawCodename || clean}'.`);
+    } finally {
+      setCatalogLoading(false);
+    }
+  };
+
+  const handleClearManualDevice = () => {
+    setCatalog([]);
+    setSelectedId(null);
+    setCatalogError(null);
+    setCatalogMeta(null);
+    setHwSpec(null);
+    setManualQuery("");
+    if (conn.kind === "none") {
+      setProfile(null);
+    }
+    setTimeout(() => step2InputRef.current?.focus(), 40);
   };
 
   const explorerOems = useMemo(() => {
@@ -267,7 +384,7 @@ export function App(): React.ReactElement {
       const p = await new AdbDeviceInspectorClient(session.transport, adbOpts).inspect();
       setProfile(p); if (p.bootloaderVersion) setDevBuild(p.bootloaderVersion);
       const dm = resolveDeviceMeta(p.codename, p.model, p.manufacturer, p.brand, p.marketName);
-      setStatus(`Detected ${dm.displayName} (${p.rawCodename || dm.canonicalCodename}) — searching 12 global OS catalogs...`);
+      setStatus(`Detected ${dm.displayName} (${p.rawCodename || dm.canonicalCodename}) — searching ${edgeIndex?.stats.ecosystems ?? 15} global OS catalogs...`);
       await loadCatalog(dm.canonicalCodename, { rawCodename: p.rawCodename, trebleEnabled: p.trebleEnabled, cpuArch: p.cpuArch });
       setStatus(`Ready! ${dm.displayName} detected.`);
     } else if (m.kind === "fastboot") {
@@ -579,13 +696,13 @@ export function App(): React.ReactElement {
             </div>
             <div>
               <h1>Universal Android Flasher</h1>
-              <div className="brand-sub">Browser WebUSB &amp; Phone-to-Phone OTG · v{APP_VERSION}</div>
+              <div className="brand-sub">{t.brandSubPrefix} · v{APP_VERSION}</div>
             </div>
           </div>
           <div className="actions-row">
             <span className={`badge ${conn.kind === "none" ? "badge-dark" : "badge-ok"}`}>{modeLabel()}</span>
-            <a className="btn-link" href={URLS.releases} target="_blank" rel="noreferrer">Android APK</a>
-            {conn.kind !== "none" && <button onClick={handleDisconnect} disabled={busy}>Disconnect</button>}
+            <a className="btn-link" href={URLS.releases} target="_blank" rel="noreferrer">{t.androidApk}</a>
+            {conn.kind !== "none" && <button onClick={handleDisconnect} disabled={busy}>{t.disconnect}</button>}
           </div>
         </div>
       </header>
@@ -594,11 +711,9 @@ export function App(): React.ReactElement {
         <section className="hero-showcase" aria-label="Universal Android Flasher overview">
           <div className="hero-instrument">
             <div>
-              <p className="hero-eyebrow">HARDWARE PROTOCOL WORKBENCH · WEBUSB + OPFS ZERO-RAM</p>
-              <h2 className="hero-title">Direct USB Android OS installation from the browser.</h2>
-              <p className="hero-lead">
-                Detects Samsung Odin/LOKE, multi-partition Sparse Fastboot, and Recovery ADB Sideload with SHA-256 pre-flight verification.
-              </p>
+              <p className="hero-eyebrow">{t.heroEyebrow}</p>
+              <h2 className="hero-title">{t.heroTitle}</h2>
+              <p className="hero-lead">{t.heroLead}</p>
             </div>
             <div className="hero-diagram" aria-hidden="true">
               <div className="diagram-head">
@@ -626,8 +741,8 @@ export function App(): React.ReactElement {
           </div>
           <div className="hero-bar">
             <div className="hero-stats">
-              <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.devices}+ Phones · ${edgeIndex.stats.oems} OEMs` : "636+ Phones · 56 OEMs"}</span>
-              <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.builds.toLocaleString()}+ Builds · ${edgeIndex.stats.ecosystems} OSes` : "15 OS Ecosystems · Sparse Fastboot"}</span>
+              <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.devices}+ Phones · ${edgeIndex.stats.oems} OEMs` : "638+ Phones · 56 OEMs"}</span>
+              <span className="hero-pill">{edgeIndex ? `${edgeIndex.stats.builds.toLocaleString()}+ Builds · ${edgeIndex.stats.ecosystems} OSes` : "2,720+ Builds · 15 OSes"}</span>
               {relStats && <span className="hero-pill">{relStats.latestTag} · {relStats.totalDownloads.toLocaleString()} Downloads</span>}
             </div>
             <div className="actions-row">
@@ -638,31 +753,31 @@ export function App(): React.ReactElement {
         </section>
 
         <div className="view-tabs" role="tablist" aria-label="Workspace mode">
-          <button type="button" role="tab" aria-selected={activeTab === "flasher"} className={`view-tab ${activeTab === "flasher" ? "active" : ""}`} onClick={() => setActiveTab("flasher")}>
-            USB Flasher Wizard
+          <button type="button" role="tab" data-tab="flasher" aria-selected={activeTab === "flasher"} className={`view-tab ${activeTab === "flasher" ? "active" : ""}`} onClick={() => setActiveTab("flasher")}>
+            {t.tabFlasher}
           </button>
-          <button type="button" role="tab" aria-selected={activeTab === "explorer"} className={`view-tab ${activeTab === "explorer" ? "active" : ""}`} onClick={() => setActiveTab("explorer")}>
-            Instant Device Explorer {edgeIndex ? `(${edgeIndex.stats.devices} Phones)` : "(600+ Phones)"}
+          <button type="button" role="tab" data-tab="explorer" aria-selected={activeTab === "explorer"} className={`view-tab ${activeTab === "explorer" ? "active" : ""}`} onClick={() => setActiveTab("explorer")}>
+            {t.tabExplorer} {edgeIndex ? `(${edgeIndex.stats.devices})` : "(638+)"}
           </button>
         </div>
 
         {activeTab === "explorer" ? (
           <section className="card" aria-label="Instant Universal Android Device Explorer">
             <div className="row-between">
-              <div className="step-head"><span className="badge badge-muted">Sharded Edge Index</span><h2>Universal Android Device Explorer</h2></div>
+              <div className="step-head"><span className="badge badge-muted">Sharded Edge Index</span><h2>{t.explorerTitle}</h2></div>
               {edgeIndex && <span className="muted text-xs">{explorerMatches.length} of {edgeIndex.stats.devices} models · Updated {edgeIndex.generatedAt.slice(0, 10)}</span>}
             </div>
-            <p className="muted">Instantly search <strong>{edgeIndex?.stats.devices ?? 636}+ Android models across {edgeIndex?.stats.oems ?? 56} OEMs</strong> and <strong>{edgeIndex?.stats.builds.toLocaleString() ?? "2,700"}+ official OS builds</strong> with zero rate limits. Click any phone to load its verified OS builds, boot-stack partitions, and regional safety rules straight into the Flasher.</p>
+            <p className="muted">Instantly search <strong>{edgeIndex?.stats.devices ?? 638}+ Android models across {edgeIndex?.stats.oems ?? 56} OEMs</strong> and <strong>{edgeIndex?.stats.builds.toLocaleString() ?? "2,720"}+ official OS builds</strong> across <strong>{edgeIndex?.stats.ecosystems ?? 15} live OS ecosystems</strong> with zero rate limits. Click any phone to load its verified OS builds, boot-stack partitions, and regional safety rules straight into the Flasher.</p>
             <div className="explorer-filters">
-              <input placeholder="Search brand, model, or codename (Pixel 8, S10+, Nothing)" value={expSearch} onChange={(e) => setExpSearch(e.target.value)} spellCheck={false} />
-              <select aria-label="Filter by OEM" value={expOem} onChange={(e) => setExpOem(e.target.value)}>
-                <option value="ALL">All OEMs ({explorerOems.length})</option>
+              <input placeholder={t.explorerSearchPlaceholder} value={expSearch} onChange={(e) => setExpSearch(e.target.value)} spellCheck={false} />
+              <select aria-label={t.explorerFilterOem} value={expOem} onChange={(e) => setExpOem(e.target.value)}>
+                <option value="ALL">{t.explorerAllOems} ({explorerOems.length})</option>
                 {explorerOems.map((o) => <option key={o} value={o}>{o}</option>)}
               </select>
             </div>
             {explorerEcosystems.length > 0 && (
               <div className="chip-row" role="group" aria-label="Filter by OS ecosystem">
-                <button type="button" className={`chip ${expEco === "ALL" ? "active" : ""}`} onClick={() => setExpEco("ALL")}>All OSes</button>
+                <button type="button" className={`chip ${expEco === "ALL" ? "active" : ""}`} onClick={() => setExpEco("ALL")}>{t.explorerAllOses}</button>
                 {explorerEcosystems.map((eco) => (
                   <button type="button" key={eco} className={`chip ${expEco === eco ? "active" : ""}`} onClick={() => setExpEco(expEco === eco ? "ALL" : eco)}>
                     {eco} ({edgeIndex?.stats.byProvider[eco] ?? 0})
@@ -670,31 +785,44 @@ export function App(): React.ReactElement {
                 ))}
               </div>
             )}
-            <div className="explorer-grid">
-              {explorerMatches.slice(0, 48).map((d) => (
-                <div key={d.c} className="explorer-card">
-                  <div className="row-between">
-                    <strong>{d.v} {d.n}</strong>
-                    <span className={`badge ${d.p === "S" ? "badge-warn" : "badge-info"} text-xs`}>{d.p === "S" ? "Samsung Odin" : "Fastboot"}</span>
-                  </div>
-                  <div className="mono muted">{d.r}{d.m?.length ? ` · ${d.m.slice(0, 2).join(", ")}` : ""} · Android {d.a}</div>
-                  <div className="actions-row">
-                    {d.o.slice(0, 4).map((p) => <span key={p} className="badge badge-muted text-xs">{p}</span>)}
-                    {d.o.length > 4 && <span className="badge badge-muted text-xs">+{d.o.length - 4} more</span>}
-                  </div>
-                  <button type="button" className="small-btn mt-4" onClick={() => handleLoadFromExplorer(d)}>Load {d.o.length} {d.o.length === 1 ? "OS" : "OSes"} into Flasher</button>
+            {edgeLoading && !edgeIndex ? (
+              <div className="banner banner-info" role="status" aria-live="polite">
+                <strong>{t.explorerLoading}</strong>
+              </div>
+            ) : edgeError && !edgeIndex ? (
+              <div className="banner banner-danger row-between" role="alert">
+                <span><strong>Offline / Network Error:</strong> {edgeError}</span>
+                <button type="button" onClick={loadEdgeIndex}>{t.retryLoadingCatalog}</button>
+              </div>
+            ) : (
+              <>
+                <div className="explorer-grid">
+                  {explorerMatches.slice(0, 48).map((d) => (
+                    <div key={d.c} className="explorer-card">
+                      <div className="row-between">
+                        <strong>{d.v} {d.n}</strong>
+                        <span className={`badge ${d.p === "S" ? "badge-warn" : "badge-info"} text-xs`}>{d.p === "S" ? "Samsung Odin" : "Fastboot"}</span>
+                      </div>
+                      <div className="mono muted">{d.r}{d.m?.length ? ` · ${d.m.slice(0, 2).join(", ")}` : ""} · Android {d.a}</div>
+                      <div className="actions-row">
+                        {d.o.slice(0, 4).map((p) => <span key={p} className="badge badge-muted text-xs">{p}</span>)}
+                        {d.o.length > 4 && <span className="badge badge-muted text-xs">+{d.o.length - 4} more</span>}
+                      </div>
+                      <button type="button" className="small-btn mt-4" onClick={() => handleLoadFromExplorer(d)}>Load {d.o.length} {d.o.length === 1 ? "OS" : "OSes"} into Flasher</button>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            {explorerMatches.length > 48 && <p className="muted">Showing top 48 of {explorerMatches.length} matching phones — type more characters or pick an OEM/OS filter to narrow down instantly.</p>}
-            {explorerMatches.length === 0 && <div className="banner banner-warn">No pre-indexed devices matched &quot;{expSearch}&quot;. You can still switch to the Flasher tab and connect any unlockable Project Treble phone over USB!</div>}
+                {explorerMatches.length > 48 && <p className="muted">Showing top 48 of {explorerMatches.length} matching phones — type more characters or pick an OEM/OS filter to narrow down instantly.</p>}
+                {explorerMatches.length === 0 && <div className="banner banner-warn">No pre-indexed devices matched &quot;{expSearch}&quot;. You can still switch to the Flasher tab and connect any unlockable Project Treble phone over USB!</div>}
+              </>
+            )}
           </section>
         ) : (
           <>
         <nav className="stepper" aria-label="Install progress">
-          {(["1. Connect", "2. Choose OS", "3. Recovery", "4. Sideload"] as const).map((lbl, i) => (
-            <div key={lbl} className={`stepper-item ${curStep > i + 1 ? "done" : curStep === i + 1 ? "active" : ""}`} aria-current={curStep === i + 1 ? "step" : undefined}>
-              <span>{curStep > i + 1 ? "✓" : i + 1}</span>{lbl.slice(3)}
+          {([t.stepConnect, t.stepChooseOs, t.stepRecovery, t.stepSideload] as const).map((lbl, i) => (
+            <div key={i} className={`stepper-item ${curStep > i + 1 ? "done" : curStep === i + 1 ? "active" : ""}`} aria-current={curStep === i + 1 ? "step" : undefined}>
+              <span>{curStep > i + 1 ? "✓" : i + 1}</span>{lbl}
             </div>
           ))}
         </nav>
@@ -717,22 +845,22 @@ export function App(): React.ReactElement {
         )}
 
         {/* STEP 1: CONNECT & AUTO-DETECT */}
-        <section className="card">
-          <div className="step-head"><span className={`step-pill ${curStep > 1 ? "step-done" : ""}`}>{curStep > 1 ? "✓ Step 1" : "Step 1"}</span><h2>Connect Your Phone</h2></div>
+        <section className="card" ref={step1Ref}>
+          <div className="step-head"><span className={`step-pill ${curStep > 1 ? "step-done" : ""}`}>{curStep > 1 ? "✓ Step 1" : "Step 1"}</span><h2>{t.step1Heading}</h2></div>
           {conn.kind === "none" ? (
             <>
-              <p className="muted">Plug in any <strong>Samsung Galaxy</strong>, <strong>Google Pixel</strong>, <strong>Fairphone</strong>, <strong>Nothing</strong>, <strong>OnePlus</strong>, <strong>Motorola</strong>, <strong>Xiaomi</strong>, or <strong>Sony</strong> phone over USB to detect hardware, bootloader lock status, and compatible OS releases.</p>
+              <p className="muted">{t.step1Lead}</p>
               <div className="visual-checks">
-                <div className="visual-title">First-Time Quick Start (1 min):</div>
-                <div className="muted">1. Back up important photos &amp; files from the phone you want to flash.</div>
-                <div className="muted">2. On the target phone: Settings → About phone → tap Build number 7× → Developer options → enable <strong>OEM unlocking</strong> &amp; <strong>USB debugging</strong>.</div>
-                <div className="muted">3. Connect via USB and click <strong>Connect Phone (USB)</strong> below.</div>
+                <div className="visual-title">{t.quickStartTitle}</div>
+                <div className="muted">{t.quickStart1}</div>
+                <div className="muted">{t.quickStart2}</div>
+                <div className="muted">{t.quickStart3}</div>
               </div>
-              <div className="banner banner-danger"><strong>Use carefully at your own risk:</strong> Unlocking bootloaders and flashing custom OSes permanently erases all data on the target phone. Provided AS-IS with no warranty.</div>
+              <div className="banner banner-danger"><strong>{t.riskWarningTitle}</strong> {t.riskWarningBody}</div>
               <div className="actions-row">
-                <button className="primary btn-lg" onClick={() => handleConnectUsb()} disabled={busy || !webUsbOk}>{busy ? "Connecting..." : "Connect Phone (USB)"}</button>
-                <button onClick={() => handleDemo("pixel")} disabled={busy}>Demo: Google Pixel 8</button>
-                <button onClick={() => handleDemo("samsung")} disabled={busy}>Demo: Samsung Galaxy</button>
+                <button className="primary btn-lg" onClick={() => handleConnectUsb()} disabled={busy || !webUsbOk}>{busy ? t.connecting : t.connectPhoneUsb}</button>
+                <button data-demo="pixel" onClick={() => handleDemo("pixel")} disabled={busy}>{t.demoPixel8}</button>
+                <button data-demo="samsung" onClick={() => handleDemo("samsung")} disabled={busy}>{t.demoSamsung}</button>
               </div>
               {renderProgress(1)}
             </>
@@ -799,13 +927,21 @@ export function App(): React.ReactElement {
                   </div>
                   {oemUnlockData && <pre className="console console-sm">{oemUnlockData}</pre>}
                   {["motorola", "sony"].includes(meta.vendor.toLowerCase()) && conn.kind === "usb" && conn.session.mode.kind === "fastboot" && (
-                    <div className="inline-search">
+                    <form
+                      className="inline-search"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!busy && oemKey.trim()) {
+                          runBusy("OEM key", async () => {
+                            await new FastbootClient(conn.session.transport, (m) => log(`Fastboot: ${m}`)).oemUnlockWithKey(oemKey, meta.vendor.toLowerCase() === "sony");
+                            setProfile((p) => (p ? { ...p, flashLocked: false } : p)); setStatus("✓ Unlock key accepted by bootloader!");
+                          });
+                        }
+                      }}
+                    >
                       <input placeholder={meta.vendor.toLowerCase() === "sony" ? "Sony IMEI unlock key" : "Motorola 20-char unlock key"} value={oemKey} onChange={(e) => setOemKey(e.target.value)} />
-                      <button className="primary" disabled={busy || !oemKey.trim()} onClick={() => runBusy("OEM key", async () => {
-                        await new FastbootClient(conn.session.transport, (m) => log(`Fastboot: ${m}`)).oemUnlockWithKey(oemKey, meta.vendor.toLowerCase() === "sony");
-                        setProfile((p) => (p ? { ...p, flashLocked: false } : p)); setStatus("✓ Unlock key accepted by bootloader!");
-                      })}>Send Unlock Key</button>
-                    </div>
+                      <button type="submit" className="primary" disabled={busy || !oemKey.trim()}>Send Unlock Key</button>
+                    </form>
                   )}
                 </>
               ) : (
@@ -826,7 +962,7 @@ export function App(): React.ReactElement {
           <div className="row-between">
             <div className="step-head">
               <span className={`step-pill ${curStep > 2 ? "step-done" : ""}`}>{curStep > 2 ? "✓ Step 2" : "Step 2"}</span>
-              <h2>Choose Operating System</h2>
+              <h2>{t.step2Heading}</h2>
               {catalogLoading && <span className="muted">Loading official releases...</span>}
               {!catalogLoading && catalogMeta?.fromEdge && <span className="badge badge-muted text-xs">Edge Index · {catalogMeta.latencyMs ?? 2}ms</span>}
             </div>
@@ -843,13 +979,36 @@ export function App(): React.ReactElement {
               )}
             </div>
           </div>
+          {catalogError && (
+            <div className="banner banner-danger row-between" role="alert">
+              <span><strong>Offline / Network Error:</strong> {catalogError}</span>
+              <button
+                type="button"
+                disabled={catalogLoading}
+                onClick={() => {
+                  const last = lastCatalogReqRef.current;
+                  if (last) loadCatalog(last.codename, last.opts);
+                }}
+              >
+                {t.retry}
+              </button>
+            </div>
+          )}
           {catalog.length === 0 ? (
             <div>
-              <p className="muted">Connect any Android phone above — or search all <strong>{globalDir.length ? `${globalDir.length}+` : "370+"} global models across 38 OEMs</strong> (LineageOS, microG, /e/OS, Evolution X, DerpFest, Project Infinity X, AxionAOSP, Paranoid Android, crDroid, PixelOS, GrapheneOS &amp; Project Treble GSI):</p>
-              <div className="inline-search">
-                <input placeholder="Search any phone (Pixel 8, Nothing, S10+, Redmi, Realme, Infinix, Motorola...)" value={manualQuery} onChange={(e) => setManualQuery(e.target.value)} spellCheck={false} />
-                <button onClick={() => handleManualBrowse(manualQuery)} disabled={catalogLoading || !manualQuery.trim()}>Browse OSes</button>
-              </div>
+              <p className="muted">Connect any Android phone above — or search all <strong>{edgeIndex?.stats.devices ?? (globalDir.length || 638)}+ global models across {edgeIndex?.stats.oems ?? 56} OEMs</strong> and <strong>{edgeIndex?.stats.ecosystems ?? 15} live OS ecosystems</strong> (LineageOS, microG, /e/OS, Evolution X, DerpFest, Project Infinity X, AxionAOSP, Paranoid Android, crDroid, PixelOS, GrapheneOS, CalyxOS, RisingOS, YAAP &amp; Project Treble GSI):</p>
+              <form
+                className="inline-search"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!catalogLoading && manualQuery.trim()) {
+                    handleManualBrowse(manualQuery);
+                  }
+                }}
+              >
+                <input ref={step2InputRef} placeholder={t.step2SearchPlaceholder} value={manualQuery} onChange={(e) => setManualQuery(e.target.value)} spellCheck={false} />
+                <button type="submit" disabled={catalogLoading || !manualQuery.trim()}>{t.browseOses}</button>
+              </form>
               {manualQuery.trim().length >= 2 && globalDir.length > 0 && (
                 <div className="actions-row mt-8">
                   {globalDir.filter((d) => `${d.vendor} ${d.name} ${d.codename}`.toLowerCase().includes(manualQuery.trim().toLowerCase())).slice(0, 6).map((d) => (
@@ -860,6 +1019,19 @@ export function App(): React.ReactElement {
             </div>
           ) : (
             <>
+              <div className="step2-device-bar">
+                <div className="actions-row">
+                  <strong>{meta?.displayName ?? profile?.model ?? "Selected Phone"}</strong>
+                  <span className="mono muted">{meta?.canonicalCodename ?? profile?.codename ?? ""} · {catalog.length} OS {catalog.length === 1 ? "option" : "options"}</span>
+                  {conn.kind === "none" && <span className="badge badge-muted text-xs">{t.browsingPreview}</span>}
+                </div>
+                <div className="actions-row">
+                  <button type="button" className="small-btn" onClick={handleClearManualDevice} disabled={busy}>{t.changePhone}</button>
+                  {conn.kind === "none" && (
+                    <button type="button" className="small-btn" onClick={() => setActiveTab("explorer")} disabled={busy}>{t.tabExplorer}</button>
+                  )}
+                </div>
+              </div>
               <div className="os-grid">
                 {(showAllOs || catalog.length <= 6 ? catalog : catalog.filter((os, i) => i < 6 || os.id === selectedOs?.id)).map((os) => {
                   const [gLbl, gCls] = GAPPS_BADGE[os.gappsPolicy ?? ""] ?? ["Optional Google Apps", "badge-muted"];
@@ -949,7 +1121,16 @@ export function App(): React.ReactElement {
           <section className="card card-ok"><div className="step-head"><span className="badge badge-ok">✓ Step 3</span><h2>Custom Recovery Ready — Continue in Step 4 Below</h2></div></section>
         ) : (
           <section className="card">
-            <div className="step-head"><span className="step-pill">Step 3</span><h2>Install Custom Recovery</h2></div>
+            <div className="step-head"><span className="step-pill">Step 3</span><h2>{t.step3Heading}</h2></div>
+            {conn.kind === "none" && selectedOs && (
+              <div className="banner banner-info row-between">
+                <span>{t.step3ConnectRequired}</span>
+                <div className="actions-row">
+                  <button type="button" className="small-btn" onClick={() => step1Ref.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>{t.step3GoToStep1}</button>
+                  <button type="button" className="small-btn" onClick={() => handleDemo(meta?.protocol === "SAMSUNG_ODIN" ? "samsung" : "pixel")} disabled={busy}>{t.step3TryDemo}</button>
+                </div>
+              </div>
+            )}
             {!isRecovery && preFlight.blockingReasons.length > 0 && conn.kind !== "none" && (
               <div className="banner banner-danger"><strong>Before installing:</strong><ul className="clean-list">{preFlight.blockingReasons.map((r, i) => <li key={i}>{r}</li>)}</ul></div>
             )}
@@ -963,7 +1144,7 @@ export function App(): React.ReactElement {
             )}
             <div className="actions-row">
               <button className="btn-install btn-lg" disabled={!canInstall} onClick={() => setShowConfirm(true)}>
-                {busy ? "Working..." : selectedOs ? `Flash Recovery for ${selectedOs.provider}${includeGapps ? " + Google Apps" : ""}` : "Select an OS in Step 2"}
+                {busy ? "Working..." : selectedOs ? `Flash Recovery for ${selectedOs.provider}${includeGapps ? " + Google Apps" : ""}` : t.selectOsInStep2}
               </button>
             </div>
             {renderProgress(3)}
@@ -1031,10 +1212,10 @@ export function App(): React.ReactElement {
 
         {/* ABOUT & LICENSE */}
         <details className="card">
-          <summary className="advanced-summary">About, Disclaimer, License (Attribution Required) &amp; Feedback</summary>
+          <summary className="advanced-summary">{t.aboutSummary}</summary>
           <div className="advanced-body">
             <p className="muted"><strong>Universal Android Flasher v{APP_VERSION}</strong> — Open-source Phone-to-Phone USB OTG &amp; Browser WebUSB Android OS Installer created by <strong>Muhib Karim</strong>. Hardened with strict CSP, zero-copy WebUSB/OPFS transfers, and an optional fat-LTO Rust/WASM protocol &amp; digest accelerator (<code>rust/flasher-fast</code>) with 100%-parity pure-JS fallback.</p>
-            <div className="banner banner-ok"><strong>Hardware Verification &amp; Coverage:</strong> Verified end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Covers <strong>29 USB VIDs</strong>, <strong>38+ OEMs / 370+ LineageOS + 298 /e/OS devices</strong>, <strong>12 live OS ecosystems</strong>, multi-partition Fastboot boot-stacks, and <strong>Project Treble AOSP GSI</strong>.</div>
+            <div className="banner banner-ok"><strong>Hardware Verification &amp; Coverage:</strong> Verified end-to-end on real hardware with <strong>Samsung Galaxy S10+ (SM-G975F / beyond2lte)</strong> (Stock Android 12 → LineageOS 23.2 / Android 16 via Galaxy S23 Ultra OTG). Covers <strong>29 USB VIDs</strong>, <strong>{edgeIndex?.stats.oems ?? 56} OEMs / {edgeIndex?.stats.devices ?? 638}+ pre-indexed models</strong>, <strong>{edgeIndex?.stats.ecosystems ?? 15} live OS ecosystems</strong>, multi-partition Fastboot boot-stacks, and <strong>Project Treble AOSP GSI</strong>.</div>
             <div className="banner banner-danger"><strong>Disclaimer:</strong> Unlocking bootloaders and flashing custom OSes permanently erases data, permanently trips Samsung Knox (0x1), and carries risk if interrupted or misused. Provided AS-IS with NO warranty; Muhib Karim and contributors accept NO responsibility for damage or data loss.</div>
             <div className="banner banner-info"><strong>License (Apache-2.0 · Attribution Required):</strong> Copyright &copy; 2026 Muhib Karim. Anyone using, modifying, forking, or redistributing this project MUST credit <strong>Muhib Karim</strong> and preserve <code>LICENSE</code> and <code>NOTICE</code>.</div>
             <div className="actions-row">
@@ -1047,7 +1228,7 @@ export function App(): React.ReactElement {
 
         {/* ADVANCED DIAGNOSTICS */}
         <details className="card">
-          <summary className="advanced-summary">Advanced Tools, PIT Inspector &amp; Protocol Logs</summary>
+          <summary className="advanced-summary">{t.advancedSummary}</summary>
           <div className="advanced-body">
             <div className="actions-row">
               {([["download", "Reboot → Download Mode"], ["bootloader", "Reboot → Fastboot"], ["recovery", "Reboot → Recovery"]] as const).map(([t, l]) => (
@@ -1110,8 +1291,16 @@ export function App(): React.ReactElement {
       </main>
 
       {showConfirm && selectedOs && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-          <div className="modal-card">
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowConfirm(false);
+          }}
+        >
+          <div className="modal-card" ref={modalCardRef}>
             <h3 id="confirm-title">Erase &amp; Install {selectedOs.provider}?</h3>
             <div className="banner banner-danger mt-8">
               <strong>WARNING:</strong> All personal data on <strong>{meta?.displayName ?? "your connected phone"}</strong> will be permanently erased.
@@ -1125,8 +1314,8 @@ export function App(): React.ReactElement {
                       : `Installs pure de-Googled ${selectedOs.title} WITHOUT Google Play Store. (Want Play Store? Cancel and select 'Include Google Apps' in Step 2!)`}
             </p>
             <div className="actions-row modal-actions">
-              <button onClick={() => setShowConfirm(false)}>Cancel</button>
-              <button className="btn-install" onClick={() => executeInstall(false)}>I Understand — Erase &amp; Install</button>
+              <button type="button" ref={cancelModalBtnRef} onClick={() => setShowConfirm(false)}>{t.cancel}</button>
+              <button type="button" className="btn-install" onClick={() => executeInstall(false)}>{t.eraseAndInstallBtn}</button>
             </div>
           </div>
         </div>

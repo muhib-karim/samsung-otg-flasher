@@ -1,4 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Universal Android Flasher</string>
+    <string name="btn_about">About</string>
+    <string name="btn_scan">Scan</string>
+    <string name="btn_close">Close</string>
+    <string name="btn_browse">Browse</string>
+    <string name="btn_retry">Retry</string>
+    <string name="btn_change_phone">Change Phone</string>
+    <string name="btn_exit_demo">Exit Demo</string>
+    <string name="btn_demo_pixel8">Demo: Google Pixel 8</string>
+    <string name="btn_demo_samsung">Demo: Samsung Galaxy</string>
+    <string name="tab_usb_flasher">USB Flasher</string>
+    <string name="tab_device_explorer">Device Explorer</string>
+    <string name="step1_title">Connect Target Phone</string>
+    <string name="step2_title">Choose Operating System</string>
+    <string name="step3_title">Install Custom Recovery</string>
+    <string name="quick_start_title">First-Time Quick Start (1 min)</string>
+    <string name="quick_start_1">1. Back up important photos/files from the phone you want to flash.</string>
+    <string name="quick_start_2">2. On that target phone: Settings -> About phone -> tap Build number 7x -> Developer options -> turn ON \'OEM unlocking\' &amp; \'USB debugging\'.</string>
+    <string name="quick_start_3">3. Plug both phones together with a USB-C cable — this phone downloads the OS and flashes it across the cable.</string>
+    <string name="risk_notice">Use carefully at your own risk: unlocking &amp; flashing erases all data on the target phone. Always back up first. Provided AS-IS with no warranty.</string>
+    <string name="explorer_title">Universal Android Device Explorer</string>
+    <string name="explorer_search_hint">Search brand, model, or codename (Pixel 8, S10+, Nothing)...</string>
+    <string name="explorer_all_oems">All OEMs</string>
+    <string name="explorer_all_oses">All OSes</string>
+    <string name="explorer_loading">Loading Sharded Edge Catalog (638+ models across 56 OEMs)...</string>
+    <string name="explorer_offline_error">No internet connection (Offline). Check Wi-Fi or mobile data and tap Retry to load the Device Explorer catalog.</string>
 </resources>

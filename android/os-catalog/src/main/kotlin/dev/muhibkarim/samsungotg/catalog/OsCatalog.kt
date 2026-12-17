@@ -25,7 +25,23 @@ data class DeviceHardwareSpec(
     val bootStackPartitions: List<String> = emptyList(), val isAbDevice: Boolean = false,
     val requiredStockAndroidVersion: String? = null, val downloadBootCombo: String = "", val recoveryBootCombo: String = "",
 )
-data class GlobalDeviceIndexEntry(val vendor: String, val name: String, val codename: String)
+data class GlobalDeviceIndexEntry(
+    val vendor: String,
+    val name: String,
+    val codename: String,
+    val protocol: String = "F",
+    val ecosystems: List<String> = emptyList(),
+    val maxAndroid: Int = 0,
+    val models: List<String> = emptyList(),
+)
+data class EdgeIndexStats(
+    val devices: Int,
+    val oems: Int,
+    val builds: Int,
+    val ecosystems: Int,
+    val generatedAt: String = "",
+    val byProvider: Map<String, Int> = emptyMap(),
+)
 data class OsArtifact(val role: ArtifactRole, val filename: String, val url: String, val sizeBytes: Long, val sha256Hex: String?, val targetPartition: String = "recovery")
 data class OsCatalogEntry(
     val id: String, val provider: String, val title: String, val version: String, val androidVersion: Int,
@@ -468,8 +484,36 @@ object OsCatalogParsers {
         return arr.mapNotNull { el ->
             val o = el.asJsonObject
             val c = o.str("r").ifBlank { o.str("c") }; val n = o.str("n"); val v = o.str("v")
-            if (c.isBlank() || n.isBlank()) null else GlobalDeviceIndexEntry(v.ifBlank { "Android" }, n, c)
+            if (c.isBlank() || n.isBlank()) null
+            else GlobalDeviceIndexEntry(
+                vendor = v.ifBlank { "Android" },
+                name = n,
+                codename = c,
+                protocol = o.str("p").ifBlank { "F" },
+                ecosystems = o.getAsJsonArray("o")?.mapNotNull { e -> e.takeIf { !it.isJsonNull }?.asString } ?: emptyList(),
+                maxAndroid = runCatching { o.get("a")?.takeIf { !it.isJsonNull }?.asInt }.getOrNull() ?: 0,
+                models = o.getAsJsonArray("m")?.mapNotNull { e -> e.takeIf { !it.isJsonNull }?.asString } ?: emptyList(),
+            )
         }
+    }
+
+    fun parseEdgeIndexStats(json: String): EdgeIndexStats? {
+        val root = JsonParser.parseString(json)
+        if (!root.isJsonObject) return null
+        val obj = root.asJsonObject
+        val stats = obj.getAsJsonObject("stats") ?: return null
+        val byProv = linkedMapOf<String, Int>()
+        stats.getAsJsonObject("byProvider")?.entrySet()?.forEach { (k, v) ->
+            runCatching { v.asInt }.getOrNull()?.let { byProv[k] = it }
+        }
+        return EdgeIndexStats(
+            devices = runCatching { stats.get("devices")?.asInt }.getOrNull() ?: 0,
+            oems = runCatching { stats.get("oems")?.asInt }.getOrNull() ?: 0,
+            builds = runCatching { stats.get("builds")?.asInt }.getOrNull() ?: 0,
+            ecosystems = runCatching { stats.get("ecosystems")?.asInt }.getOrNull() ?: 0,
+            generatedAt = obj.str("generatedAt"),
+            byProvider = byProv,
+        )
     }
 
     fun parseEdgeMindTheGapps(indexJson: String, androidVersion: Int, cpuArch: String): OsArtifact? {
@@ -595,10 +639,17 @@ class OsCatalogClient(
         return fresh
     }
 
-    suspend fun fetchGlobalDeviceDirectory(): List<GlobalDeviceIndexEntry> {
-        val edgeList = getEdgeIndexJson()?.let { runCatching { OsCatalogParsers.parseEdgeDeviceDirectory(it) }.getOrNull() }
-        if (!edgeList.isNullOrEmpty()) return edgeList
-        return runCatching { OsCatalogParsers.parseLineageOemsJson(httpGet("https://download.lineageos.org/api/v2/oems", ua)) }.getOrDefault(emptyList())
+    suspend fun fetchGlobalDeviceDirectory(): List<GlobalDeviceIndexEntry> = fetchGlobalDeviceDirectoryWithStats().first
+
+    suspend fun fetchGlobalDeviceDirectoryWithStats(): Pair<List<GlobalDeviceIndexEntry>, EdgeIndexStats?> {
+        val edgeJson = getEdgeIndexJson()
+        if (!edgeJson.isNullOrBlank()) {
+            val edgeList = runCatching { OsCatalogParsers.parseEdgeDeviceDirectory(edgeJson) }.getOrNull()
+            val stats = runCatching { OsCatalogParsers.parseEdgeIndexStats(edgeJson) }.getOrNull()
+            if (!edgeList.isNullOrEmpty()) return edgeList to stats
+        }
+        val fallback = runCatching { OsCatalogParsers.parseLineageOemsJson(httpGet("https://download.lineageos.org/api/v2/oems", ua)) }.getOrDefault(emptyList())
+        return fallback to null
     }
 
     private suspend fun getCaseAware(urlFor: (String) -> String, candidates: List<String>): String {
